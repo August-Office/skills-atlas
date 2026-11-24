@@ -65,7 +65,9 @@ T3 Code is an orchestration app with no skills folder of its own. Atlas shows th
 - Lightweight editor: frontmatter, Markdown preview, validation, templates.
 - Command palette and keyboard workflows.
 
-## Phase 4: Discovery and updates (core done; no UI yet)
+## Phase 4: Discovery and updates
+
+UI done: Updates section (explicit check, review sheet with file and line diffs, decisions for edited copies, optional Keychain GitHub token), Versions tab (source record, earlier versions with compare and restore, back up now, compare with other copies), and Add From Source in Discover (GitHub, git, ZIP, folder) feeding the install review. A live check of this Mac's 51 GitHub-sourced skills across 8 repositories completed with no failures (2026-11-24). (core done; no UI yet)
 
 Sources and constraints are in [research/activity-and-discovery.md](research/activity-and-discovery.md). Everything below is in AtlasCore only. The app still uses the Phase 1 skills.sh flow; wiring these APIs into the UI is open.
 

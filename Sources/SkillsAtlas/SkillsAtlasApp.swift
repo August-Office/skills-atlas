@@ -461,6 +461,7 @@ struct ImportRequest: Identifiable {
     enum Source {
         case folder(URL)
         case directory(DirectoryPackage)
+        case staged(StagedPackage)
     }
 
     let id = UUID()
@@ -483,6 +484,21 @@ struct ImportRequest: Identifiable {
             blocker = limit
         } else if let entry = inventory.blockingEntries.first {
             blocker = "\(entry.path) is a link or special file. Atlas installs regular files and folders only. Replace it with a regular file, then review again."
+        } else {
+            blocker = nil
+        }
+    }
+
+    init(staged: StagedPackage) {
+        source = .staged(staged)
+        manifest = staged.manifest
+        entries = staged.inventory.entries
+        excluded = staged.inventory.excluded
+        fingerprint = staged.inventory.fingerprint
+        if let limit = staged.inventory.limitMessage {
+            blocker = limit
+        } else if let entry = staged.inventory.blockingEntries.first {
+            blocker = "\(entry.path) is a link or special file. Atlas installs regular files and folders only."
         } else {
             blocker = nil
         }

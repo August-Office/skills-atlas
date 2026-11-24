@@ -86,12 +86,18 @@ struct ImportSheet: View {
         .frame(width: 490)
         .background(AtlasColor.canvas)
         .interactiveDismissDisabled(installing)
+        .onDisappear {
+            // Downloads wait in a private temporary folder until reviewed. Remove it either way.
+            if case .staged(let staged) = request.source { staged.discard() }
+        }
         .task {
             switch request.source {
             case .folder(let folder):
                 securityReview = try? await model.library.securityReview(folder: folder, checkFolderName: false)
             case .directory(let package):
                 securityReview = try? await model.library.securityReview(package: package)
+            case .staged(let staged):
+                securityReview = try? await model.library.securityReview(folder: staged.folder, checkFolderName: false)
             }
             if (securityReview?.findings.contains { $0.severity >= .warning }) == true { showingSecurity = true }
         }
@@ -289,6 +295,8 @@ struct ImportSheet: View {
                                                            reviewedFingerprint: request.fingerprint)
                 case .directory(let package):
                     name = try await model.library.install(package, agent: agent, project: project)
+                case .staged(let staged):
+                    name = try await model.library.install(staged, agent: agent, project: project)
                 }
                 installed.insert(agent)
                 firstName = firstName ?? name

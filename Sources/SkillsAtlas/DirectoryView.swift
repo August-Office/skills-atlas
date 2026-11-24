@@ -130,6 +130,8 @@ struct DirectoryView: View {
         }
     }
 
+    @State private var showingSources = false
+
     private var searchBar: some View {
         HStack(spacing: 8) {
             AtlasSearchField(prompt: "Search by name or topic, or paste a Skills.sh link",
@@ -138,6 +140,10 @@ struct DirectoryView: View {
             Button("Search", action: submit)
                 .buttonStyle(AtlasButtonStyle(prominent: true))
                 .disabled(!search.canSubmit || downloading != nil)
+            Button("Add From Source…") { showingSources = true }
+                .buttonStyle(AtlasButtonStyle())
+                .help("List skills in a GitHub repository, git URL, ZIP archive or folder")
+                .sheet(isPresented: $showingSources) { DiscoverSourcesSheet(model: model) }
         }
     }
 

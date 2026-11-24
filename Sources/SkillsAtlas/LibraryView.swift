@@ -831,6 +831,8 @@ extension LibraryView {
                 await shot("05-activity", wait: 1.5)
                 filter = .health
                 await shot("06-health", wait: 6)
+                filter = .updates
+                await shot("07-updates", wait: 1.5)
             }
             if mode == "light" {
                 directorySearch.query = "design"
