@@ -806,6 +806,16 @@ extension LibraryView {
         let only = ProcessInfo.processInfo.environment["ATLAS_SNAPSHOT_ONLY"]
         SnapshotCapture.prepareWindow()
         while !model.hasLoaded { await SnapshotCapture.settle(0.2) }
+        if only == "command", let command = ProcessInfo.processInfo.environment["ATLAS_SNAPSHOT_COMMAND"] {
+            // Pastes a Skills CLI command into Discover. Lists the source over the network once.
+            filter = .discover
+            SourceBrowser.shared.address = command
+            await SourceBrowser.shared.listAddress()
+            await SnapshotCapture.settle(1.5)
+            SnapshotCapture.capture("command-discover")
+            NSApp.terminate(nil)
+            return
+        }
         if only == "narrow" {
             filter = .all
             model.selectedSkillID = model.skills.first?.id

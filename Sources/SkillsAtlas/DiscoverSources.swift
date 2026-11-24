@@ -19,6 +19,10 @@ final class SourceBrowser {
     private(set) var staging: String?
     private(set) var error: String?
     private(set) var rateLimited = false
+    /// The pasted Skills CLI command the current listing came from, if any.
+    private(set) var command: SkillsCLICommand?
+    /// Shows every skill in the source even though the command named only some.
+    var showAllSkills = false
     private var generation = 0
 
     var canSubmit: Bool { !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !listingWorking && staging == nil }
@@ -26,6 +30,21 @@ final class SourceBrowser {
     func listAddress() async {
         let text = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        if SkillsCLICommand.looksLikeCommand(text) {
+            let parsed: SkillsCLICommand
+            do { parsed = try SkillsCLICommand(text) } catch {
+                clear()
+                fail(error.localizedDescription)
+                return
+            }
+            switch parsed.source {
+            case .github(let reference):
+                await list(GitHubSource(reference: reference, client: RemoteAccess.client), command: parsed)
+            case .git(let url):
+                await listGit(url, command: parsed)
+            }
+            return
+        }
         if let reference = GitHubReference(text) {
             await list(GitHubSource(reference: reference, client: RemoteAccess.client))
             return
@@ -35,9 +54,13 @@ final class SourceBrowser {
             fail("Paste a link to a GitHub repository, a folder in one, or a SKILL.md file.")
             return
         }
+        await listGit(text, command: nil)
+    }
+
+    private func listGit(_ url: String, command: SkillsCLICommand?) async {
         let git: GitSource
-        do { git = try GitSource(url: text) } catch {
-            fail("Paste a GitHub link or a git URL (https://, ssh:// or git@host:path).")
+        do { git = try GitSource(url: url) } catch {
+            fail("Paste a GitHub link, a git URL (https://, ssh:// or git@host:path) or a Skills CLI command.")
             return
         }
         listingWorking = true
@@ -47,7 +70,7 @@ final class SourceBrowser {
             fail("Git isn’t installed. Install the Xcode Command Line Tools, or use a GitHub link or ZIP file.")
             return
         }
-        await list(git)
+        await list(git, command: command)
     }
 
     func choose(zip: Bool) async {
@@ -61,12 +84,14 @@ final class SourceBrowser {
         if zip { panel.allowedContentTypes = [.zip] }
         guard panel.runModal() == .OK, let url = panel.url else { return }
         address = ""
-        await list(zip ? ZipSource(file: url) : LocalFolderSource(folder: url))
+        await list(zip ? ZipSource(file: url) : LocalFolderSource(folder: url), command: nil)
     }
 
-    func list(_ next: any SkillSource) async {
+    func list(_ next: any SkillSource, command: SkillsCLICommand? = nil) async {
         generation += 1
         let current = generation
+        self.command = command
+        showAllSkills = false
         source = next
         listing = nil
         listingName = next.displayName
@@ -96,8 +121,34 @@ final class SourceBrowser {
         }
     }
 
+    /// The skills to show: those the pasted command named, unless the person asks for all.
+    func visibleSkills(in listing: RemoteListing) -> [RemoteSkill] {
+        guard let command, !command.selectsAllSkills, !showAllSkills else { return listing.skills }
+        let wanted = Set(command.skills.map { $0.lowercased() })
+        return listing.skills.filter { wanted.contains($0.name.lowercased()) }
+    }
+
+    /// Skill names the command asked for that this source doesn't have.
+    func missingSkills(in listing: RemoteListing) -> [String] {
+        guard let command, !command.selectsAllSkills else { return [] }
+        let names = Set(listing.skills.map { $0.name.lowercased() })
+        return command.skills.filter { !names.contains($0.lowercased()) }
+    }
+
+    /// The install review, starting from the agents and location the command asked for.
+    func reviewRequest(for staged: StagedPackage) -> ImportRequest {
+        var request = ImportRequest(staged: staged)
+        if let command {
+            request.suggestedAgents = command.agents
+            request.suggestedPersonal = command.global
+        }
+        return request
+    }
+
     func clear() {
         generation += 1
+        command = nil
+        showAllSkills = false
         source = nil
         listing = nil
         error = nil
@@ -129,7 +180,7 @@ struct DiscoverSourcesSection: View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Add From a Source").font(AtlasFont.label).accessibilityAddTraits(.isHeader)
-                Text("Paste a GitHub or git link, or choose a ZIP file or folder. Atlas downloads a skill only when you review it.")
+                Text("Paste a GitHub or git link or a Skills CLI command (npx skills add owner/repo), or choose a ZIP file or folder. Atlas reads the command without running it, and downloads a skill only when you review it.")
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -159,9 +210,9 @@ struct DiscoverSourcesSection: View {
         return HStack(spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "link").foregroundStyle(AtlasColor.muted).accessibilityHidden(true)
-                TextField("https://github.com/owner/repo", text: $browser.address)
+                TextField("https://github.com/owner/repo or npx skills add owner/repo", text: $browser.address)
                     .textFieldStyle(.plain)
-                    .accessibilityLabel("GitHub or Git Link")
+                    .accessibilityLabel("GitHub Link, Git URL or Skills CLI Command")
                     .focused($fieldFocused)
                     .onSubmit { Task { await browser.listAddress() } }
             }
@@ -172,7 +223,7 @@ struct DiscoverSourcesSection: View {
             Button("List Skills") { Task { await browser.listAddress() } }
                 .buttonStyle(AtlasButtonStyle(prominent: true))
                 .disabled(!browser.canSubmit)
-                .help("Read the list of skills from this link. GitHub links use one request.")
+                .help("Read the list of skills from this link or command. GitHub sources use one request. Atlas never runs the command.")
             Button("Choose ZIP…") { Task { await browser.choose(zip: true) } }
                 .buttonStyle(AtlasButtonStyle())
                 .disabled(browser.listingWorking || browser.staging != nil)
@@ -208,14 +259,16 @@ struct DiscoverSourcesSection: View {
                         .padding(.horizontal, 16)
                         .padding(.top, 10)
                 }
+                if let command = browser.command { commandSummary(command, listing: listing) }
                 if listing.skills.isEmpty {
                     Text("No SKILL.md files found here.")
                         .foregroundStyle(AtlasColor.muted)
                         .padding(16)
                 }
-                ForEach(listing.skills) { skill in
+                let visible = browser.visibleSkills(in: listing)
+                ForEach(visible) { skill in
                     row(skill)
-                    if skill.id != listing.skills.last?.id { AtlasDivider().padding(.horizontal, 16) }
+                    if skill.id != visible.last?.id { AtlasDivider().padding(.horizontal, 16) }
                 }
             }
         }
@@ -265,6 +318,39 @@ struct DiscoverSourcesSection: View {
         .padding(.vertical, 10)
     }
 
+    /// What the pasted command asked for, and what Atlas will do with it.
+    private func commandSummary(_ command: SkillsCLICommand, listing: RemoteListing) -> some View {
+        let missing = browser.missingSkills(in: listing)
+        let shown = browser.visibleSkills(in: listing).count
+        var parts: [String] = []
+        if !command.agents.isEmpty { parts.append("For \(command.agents.map(\.name).formatted(.list(type: .and)))") }
+        parts.append(command.global || model.project == nil ? "Personal folders" : "Project: \(model.project!.lastPathComponent)")
+        if !command.unknownAgents.isEmpty { parts.append("Not managed by Atlas: \(command.unknownAgents.formatted(.list(type: .and)))") }
+        if !missing.isEmpty { parts.append("Not in this source: \(missing.formatted(.list(type: .and)))") }
+        return HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("From a Skills CLI command. Atlas didn’t run it.").font(AtlasFont.caption).foregroundStyle(AtlasColor.ink)
+                    Text(parts.joined(separator: " · "))
+                        .font(AtlasFont.caption)
+                        .foregroundStyle(AtlasColor.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } icon: {
+                Image(systemName: "terminal").foregroundStyle(AtlasColor.muted)
+            }
+            Spacer(minLength: 8)
+            if !command.selectsAllSkills, shown < listing.skills.count || browser.showAllSkills {
+                Button(browser.showAllSkills ? "Show Requested Only" : "Show All \(listing.skills.count)") {
+                    browser.showAllSkills.toggle()
+                }
+                .buttonStyle(AtlasButtonStyle())
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+    }
+
     private func details(_ skill: RemoteSkill) -> String {
         var parts: [String] = []
         if let author = skill.author { parts.append("by \(author)") }
@@ -284,7 +370,7 @@ struct DiscoverSourcesSection: View {
         return ZStack {
             Button("Review…") {
                 Task {
-                    if let staged = await browser.stage(skill) { review = ImportRequest(staged: staged) }
+                    if let staged = await browser.stage(skill) { review = browser.reviewRequest(for: staged) }
                 }
             }
             .buttonStyle(AtlasButtonStyle())

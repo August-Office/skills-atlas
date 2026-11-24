@@ -133,7 +133,7 @@ struct DirectoryView: View {
 
     private var searchBar: some View {
         HStack(spacing: 8) {
-            AtlasSearchField(prompt: "Search by name or topic, or paste a Skills.sh link",
+            AtlasSearchField(prompt: "Search by name or topic, or paste a Skills.sh link or npx skills add command",
                              accessibilityTitle: "Search Skills.sh", text: $search.query, focus: $searchFocused)
                 .onSubmit(submit)
             Button("Search", action: submit)
@@ -274,6 +274,15 @@ struct DirectoryView: View {
     private func submit() {
         guard downloading == nil else { return }
         downloadFailure = nil
+        // A pasted `npx skills add …` belongs to Add From a Source, which reads it without running it.
+        if SkillsCLICommand.looksLikeCommand(search.query) {
+            let sources = SourceBrowser.shared
+            sources.address = search.query.trimmingCharacters(in: .whitespacesAndNewlines)
+            search.query = ""
+            search.reset()
+            Task { await sources.listAddress() }
+            return
+        }
         search.submit()
     }
 

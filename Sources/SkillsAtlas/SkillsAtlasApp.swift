@@ -476,6 +476,10 @@ struct ImportRequest: Identifiable {
     let fingerprint: String?
     /// Why this package can't be installed, if it can't.
     let blocker: String?
+    /// Starting agent choices, such as the `--agent` list of a pasted Skills CLI command.
+    var suggestedAgents: [Agent] = []
+    /// Starting location: true for personal folders, false for the current project, nil to keep the default.
+    var suggestedPersonal: Bool?
 
     init(folder: URL, manifest: SkillManifest, inventory: PackageInventory) {
         source = .folder(folder)

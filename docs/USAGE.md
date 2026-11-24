@@ -14,6 +14,8 @@ Choose **Install Skill** and point Atlas at a folder with a `SKILL.md`, or choos
 
 Open **Discover** from Home or the sidebar to browse Skills.sh by topic, search by name, or paste a link to a skill. Select **Review…** to read the instructions and check the files before installing. Atlas sends your search to Skills.sh. See [Privacy](PRIVACY.md).
 
+To add from a source instead, paste a GitHub or git link into **Add From a Source**, or choose a ZIP file or folder. You can also paste a Skills CLI command such as `npx skills@latest add emilkowalski/skills`, here or in the search field. Atlas reads the command but never runs it. It lists the source, narrows the list to any skills named with `--skill` or `owner/repo@skill`, and starts the review with the agents named with `--agent` (`-g` means personal folders). Atlas still shows the review before installing anything.
+
 When Atlas recognizes the source of a copy on this Mac, Discover shows **Installed** and opens that skill in your library. Atlas uses its install receipts and the Skills CLI lockfiles for GitHub skills in shared folders.
 
 Choose **Remove Copies…** to pick what goes to Trash. If you select a linked copy, Atlas moves the link itself.

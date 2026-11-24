@@ -86,6 +86,7 @@ struct ImportSheet: View {
         .frame(width: 490)
         .background(AtlasColor.canvas)
         .interactiveDismissDisabled(installing)
+        .onAppear(perform: applySuggestions)
         .onDisappear {
             // Downloads wait in a private temporary folder until reviewed. Remove it either way.
             if case .staged(let staged) = request.source { staged.discard() }
@@ -176,6 +177,12 @@ struct ImportSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    /// Starts from the choices a pasted Skills CLI command asked for. They stay editable.
+    private func applySuggestions() {
+        if !request.suggestedAgents.isEmpty { agents = Set(request.suggestedAgents) }
+        if let personal = request.suggestedPersonal { inProject = !personal && model.project != nil }
     }
 
     @State private var showAllAgents = false
