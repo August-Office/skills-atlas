@@ -195,7 +195,7 @@ struct PortabilitySheetFrame<Content: View, Buttons: View>: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
-                    .font(AtlasFont.heading)
+                    .atlasHeading()
                     .tracking(-0.5)
                     .accessibilityAddTraits(.isHeader)
                 if let subtitle {

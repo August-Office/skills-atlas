@@ -62,18 +62,21 @@ private enum LibraryFilter: Hashable {
 struct LibraryView: View {
     let model: LibraryModel
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var filter: LibraryFilter? = .home
     @State private var search = ""
     @FocusState private var searchFocused: Bool
     @FocusState private var sidebarFocused: Bool
     @State private var focusSearchOnOpen = false
     @State private var skillToReveal: String?
+    @AppStorage("showLibraryTools") private var showLibraryTools = false
     @State private var showIssues = false
     @State private var showICloud = false
     @State private var directorySearch = DirectorySearch()
     @AppStorage("librarySort") private var sortOrder = LibrarySort.name.rawValue
     @State private var renamingProject: ProjectStatus?
     @State private var projectName = ""
+    @Namespace private var sidebarSelection
 
     private var currentFilter: LibraryFilter { filter ?? .home }
 
@@ -110,9 +113,14 @@ struct LibraryView: View {
             if phase == .active { Task { await model.syncICloud() } }
         }
         .task(id: currentFilter) {
+            model.multiSelection = []
+            if Self.toolFilters.contains(currentFilter) { showLibraryTools = true }
             if currentFilter == .cache { await model.loadPluginCache() }
         }
         .onChange(of: skills.map(\.id), initial: true) { previousIDs, ids in
+            // Removed skills leave the selection; one left over goes back to single selection.
+            model.multiSelection.formIntersection(ids)
+            if model.multiSelection.count == 1 { model.selectedSkillID = model.multiSelection.first; model.multiSelection = [] }
             guard currentFilter.showsSkills else { return }
             if let selected = model.selectedSkillID, ids.contains(selected) { return }
             let next: String?
@@ -137,8 +145,10 @@ struct LibraryView: View {
                 model.installedSkillID = nil
             }
         }
+        .sheet(isPresented: $model.reviewingPluginCache) { PluginCacheReviewSheet(model: model) }
         .sheet(item: $model.importing) { ImportSheet(request: $0, model: model) }
         .sheet(item: $model.removing) { RemoveSkillSheet(request: $0, model: model) }
+        .sheet(item: $model.bulkRemoval) { BulkRemoveSheet(request: $0, model: model) }
         .sheet(item: $model.editing) { SkillEditorView(request: $0, model: model) }
         .sheet(isPresented: $model.creatingSkill) { NewSkillSheet(model: model) }
         .sheet(item: $model.planRequest) { PlanReviewSheet(request: $0, model: model) }
@@ -203,8 +213,17 @@ struct LibraryView: View {
                     // past ~360 pt it stops helping and starts pushing the inspector off-screen.
                     libraryList(skills)
                         .frame(minWidth: 245, idealWidth: 315, maxWidth: 360)
-                    inspector(selection)
-                        .frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity)
+                    Group {
+                        let chosen = skills.filter { model.multiSelection.contains($0.id) }
+                        if chosen.count > 1 {
+                            BulkSelectionView(count: chosen.count, agent: currentAgent,
+                                              remove: { reviewBulkRemoval(skills) },
+                                              clear: { model.multiSelection = [] })
+                        } else {
+                            inspector(selection)
+                        }
+                    }
+                    .frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
     }
@@ -253,7 +272,11 @@ struct LibraryView: View {
             .help("Search skills in the library (⌘F)")
 
             Button { Task { await model.refresh() } } label: {
-                Label("Refresh Library", systemImage: "arrow.clockwise")
+                if model.loading {
+                    ProgressView().controlSize(.small).accessibilityLabel("Refreshing library")
+                } else {
+                    Label("Refresh Library", systemImage: "arrow.clockwise")
+                }
             }
             .help("Look for changes in your skill folders")
             .disabled(model.loading)
@@ -327,7 +350,7 @@ struct LibraryView: View {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(copy.name).lineLimit(1)
-                                        AgentLabel(agent: copy.agent, logoSize: 12)
+                                        AgentLabel(agent: copy.agent)
                                             .font(AtlasFont.caption)
                                             .foregroundStyle(AtlasColor.muted)
                                     }
@@ -365,72 +388,152 @@ struct LibraryView: View {
         .background(AtlasColor.canvas)
     }
 
-    private static let libraryFilters: [LibraryFilter] = [.home, .discover, .updates, .activity, .health, .all, .favourites, .recent, .variants, .cache]
+    private static let mainFilters: [LibraryFilter] = [.home, .all, .discover, .favourites, .recent]
+    private static let toolFilters: [LibraryFilter] = [.updates, .activity, .health, .variants, .cache]
 
-    /// Library entries, then agents that are installed or hold skills. Settings lists the rest.
-    private var sidebarFilters: [LibraryFilter] {
+    private var agentFilters: [LibraryFilter] {
         var agents = model.relevantAgents
         if case .agent(let selected) = currentFilter, !agents.contains(selected) { agents.append(selected) }
-        return Self.libraryFilters + agents.map { .agent($0) }
+        return agents.map { .agent($0) }
     }
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Custom rows instead of List(selection:): the system sidebar highlight changes with window
             // activation (accent, graphite, black) and our ink text can't follow it in every state.
-            ViewThatFits(in: .vertical) {
-                sidebarRows
-                ScrollView { sidebarRows }
+            // The top safe area is ignored and replaced by a fixed inset. Letting SwiftUI apply the
+            // safe area put the rows on screen about 60 pt below where their click areas were.
+            ScrollView {
+                sidebarRows.padding(.top, Self.sidebarTopClearance)
             }
             .frame(maxHeight: .infinity, alignment: .top)
+            .ignoresSafeArea(.container, edges: .top)
         }
         .background(AtlasColor.inset)
+        // Labels aren't editable, so the sidebar always shows the arrow, never an I-beam.
+        .arrowPointer()
     }
 
+    /// Clears the traffic lights and the unified toolbar, which sit over the top of the sidebar.
+    private static let sidebarTopClearance: CGFloat = 52
+
     private var sidebarRows: some View {
-                VStack(alignment: .leading, spacing: 2) {
-                    sidebarHeading("Library").padding(.top, 6)
-                    ForEach(sidebarFilters.prefix(Self.libraryFilters.count), id: \.self) { filterRow($0) }
-                    sidebarHeading("Agents").padding(.top, 14)
-                    ForEach(sidebarFilters.dropFirst(Self.libraryFilters.count), id: \.self) { filterRow($0) }
-                    if model.agentStatuses.contains(where: { !$0.isDetected }) {
-                        SettingsLink {
-                            Text("More Agents…").font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.horizontal, 8)
-                        .padding(.top, 2)
-                        .help("Agents that aren’t installed on this Mac are listed in Settings")
-                    }
-                    sidebarHeading("Projects").padding(.top, 14)
-                    ForEach(model.projects) { status in projectRow(status) }
-                    Button { model.chooseProject() } label: {
-                        Label("Add Project…", systemImage: "plus").font(AtlasFont.body)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 8)
-                            .frame(minHeight: 30)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(AtlasColor.muted)
+        VStack(alignment: .leading, spacing: 2) {
+            sidebarHeading("Library").padding(.top, 6)
+            ForEach(Self.mainFilters, id: \.self) { filterRow($0) }
+
+            // A heading like the others, not a DisclosureGroup: its indent and row spacing made the
+            // tool rows look like a different list and truncated their titles.
+            Button {
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { showLibraryTools.toggle() }
+            } label: {
+                HStack(spacing: 4) {
+                    Text("Library Tools")
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(AtlasIcon.disclosure)
+                        .rotationEffect(.degrees(showLibraryTools ? 90 : 0))
+                        .accessibilityHidden(true)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .focusable()
-                .focused($sidebarFocused)
-                .focusEffectDisabled()
-                .onMoveCommand { direction in
-                let rows = sidebarFilters + model.projects.map { .project($0.id) }
-                guard let index = rows.firstIndex(of: currentFilter) else { return }
-                switch direction {
-                case .up: select(rows[max(0, index - 1)])
-                case .down: select(rows[min(rows.count - 1, index + 1)])
-                default: break
+                .font(AtlasFont.caption)
+                .foregroundStyle(AtlasColor.muted)
+                .padding(.horizontal, AtlasSpace.s)
+                .padding(.bottom, AtlasSpace.xs)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, AtlasSpace.l)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityValue(showLibraryTools ? "Expanded" : "Collapsed")
+            if showLibraryTools {
+                ForEach(Self.toolFilters, id: \.self) { filterRow($0) }
+            }
+
+            sidebarHeading("Projects").padding(.top, AtlasSpace.l)
+            ForEach(model.projects) { status in projectRow(status) }
+            // Same row and icon column as the filters, so its plus lines up with the icons above.
+            Button { model.chooseProject() } label: {
+                SidebarRow(title: "Add Project…", icon: "plus", agent: nil, count: nil, selected: false, muted: true)
+            }
+            .buttonStyle(SidebarButtonStyle(selected: false, focused: false, namespace: sidebarSelection))
+
+            sidebarHeading("Agents").padding(.top, AtlasSpace.l)
+            ForEach(agentFilters, id: \.self) { filterRow($0) }
+            if model.agentStatuses.contains(where: { !$0.isDetected }) {
+                SettingsLink {
+                    Text("More Agents…").font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                 }
-                }
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("Sidebar")
+                .buttonStyle(.plain)
+                .padding(.horizontal, 8)
+                .padding(.top, 2)
+                .help("See all supported agents in Settings")
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // The selection pill slides between rows, like the inspector tabs and segmented controls.
+        .animation(reduceMotion ? nil : AtlasMotion.selection, value: currentFilter)
+        .focusable()
+        .focused($sidebarFocused)
+        .focusEffectDisabled()
+        // Click an agent, press ⌘A, then Delete: the list doesn't need focus first.
+        .onCommand(#selector(NSResponder.selectAll(_:))) { selectAllSkills() }
+        .onDeleteCommand { reviewBulkRemoval(visibleSortedSkills) }
+        .onMoveCommand { direction in
+            let projects = model.projects.filter { $0.availability.isAvailable }.map { LibraryFilter.project($0.id) }
+            let rows = Self.mainFilters + (showLibraryTools ? Self.toolFilters : []) + projects + agentFilters
+            guard let index = rows.firstIndex(of: currentFilter) else {
+                // A tool can stay open after its sidebar group is collapsed.
+                if direction == .up, let previous = Self.mainFilters.last { select(previous) }
+                if direction == .down, let next = (projects + agentFilters).first { select(next) }
+                return
+            }
+            switch direction {
+            case .up: select(rows[max(0, index - 1)])
+            case .down: select(rows[min(rows.count - 1, index + 1)])
+            default: break
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Sidebar")
+    }
+
+    private var currentAgent: Agent? {
+        if case .agent(let agent) = currentFilter { agent } else { nil }
+    }
+
+    private var visibleSortedSkills: [Skill] {
+        LibrarySort(rawValue: sortOrder)?.sorted(visibleSkills) ?? visibleSkills
+    }
+
+    private func isHighlighted(_ id: String) -> Bool {
+        model.multiSelection.count > 1 ? model.multiSelection.contains(id) : model.selectedSkillID == id
+    }
+
+    private func selectAllSkills() {
+        guard currentFilter.showsSkills else { return }
+        let ids = visibleSortedSkills.map(\.id)
+        if ids.count > 1 { model.multiSelection = Set(ids) } else { model.selectedSkillID = ids.first }
+    }
+
+    /// Delete key and the bulk panel's button. One selected skill keeps the per-copy sheet.
+    private func reviewBulkRemoval(_ skills: [Skill]) {
+        guard currentFilter.showsSkills, currentFilter != .cache else { return }
+        let chosen = skills.filter { model.multiSelection.contains($0.id) }
+        if chosen.count > 1 {
+            var projectOnly = false
+            if case .project = currentFilter { projectOnly = true }
+            model.bulkRemoval = BulkRemovalRequest(skills: chosen, agent: currentAgent, projectOnly: projectOnly)
+        } else if let skill = skills.first(where: { $0.id == model.selectedSkillID }),
+                  skill.locations.contains(where: \.canRemove) {
+            if let agent = currentAgent {
+                // Even for one skill, the Delete key in an agent view only offers that agent's copies.
+                model.bulkRemoval = BulkRemovalRequest(skills: [skill], agent: agent, projectOnly: false)
+            } else {
+                model.reviewRemoval(of: skill)
+            }
+        }
     }
 
     private func select(_ value: LibraryFilter) {
@@ -460,7 +563,7 @@ struct LibraryView: View {
             )
             .opacity(available ? 1 : 0.6)
         }
-        .buttonStyle(SidebarButtonStyle(selected: selected, focused: selected && sidebarFocused))
+        .buttonStyle(SidebarButtonStyle(selected: selected, focused: selected && sidebarFocused, namespace: sidebarSelection))
         .help(available ? status.project.path : status.availability.message)
         .contextMenu {
             Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([status.project.url]) }
@@ -490,9 +593,16 @@ struct LibraryView: View {
         Text(title)
             .font(AtlasFont.caption)
             .foregroundStyle(AtlasColor.muted)
-            .padding(.horizontal, 8)
-            .padding(.bottom, 4)
+            .padding(.horizontal, AtlasSpace.s)
+            .padding(.bottom, AtlasSpace.xs)
             .accessibilityAddTraits(.isHeader)
+    }
+
+    private func sidebarCount(for filter: LibraryFilter) -> Int? {
+        guard filter.showsSkills, model.hasLoaded else { return nil }
+        if case .agent(let agent) = filter { return model.skillCountsByAgent[agent, default: 0] }
+        if filter == .cache && !model.hasLoadedPluginCache { return nil }
+        return model.skills.count { filter.contains($0, favourites: model.favourites) }
     }
 
     private func filterRow(_ value: LibraryFilter) -> some View {
@@ -502,12 +612,11 @@ struct LibraryView: View {
                 title: value.title,
                 icon: value.icon,
                 agent: { if case .agent(let agent) = value { agent } else { nil } }(),
-                count: value.showsSkills && model.hasLoaded && (value != .cache || model.hasLoadedPluginCache)
-                    ? model.skills.count { value.contains($0, favourites: model.favourites) } : nil,
+                count: sidebarCount(for: value),
                 selected: selected
             )
         }
-        .buttonStyle(SidebarButtonStyle(selected: selected, focused: selected && sidebarFocused))
+        .buttonStyle(SidebarButtonStyle(selected: selected, focused: selected && sidebarFocused, namespace: sidebarSelection))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -516,9 +625,15 @@ struct LibraryView: View {
 
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
-                Text(title(for: currentFilter)).font(AtlasFont.heading)
-                    .tracking(-0.55)
+                Text(title(for: currentFilter)).atlasHeading()
                     .accessibilityAddTraits(.isHeader)
+                if currentFilter == .cache {
+                    Text("Codex keeps plugin versions here. Review the cache to see which older versions you can remove.")
+                        .font(AtlasFont.caption)
+                        .foregroundStyle(AtlasColor.muted)
+                    Button("Review Cache…") { model.reviewingPluginCache = true }
+                        .buttonStyle(AtlasButtonStyle())
+                }
                 HStack(spacing: 8) {
                     AtlasSearchField(prompt: "Search skills", accessibilityTitle: "Search skills",
                                      text: $search, focus: $searchFocused)
@@ -589,14 +704,27 @@ struct LibraryView: View {
             } else {
                 ScrollViewReader { proxy in
                     // Never hand the table an ID it doesn't contain: AppKit would clear it mid-update.
-                    let selection = Binding<String?>(
-                        get: { skills.contains { $0.id == model.selectedSkillID } ? model.selectedSkillID : nil },
-                        set: { model.selectedSkillID = $0 }
+                    let selection = Binding<Set<String>>(
+                        get: {
+                            let visible = model.multiSelection.filter { id in skills.contains { $0.id == id } }
+                            if visible.count > 1 { return visible }
+                            return skills.contains { $0.id == model.selectedSkillID } ? [model.selectedSkillID!] : []
+                        },
+                        set: { ids in
+                            if ids.count > 1 {
+                                model.multiSelection = ids
+                            } else {
+                                model.multiSelection = []
+                                model.selectedSkillID = ids.first
+                            }
+                        }
                     )
                     List(skills, selection: selection) { skill in
-                        SkillRow(skill: skill)
+                        // The highlight is a row input: the table doesn't redraw row backgrounds when
+                        // selection is set from code (⌘A from the sidebar), only when the row changes.
+                        HighlightedSkillRow(skill: skill, highlighted: model.multiSelection.count > 1 && model.multiSelection.contains(skill.id))
                             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-                            .listRowBackground(model.selectedSkillID == skill.id ? AtlasColor.selected : AtlasColor.canvas)
+                            .listRowBackground(isHighlighted(skill.id) ? AtlasColor.selected : AtlasColor.canvas)
                             .listRowSeparatorTint(AtlasColor.border)
                             .tag(skill.id)
                             .id(skill.id)
@@ -629,6 +757,7 @@ struct LibraryView: View {
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
+                    .onDeleteCommand { reviewBulkRemoval(skills) }
                     // Each filter is a different dataset. A fresh table avoids diffing 62 → 233 rows while
                     // the selected row disappears, which made AppKit update selection mid-reload.
                     .id(currentFilter)
@@ -666,7 +795,7 @@ struct LibraryView: View {
                                         Text(issue.title).font(AtlasFont.label)
                                         if let path = issue.path {
                                             Text((path as NSString).abbreviatingWithTildeInPath)
-                                                .font(AtlasFont.metadata)
+                                                .font(AtlasFont.mono)
                                                 .foregroundStyle(AtlasColor.muted)
                                         }
                                         Text(issue.message)
@@ -684,8 +813,8 @@ struct LibraryView: View {
             }
             .font(AtlasFont.caption)
             .foregroundStyle(AtlasColor.muted)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
+            .padding(.horizontal, AtlasSpace.l)
+            .padding(.vertical, AtlasSpace.s)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(AtlasColor.canvas)
@@ -695,7 +824,7 @@ struct LibraryView: View {
         switch currentFilter {
         case .favourites: "Choose Add to Favourites on a skill to keep it here."
         case .recent: "Skills installed or first seen in the last two weeks appear here."
-        case .variants: "Every skill’s copies have the same instructions."
+        case .variants: "All copies of each skill match, including their supporting files."
         case .cache: "Codex hasn’t cached any plugin skills on this Mac."
         case .agent(let agent): "Install a skill for \(agent.name) or add a project in the sidebar."
         case .project: "This project has no skill folders yet. Install a skill and choose this project."
@@ -726,12 +855,14 @@ private struct SkillRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        let agents = self.agents
+        let readers = agents.map(\.name).joined(separator: ", ")
+        VStack(alignment: .leading, spacing: AtlasSpace.xs) {
             HStack(spacing: 6) {
-                Text(skill.manifest.name)
+                Text(skill.displayName)
                     .font(AtlasFont.rowTitle)
                     .lineLimit(1)
-                    .help(skill.manifest.name)
+                    .help(skill.displayName)
                 if skill.hasDifferentInstructions {
                     Image(systemName: "square.on.square")
                         .font(AtlasFont.metadata)
@@ -739,18 +870,17 @@ private struct SkillRow: View {
                         .accessibilityLabel("Multiple instruction versions")
                         .help("Copies of this skill have different instructions")
                 }
-                if let author = skill.author {
-                    Text(author.name)
-                        .font(AtlasFont.caption)
-                        .foregroundStyle(AtlasColor.muted)
-                        .lineLimit(1)
-                        .layoutPriority(-1)
-                        .help("By \(author.name) · \(author.help)")
-                }
                 Spacer(minLength: 4)
                 AgentStrip(agents: agents)
                     .foregroundStyle(AtlasColor.muted)
-                    .help("\(skill.locations.count) \(skill.locations.count == 1 ? "copy" : "copies") · \(agents.map(\.name).joined(separator: ", "))")
+                    .help("\(skill.locations.count) \(skill.locations.count == 1 ? "copy" : "copies") · \(readers)")
+            }
+            if let author = skill.author {
+                Text(author.byline)
+                    .font(AtlasFont.caption)
+                    .foregroundStyle(AtlasColor.muted)
+                    .lineLimit(1)
+                    .help(author.help)
             }
             Text(skill.manifest.description.isEmpty ? "No description" : skill.manifest.description)
                 .font(AtlasFont.caption)
@@ -758,29 +888,42 @@ private struct SkillRow: View {
                 .lineLimit(2)
         }
         .foregroundStyle(AtlasColor.ink)
-        .padding(.vertical, 9)
+        .padding(.vertical, 10)
         .accessibilityElement(children: .combine)
-        .accessibilityValue("\(skill.locations.count) \(skill.locations.count == 1 ? "copy" : "copies"), \(agents.map(\.name).joined(separator: ", "))")
+        .accessibilityValue("\(skill.locations.count) \(skill.locations.count == 1 ? "copy" : "copies"), \(readers)")
     }
 }
 
 /// Compact row of agent logos. Shows which agents can load a skill without reading labels.
+private struct HighlightedSkillRow: View {
+    let skill: Skill
+    let highlighted: Bool
+
+    var body: some View {
+        SkillRow(skill: skill)
+            // Reaches past the row insets to fill the whole row, like the list's own highlight.
+            .background {
+                if highlighted { Rectangle().fill(AtlasColor.selected).padding(.horizontal, -16) }
+            }
+    }
+}
+
 struct AgentStrip: View {
     let agents: [Agent]
-    var size: CGFloat = 12
     /// Logos before the rest collapse into "+N". The full list is in the row's help and accessibility value.
     var limit = 4
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: AtlasSpace.xs) {
             if agents.isEmpty {
-                Image(systemName: "shippingbox").font(.system(size: size - 1)).foregroundStyle(AtlasColor.muted)
+                Image(systemName: "shippingbox").font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
             }
-            ForEach(agents.prefix(limit)) { AgentLogo(agent: $0, size: size) }
+            ForEach(agents.prefix(limit)) { AgentLogo(agent: $0) }
             if agents.count > limit {
                 Text("+\(agents.count - limit)")
                     .font(AtlasFont.metadata)
                     .monospacedDigit()
+                    .help(agents.dropFirst(limit).map(\.name).formatted(.list(type: .and)))
             }
         }
         .fixedSize()
@@ -792,12 +935,14 @@ struct PackageIcon: View {
     let size: CGFloat
 
     var body: some View {
+        // Glyph and corner scale with the tile, so a small tile isn't crowded by a fixed 22 pt glyph.
+        let shape = RoundedRectangle(cornerRadius: (size * 0.23).rounded())
         Image(systemName: "shippingbox")
-            .font(.system(size: size * 0.47, weight: .medium))
+            .font(.system(size: (size * 0.46).rounded(), weight: .regular))
             .foregroundStyle(AtlasColor.ink)
             .frame(width: size, height: size)
-            .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(AtlasColor.border))
+            .background(AtlasColor.inset, in: shape)
+            .overlay(shape.strokeBorder(AtlasColor.border))
             .accessibilityHidden(true)
     }
 }
@@ -916,6 +1061,30 @@ extension LibraryView {
             await SourceBrowser.shared.listAddress()
             await SnapshotCapture.settle(1.5)
             SnapshotCapture.capture("command-discover")
+            NSApp.terminate(nil)
+            return
+        }
+        if only == "cache-review" {
+            model.reviewingPluginCache = true
+            await SnapshotCapture.settle(1.5)
+            SnapshotCapture.capture("cache-review")
+            model.reviewingPluginCache = false
+            await SnapshotCapture.settle()
+            NSApp.terminate(nil)
+            return
+        }
+        if only == "bulk" {
+            // Shows the selection panel and the review sheet. Never presses Move to Trash.
+            filter = .agent(.codex)
+            await SnapshotCapture.settle(1)
+            selectAllSkills()
+            await SnapshotCapture.settle(0.8)
+            SnapshotCapture.capture("bulk-selection")
+            reviewBulkRemoval(visibleSortedSkills)
+            await SnapshotCapture.settle(1.2)
+            SnapshotCapture.capture("bulk-sheet")
+            model.bulkRemoval = nil
+            await SnapshotCapture.settle(0.6)
             NSApp.terminate(nil)
             return
         }
@@ -1136,28 +1305,34 @@ private struct SidebarRow: View {
     let agent: Agent?
     let count: Int?
     let selected: Bool
+    var muted = false
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: AtlasSpace.s) {
             Group {
                 if let agent {
                     AgentLogo(agent: agent)
                 } else {
-                    Image(systemName: icon).foregroundStyle(AtlasColor.muted)
+                    Image(systemName: icon)
+                        .foregroundStyle(selected ? AtlasColor.ink : AtlasColor.muted)
                 }
             }
             .frame(width: 18, height: 16)
+            // One weight for every state: swapping to semibold on selection made titles jump wider.
+            // The pill and the icon turning ink carry the selection.
             Text(title)
-                .font(selected ? AtlasFont.rowTitle : AtlasFont.body)
+                .font(AtlasFont.body)
                 .lineLimit(1)
             Spacer(minLength: 3)
             if let count {
                 Text(count, format: .number)
                     .font(AtlasFont.metadata)
+                    .monospacedDigit()
                     .foregroundStyle(AtlasColor.muted)
+                    .contentTransition(.numericText())
             }
         }
-        .foregroundStyle(AtlasColor.ink)
+        .foregroundStyle(muted ? AtlasColor.muted : AtlasColor.ink)
     }
 }
 
@@ -1165,9 +1340,10 @@ private struct SidebarRow: View {
 private struct SidebarButtonStyle: ButtonStyle {
     let selected: Bool
     let focused: Bool
+    let namespace: Namespace.ID
 
     func makeBody(configuration: Configuration) -> some View {
-        Row(configuration: configuration, selected: selected, focused: focused)
+        Row(configuration: configuration, selected: selected, focused: focused, namespace: namespace)
     }
 
     private struct Row: View {
@@ -1175,20 +1351,29 @@ private struct SidebarButtonStyle: ButtonStyle {
         let configuration: Configuration
         let selected: Bool
         let focused: Bool
+        let namespace: Namespace.ID
 
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: 7)
             configuration.label
-                .padding(.horizontal, 8)
+                .padding(.horizontal, AtlasSpace.s)
                 .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
-                .background(fill, in: shape)
+                .background {
+                    // Hover and press sit under the selection pill, which is shared across rows.
+                    shape.fill(hoverFill).animation(AtlasMotion.hover(hovered), value: hovered)
+                    if selected {
+                        shape.fill(AtlasColor.selected)
+                            .matchedGeometryEffect(id: "sidebarSelection", in: namespace)
+                    }
+                }
                 .overlay(shape.strokeBorder(focused ? AtlasColor.focus : .clear))
                 .contentShape(shape)
                 .onHover { hovered = $0 }
         }
 
-        private var fill: Color {
-            if selected || configuration.isPressed { return AtlasColor.selected }
+        private var hoverFill: Color {
+            if selected { return .clear }
+            if configuration.isPressed { return AtlasColor.selected }
             return hovered ? AtlasColor.fill : .clear
         }
     }

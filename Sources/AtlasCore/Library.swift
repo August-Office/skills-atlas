@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -51,7 +52,10 @@ public actor Library {
     let discovery: Discovery
     let stateDirectory: URL
     private let historyFile: URL
+    private var scannedManifests: [String: SkillManifest] = [:]
     private let fingerprints = FingerprintCache()
+    /// Health analyses by package, reused across runs. Per library, so one library's pruning never evicts another's.
+    nonisolated let healthCache = HealthCache()
     /// Activity counts; see Activity/ActivityIndex.swift.
     let activityIndex: ActivityIndex
 
@@ -78,6 +82,7 @@ public actor Library {
             issues.append(ScanIssue(.history, path: historyFile.path,
                                     "Atlas can’t read its install history, so removal is turned off until it can. \(error.localizedDescription)"))
         }
+        var nextManifests: [String: SkillManifest] = [:]
         var locations: [SkillLocation] = []
         var seenPaths = Set<String>()
         var historyChanged = false
@@ -96,7 +101,16 @@ public actor Library {
                 let agents = discovery.agents(for: root, folder: folder)
                 guard !agents.isEmpty, seenPaths.insert(file.path).inserted else { continue }
                 do {
-                    let manifest = try loadManifest(folder, file: file)
+                    let readable = try readableManifest(file)
+                    let data = try Data(contentsOf: readable)
+                    let cached = scannedManifests[file.path]
+                    let manifest: SkillManifest
+                    if let cached, cached.digest == SHA256.hash(data: data) {
+                        manifest = cached
+                    } else {
+                        manifest = try SkillManifest.read(data, fallback: folder.lastPathComponent)
+                    }
+                    nextManifests[file.path] = manifest
                     let id = FileIdentity(folder.resolvingSymlinksInPath())
                     let previous = history.locations[file.path]
                     let installed = id == nil || id != previous?.identity ? nil : previous?.installation
@@ -106,7 +120,7 @@ public actor Library {
                         history.locations[file.path] = seen
                         historyChanged = true
                     }
-                    let resolved = file.resolvingSymlinksInPath().standardizedFileURL
+                    let resolved = readable.standardizedFileURL
                     let directoryOrigin = directoryOrigins[resolved.deletingLastPathComponent().path]
                     let modified = try? resolved.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate?.plausibleFileDate
                     let linked = resolved.path != file.standardizedFileURL.path
@@ -128,10 +142,13 @@ public actor Library {
                         issues.append(ScanIssue(.unreadableFolder, path: folder.path, error.localizedDescription))
                     }
                     let origin = installed?.source ?? directoryOrigin ?? root.origin
-                    let availability: SkillAvailability = switch root.scope {
-                    case .cache: .cached
+                    var availability: SkillAvailability = switch root.scope {
+                    case .cache: root.availability ?? .cached
                     case .plugin: root.availability ?? .unknown
                     default: .available
+                    }
+                    if let switches = root.skillSwitches {
+                        availability = switches.availability(availability, name: manifest.name, file: readable)
                     }
                     locations.append(SkillLocation(
                         file: file, folder: folder, resolvedFolder: resolved.deletingLastPathComponent(),
@@ -159,6 +176,7 @@ public actor Library {
             catch { issues.append(ScanIssue(.history, path: historyFile.path, "Atlas couldn’t save its history. \(error.localizedDescription)")) }
         }
 
+        scannedManifests = nextManifests
         return Catalog(skills: SkillGrouping.group(locations), issues: issues)
     }
 

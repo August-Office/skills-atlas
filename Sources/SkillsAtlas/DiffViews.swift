@@ -50,7 +50,7 @@ struct PackageDifferenceView: View {
                         .accessibilityAddTraits(file.id == selected?.id ? .isSelected : [])
                     }
                 }
-                .padding(6)
+                .padding(AtlasSpace.s)
             }
         }
     }
@@ -233,7 +233,7 @@ struct DiffSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(AtlasFont.heading).tracking(-0.5).accessibilityAddTraits(.isHeader)
+                Text(title).atlasHeading().accessibilityAddTraits(.isHeader)
                 Text(subtitle)
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)

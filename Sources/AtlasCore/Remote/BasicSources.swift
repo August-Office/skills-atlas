@@ -21,7 +21,7 @@ public struct SkillsShSource: SkillSource {
         let parts = skill.source.split(separator: "/")
         let repository = parts.count == 2 ? "https://github.com/\(skill.source)" : nil
         return RemoteSkill(
-            id: "skills.sh/" + skill.id, name: skill.name, author: parts.count == 2 ? String(parts[0]) : skill.source,
+            id: "skills.sh/" + skill.id, name: skill.name,
             repository: repository, installs: skill.installs, origin: .skillsSh(skill),
             provenance: ProvenanceRecord(kind: .skillsSh, repository: repository)
         )

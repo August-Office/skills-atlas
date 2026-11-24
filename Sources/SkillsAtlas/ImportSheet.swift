@@ -15,6 +15,7 @@ struct ImportSheet: View {
     @State private var showingSecurity = false
     @State private var confirmCritical = false
     @State private var plan: [InstallTarget] = []
+    @State private var plannedKey: String?
     @State private var destinations: [Agent: URL] = [:]
     @State private var installed: Set<Agent> = []
     @State private var failures: [Agent: String] = [:]
@@ -38,19 +39,18 @@ struct ImportSheet: View {
     private var pending: [Agent] { targets.filter { !installed.contains($0) && !exists($0) } }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 15) {
+        VStack(alignment: .leading, spacing: AtlasSpace.l) {
             HStack(spacing: 12) {
-                PackageIcon(size: 43)
+                PackageIcon(size: 44)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Install Skill").font(AtlasFont.heading).tracking(-0.5)
+                    Text("Install \(request.manifest.name)").atlasHeading()
                         .accessibilityAddTraits(.isHeader)
-                    HStack(spacing: 6) {
-                        Text(request.manifest.name)
-                        if let author = request.manifest.metadata["author"], !author.isEmpty {
-                            Text("by \(author)").help("Author declared in SKILL.md")
+                    Group {
+                        if let author = request.manifest.author {
+                            Text("By \(author)").help("Credited in SKILL.md")
                         } else if case .directory(let package) = request.source,
                                   let owner = package.page.pathComponents.dropFirst().first {
-                            Text("by \(owner)").help("Owner of this skill’s source on Skills.sh")
+                            Text("Published by \(owner)").help("Owner of this skill’s source on Skills.sh")
                         }
                     }
                     .foregroundStyle(AtlasColor.muted)
@@ -60,10 +60,18 @@ struct ImportSheet: View {
                 review.fixedSize(horizontal: false, vertical: true)
                 ScrollView { review }
             }
-            .frame(maxHeight: 370)
+            .frame(maxHeight: 420)
             AtlasDivider()
             HStack {
-                if installing { ProgressView("Installing…").controlSize(.small) }
+                if installing {
+                    ProgressView("Installing…").controlSize(.small)
+                } else if plannedKey == destinationKey, pending.isEmpty, installed.isEmpty {
+                    // Say why Install is unavailable instead of leaving a grey button to decode.
+                    Text(agents.isEmpty ? "Choose at least one agent." : "The chosen agents already have this skill.")
+                        .font(AtlasFont.caption)
+                        .foregroundStyle(AtlasColor.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                 .buttonStyle(AtlasButtonStyle())
@@ -74,7 +82,7 @@ struct ImportSheet: View {
                 }
                     .buttonStyle(AtlasButtonStyle(prominent: true))
                     .keyboardShortcut(.defaultAction)
-                    .disabled(installing || pending.isEmpty || request.manifest.warning != nil || request.blocker != nil
+                    .disabled(installing || plannedKey != destinationKey || pending.isEmpty || request.manifest.warning != nil || request.blocker != nil
                               || security == .checking)
                     .help(security == .checking ? "Atlas is reviewing the package. Install is available when it finishes."
                           : pending.isEmpty ? "Choose at least one agent that doesn’t have this skill yet"
@@ -84,8 +92,8 @@ struct ImportSheet: View {
         .font(AtlasFont.body)
         .foregroundStyle(AtlasColor.ink)
         .tint(AtlasColor.ink)
-        .padding(24)
-        .frame(width: 490)
+        .padding(AtlasSpace.sheet)
+        .frame(width: 520)
         .background(AtlasColor.canvas)
         .interactiveDismissDisabled(installing)
         .onAppear(perform: applySuggestions)
@@ -104,12 +112,14 @@ struct ImportSheet: View {
         }
         .task(id: destinationKey) {
             error = nil
+            let key = destinationKey
             let planned = await model.library.installTargets(for: agents, project: project)
             var paths: [Agent: URL] = [:]
             for target in planned {
                 paths[target.agent] = await model.library.destination(for: request.manifest.name, agent: target.agent, project: project)
             }
             guard !Task.isCancelled else { return }
+            plannedKey = key
             plan = planned
             destinations = paths
             installed = []
@@ -118,14 +128,14 @@ struct ImportSheet: View {
     }
 
     private var review: some View {
-        VStack(alignment: .leading, spacing: 15) {
+        VStack(alignment: .leading, spacing: AtlasSpace.l) {
             if !request.manifest.description.isEmpty {
                 Text(request.manifest.description).lineLimit(4).foregroundStyle(AtlasColor.muted)
             }
             if case .directory(let package) = request.source {
                 Link(destination: package.page) {
                     Label(package.page.path.dropFirst(), systemImage: "arrow.up.right.square")
-                        .font(AtlasFont.metadata)
+                        .font(AtlasFont.mono)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -152,7 +162,7 @@ struct ImportSheet: View {
             }
             let files = request.entries.filter { $0.kind != .directory }
             if !files.isEmpty {
-                DisclosureGroup("Package Files (\(files.count))", isExpanded: $showingFiles) {
+                DisclosureGroup("Files to Install (\(files.count))", isExpanded: $showingFiles) {
                     ScrollView {
                         PackageFileList(entries: request.entries, excluded: request.excluded)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -189,22 +199,7 @@ struct ImportSheet: View {
     }
 
     private var installationLocation: some View {
-        DetailGroup(title: "Install For", icon: "person.2") {
-            HStack {
-                Text("\(agents.count) of \(Agent.allCases.count) agents")
-                    .font(AtlasFont.caption)
-                    .foregroundStyle(AtlasColor.muted)
-                Spacer()
-                Toggle("All Agents", isOn: Binding(
-                    get: { agents.count == Agent.allCases.count },
-                    set: { agents = $0 ? Set(Agent.allCases) : [.codex] }
-                ))
-                .toggleStyle(.checkbox)
-                .help("Install for every agent Atlas supports")
-                Toggle("Show All", isOn: $showAllAgents)
-                    .toggleStyle(.checkbox)
-                    .help("Show agents that aren’t installed on this Mac")
-            }
+        DetailGroup(title: "Choose Agents", icon: "person.2") {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8, alignment: .leading)], alignment: .leading, spacing: 8) {
                 ForEach(listedAgents) { agent in
                     Toggle(isOn: Binding(
@@ -215,20 +210,38 @@ struct ImportSheet: View {
                             agents = next
                         }
                     )) {
-                        AgentLabel(agent: agent, logoSize: 14)
+                        AgentLabel(agent: agent)
                     }
                     .toggleStyle(.checkbox)
                     .help("Make this skill available to \(agent.name)")
                 }
             }
-            Picker("Install In", selection: $inProject) {
-                Text("Personal").tag(false)
-                if let project = model.project { Text(project.lastPathComponent).tag(true) }
+            HStack {
+                if !model.relevantAgents.isEmpty && model.relevantAgents.count < Agent.allCases.count {
+                    Button(showAllAgents ? "Show Fewer Agents" : "Show All Agents") { showAllAgents.toggle() }
+                        .buttonStyle(.link)
+                }
+                Spacer()
+                Menu("Selection") {
+                    Button("Select All Agents") { agents = Set(Agent.allCases) }
+                    Button("Clear Selection") { agents = [] }
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
             }
-            .help("Personal installs work in every project. A project install only applies inside that folder.")
+            if let project = model.project {
+                Picker("Use in", selection: $inProject) {
+                    Text("All My Projects").tag(false)
+                    Text(project.lastPathComponent).tag(true)
+                }
+            } else {
+                Label("Available across your projects", systemImage: "folder")
+                    .font(AtlasFont.caption)
+                    .foregroundStyle(AtlasColor.muted)
+            }
             if !targets.isEmpty {
                 AtlasDivider()
-                VStack(alignment: .leading, spacing: 9) {
+                VStack(alignment: .leading, spacing: AtlasSpace.s) {
                     ForEach(plan, id: \.agent) { target in destinationRow(target) }
                 }
             }
@@ -239,13 +252,9 @@ struct ImportSheet: View {
         let agent = target.agent
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(destinations[agent].map { ($0.path as NSString).abbreviatingWithTildeInPath } ?? "…")
-                    .font(AtlasFont.metadata)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 5) {
+                HStack(spacing: AtlasSpace.xs) {
                     Text("For")
-                    AgentStrip(agents: target.serves, size: 11)
+                    AgentStrip(agents: target.serves)
                     Text(target.serves.map(\.name).joined(separator: ", ")).lineLimit(1)
                 }
                 .font(AtlasFont.caption)
@@ -256,7 +265,16 @@ struct ImportSheet: View {
                         .font(AtlasFont.caption)
                         .foregroundStyle(AtlasColor.muted)
                         .fixedSize(horizontal: false, vertical: true)
-                        .help("These agents read this folder too, so they’ll also load the skill.")
+                        .help("These agents also look for skills in this folder.")
+                }
+                if let path = destinations[agent]?.path {
+                    DisclosureGroup("Install folder") {
+                        Text((path as NSString).abbreviatingWithTildeInPath)
+                            .font(AtlasFont.mono)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(AtlasFont.caption)
                 }
                 if let failure = failures[agent] {
                     Label(failure, systemImage: "exclamationmark.triangle")

@@ -67,6 +67,14 @@ final class UpdatesStore {
 
     func markUpdated(_ id: String) { updated.insert(id) }
 
+    /// Tells Health which skills have a newer version, from the last check minus copies updated since.
+    func publishOutdated(to model: LibraryModel) {
+        let copies = Set(candidates.compactMap { statuses[$0.id] }
+            .filter { $0.state == .updateAvailable && !updated.contains($0.id) }
+            .map { $0.candidate.location.id })
+        model.outdatedSkillIDs = Set(model.skills.filter { $0.locations.contains { copies.contains($0.id) } }.map(\.id))
+    }
+
     /// Updates that need no decision: an update is available and the copy has no local changes.
     var quietUpdates: [UpdateStatus] {
         candidates.compactMap { statuses[$0.id] }.filter {
@@ -101,7 +109,7 @@ struct UpdatesView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: AtlasSpace.xl) {
                 header
                 if let error = store.error {
                     Label(error, systemImage: "exclamationmark.triangle")
@@ -123,7 +131,7 @@ struct UpdatesView: View {
                 }
             }
             .frame(maxWidth: 1050, alignment: .leading)
-            .padding(28)
+            .padding(AtlasSpace.page)
             .frame(maxWidth: .infinity)
         }
         .background(AtlasColor.canvas)
@@ -139,7 +147,7 @@ struct UpdatesView: View {
     private var header: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Updates").font(AtlasFont.title).tracking(-0.7).accessibilityAddTraits(.isHeader)
+                Text("Updates").atlasTitle().accessibilityAddTraits(.isHeader)
                 Text(subtitle)
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
@@ -148,7 +156,7 @@ struct UpdatesView: View {
             Spacer()
             Button("GitHub Token…") { showingToken = true }
                 .help(store.hasToken ? "A GitHub token is saved in your Keychain" : "Add an optional token to raise GitHub’s request limit")
-            Button { Task { await store.check() } } label: {
+            Button { Task { await store.check(); store.publishOutdated(to: model) } } label: {
                 Label(store.checking ? "Checking" : "Check for Updates", systemImage: "arrow.down.circle")
             }
             .buttonStyle(AtlasButtonStyle(prominent: true))
@@ -208,10 +216,10 @@ struct UpdatesView: View {
     private func metric(_ title: String, _ value: Int, _ help: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted).lineLimit(1)
-            Text(value, format: .number).font(AtlasFont.heading).monospacedDigit()
+            Text(value, format: .number).atlasHeading().monospacedDigit()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
+        .padding(AtlasSpace.l)
         .help(help)
         .accessibilityElement(children: .combine)
     }
@@ -392,7 +400,7 @@ private struct UpdateReviewSheet: View {
             HStack(spacing: 12) {
                 PackageIcon(size: 43)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Review Update").font(AtlasFont.heading).tracking(-0.5).accessibilityAddTraits(.isHeader)
+                    Text("Review Update").atlasHeading().accessibilityAddTraits(.isHeader)
                     Text(headline).foregroundStyle(AtlasColor.muted).lineLimit(1).truncationMode(.middle)
                 }
             }
@@ -482,7 +490,7 @@ private struct UpdateReviewSheet: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(10)
+            .padding(AtlasSpace.m)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(chosen ? AtlasColor.fill : AtlasColor.canvas, in: shape)
             .overlay(shape.strokeBorder(chosen ? AtlasColor.focus : AtlasColor.border))
@@ -506,6 +514,7 @@ private struct UpdateReviewSheet: View {
                 _ = try await model.library.applyUpdate(plan, decision: decision)
                 store.markUpdated(plan.location.id)
                 await model.reload()
+                store.publishOutdated(to: model)
                 dismiss()
             } catch {
                 self.error = error.localizedDescription
@@ -532,7 +541,7 @@ private struct BatchUpdateSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Update Without Local Changes").font(AtlasFont.heading).tracking(-0.5).accessibilityAddTraits(.isHeader)
+                Text("Update Without Local Changes").atlasHeading().accessibilityAddTraits(.isHeader)
                 Text(phase == .preparing
                      ? "Downloading \(min(plans.count + skipped.count + 1, statuses.count)) of \(statuses.count) to show what changes"
                      : "These copies have no local changes. Atlas backs up each one before replacing it.")
@@ -618,7 +627,7 @@ private struct BatchUpdateSheet: View {
                     PackageDifferenceView(difference: plan.difference).frame(height: 320)
                 }
             }
-            .padding(14)
+            .padding(AtlasSpace.l)
         }
     }
 
@@ -657,6 +666,7 @@ private struct BatchUpdateSheet: View {
             }
         }
         await model.reload()
+        store.publishOutdated(to: model)
         phase = .done
     }
 }
@@ -671,7 +681,7 @@ struct GitHubTokenSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("GitHub Token").font(AtlasFont.heading).tracking(-0.5).accessibilityAddTraits(.isHeader)
+                Text("GitHub Token").atlasHeading().accessibilityAddTraits(.isHeader)
                 Text("Optional. Raises GitHub’s limit from 60 to 5,000 requests an hour.")
                     .foregroundStyle(AtlasColor.muted)
                     .help("A fine-grained token with no permissions is enough to read public repositories.")

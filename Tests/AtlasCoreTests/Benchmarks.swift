@@ -15,6 +15,8 @@ struct Benchmarks {
         let cold = try await clock.measure { catalog = await library.scan(includePluginCache: true) }
         let warm = try await clock.measure { catalog = await library.scan(includePluginCache: true) }
         let skills = catalog?.skills ?? []
+        let updates = await clock.measure { _ = await library.updateCandidates(in: skills) }
+        print("BENCH updateCandidates=\(updates)")
         let locations = skills.flatMap(\.locations)
         print("BENCH skills=\(skills.count) copies=\(locations.count) issues=\(catalog?.issues.count ?? 0) cold=\(cold) warm=\(warm)")
         print("BENCH split=\(skills.filter { $0.qualifier != nil }.map(\.id))")

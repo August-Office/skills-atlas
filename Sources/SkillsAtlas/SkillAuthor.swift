@@ -1,8 +1,6 @@
 import AtlasCore
 import Foundation
 
-/// Who made a skill. Prefers the `author` the skill declares in SKILL.md, then the owner of the
-/// source it was installed from (GitHub or Skills.sh).
 struct SkillAuthor: Equatable {
     enum Origin { case manifest, source }
 
@@ -11,9 +9,13 @@ struct SkillAuthor: Equatable {
     /// The author's profile when the name came from a GitHub source.
     let profile: URL?
 
+    var byline: String {
+        origin == .manifest ? "By \(name)" : "Published by \(name)"
+    }
+
     var help: String {
         switch origin {
-        case .manifest: "Author declared in SKILL.md"
+        case .manifest: "Credited in SKILL.md"
         case .source: "Owner of the source this copy was installed from"
         }
     }
@@ -21,26 +23,24 @@ struct SkillAuthor: Equatable {
 
 extension SkillLocation {
     var author: SkillAuthor? {
-        if let name = manifest.metadata["author"]?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+        if let name = manifest.author {
             return SkillAuthor(name: name, origin: .manifest, profile: nil)
         }
-        if let owner = Self.githubOwner(provenance) ?? directorySkill?.source.split(separator: "/").first.map(String.init),
-           !owner.isEmpty {
-            return SkillAuthor(name: owner, origin: .source, profile: URL(string: "https://github.com/\(owner)"))
+        if let source = provenance.flatMap(GitHubReference.init) ?? directorySkill.flatMap({ GitHubReference($0.source) }) {
+            return SkillAuthor(name: source.owner, origin: .source,
+                               profile: URL(string: "https://github.com/\(source.owner)"))
         }
         return nil
-    }
-
-    private static func githubOwner(_ provenance: String?) -> String? {
-        guard let provenance, provenance.hasPrefix("github.com/") else { return nil }
-        let parts = provenance.split(separator: "/")
-        return parts.count >= 2 ? String(parts[1]) : nil
     }
 }
 
 extension Skill {
     var author: SkillAuthor? {
-        locations.lazy.compactMap(\.author).first { $0.origin == .manifest }
-            ?? locations.lazy.compactMap(\.author).first
+        let credits = activeLocations.compactMap(\.author)
+        let declared = credits.filter { $0.origin == .manifest }
+        let candidates = declared.isEmpty ? credits : declared
+        guard let first = candidates.first,
+              candidates.allSatisfy({ $0.name.caseInsensitiveCompare(first.name) == .orderedSame }) else { return nil }
+        return first
     }
 }

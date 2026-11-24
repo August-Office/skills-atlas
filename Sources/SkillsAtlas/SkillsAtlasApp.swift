@@ -27,6 +27,7 @@ struct SkillsAtlasApp: App {
             CommandGroup(after: .newItem) {
                 Button("Install Skill…") { library.chooseImport() }
                     .keyboardShortcut("i", modifiers: [.command, .shift])
+                Button("Review Plugin Cache…") { library.reviewingPluginCache = true }
                 Button("Refresh Library") { Task { await library.refresh() } }
                     .keyboardShortcut("r")
                     .disabled(library.loading)
@@ -77,6 +78,7 @@ final class AppUpdater {
 final class LibraryModel {
     let library: Library
     private(set) var skills: [Skill] = []
+    private(set) var skillCountsByAgent: [Agent: Int] = [:]
     private(set) var issues: [ScanIssue] = []
     private(set) var loading = false
     private(set) var hasLoaded = false
@@ -92,13 +94,19 @@ final class LibraryModel {
     private(set) var iCloudError: String?
     var importing: ImportRequest?
     var removing: RemovalRequest?
+    var bulkRemoval: BulkRemovalRequest?
     var removalSummary: String?
     var notification: String?
     var selectedSkillID: String?
+    /// Two or more skills chosen with ⌘A, ⇧- or ⌘-click. One skill uses `selectedSkillID`.
+    var multiSelection: Set<String> = []
+    /// Skills with a newer version, from the last update check in the Updates tab. Empty until one runs.
+    var outdatedSkillIDs: Set<String> = []
     var inspectorTab: InspectorTab = .overview
     var installedSkillID: String?
     var creatingSkill = false
     var planRequest: PlanRequest?
+    var reviewingPluginCache = CommandLine.arguments.contains("--review-plugin-cache")
     var showingCollections = false
     var showingMatrix = false
     var portabilitySheet: PortabilitySheet?
@@ -170,6 +178,10 @@ final class LibraryModel {
             guard snapshot == project, includeICloud == iCloudEnabled else {
                 reloadRequested = true
                 continue
+            }
+            skillCountsByAgent = catalog.skills.reduce(into: [:]) { counts, skill in
+                let agents = Set(skill.locations.filter { $0.scope != .cache }.flatMap(\.agents))
+                for agent in agents { counts[agent, default: 0] += 1 }
             }
             skills = catalog.skills
             issues = catalog.issues

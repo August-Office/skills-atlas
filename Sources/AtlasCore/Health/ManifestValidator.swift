@@ -9,12 +9,12 @@ public enum ManifestValidator {
     /// Fields defined by the specification.
     static let specFields: Set<String> = ["name", "description", "license", "compatibility", "metadata", "allowed-tools"]
     /// Fields agents add on top of the specification. Atlas doesn't flag these as unknown.
-    static let agentFields: Set<String> = [
+    static let agentFields: Set<String> = Set([
         "model", "disable-model-invocation", "user-invocable", "argument-hint", "context", "agent", "hooks",
-        "version", "author", "tags", "when_to_use", "when-to-use", "effort", "paths", "shell", "source", "homepage",
+        "version", "author", "authors", "tags", "when_to_use", "when-to-use", "effort", "paths", "shell", "source", "homepage",
         "repository", "category", "keywords", "title", "icon", "mode", "triggers", "dependencies", "requires",
         "platforms", "globs", "always-apply", "alwaysApply",
-    ]
+    ] + SkillManifest.publicationDateKeys + SkillManifest.updateDateKeys)
     static let maxNameLength = 64
     static let maxDescriptionLength = 1024
     static let maxCompatibilityLength = 500
@@ -69,17 +69,17 @@ public enum ManifestValidator {
         }
 
         guard let first = lines.first, trimmedEnd(first) == "---" else {
-            add(.manifestMissingFrontmatter, .warning, "No frontmatter",
-                "SKILL.md must start with YAML frontmatter between `---` lines that sets `name` and `description`. Agents use the description to decide when to load the skill.",
-                "Add a frontmatter block at the top of SKILL.md.", line: 1)
+            add(.manifestMissingFrontmatter, .warning, "No settings block at the top",
+                "SKILL.md must start with a settings block between `---` lines that sets `name` and `description`. Agents use the description to decide when to load the skill.",
+                "Add a settings block at the top of SKILL.md.", line: 1)
             result.bodyLines = Array(lines)
             checkBody(&result, folderPaths: paths)
             return result
         }
         guard let closing = lines.indices.dropFirst().first(where: { trimmedEnd(lines[$0]) == "---" }) else {
-            add(.manifestUnterminatedFrontmatter, .warning, "Frontmatter isn’t closed",
-                "The frontmatter opens with `---` on line 1 but no closing `---` line follows, so agents can’t tell where the metadata ends.",
-                "Add a `---` line after the last frontmatter field.", line: 1)
+            add(.manifestUnterminatedFrontmatter, .warning, "Settings block isn’t closed",
+                "The settings block opens with `---` on line 1 but has no closing `---` line, so agents can’t tell where it ends.",
+                "Add a `---` line after the last setting.", line: 1)
             return result
         }
         let frontmatter = lines[1..<closing].joined(separator: "\n")
@@ -92,8 +92,8 @@ public enum ManifestValidator {
             node = try Yams.compose(yaml: frontmatter)
         } catch {
             let (line, problem) = describe(error)
-            add(.manifestYAMLError, .warning, "Frontmatter isn’t valid YAML",
-                "Agents can’t read the name or description when the YAML doesn’t parse. \(problem)",
+            add(.manifestYAMLError, .warning, "Settings block has a formatting error",
+                "Agents can’t read the name or description while the formatting is broken. \(problem)",
                 "Fix the YAML on the line shown. Quote values that contain `: ` or start with a special character.",
                 line: line.map { $0 + 1 })
             checkBody(&result, folderPaths: paths)
@@ -107,8 +107,8 @@ public enum ManifestValidator {
                     "The frontmatter is empty. Agents use `description` to decide when to load a skill.",
                     "Add `description:` saying what the skill does and when to use it.", line: 1)
             } else {
-                add(.manifestNotMapping, .warning, "Frontmatter isn’t a set of fields",
-                    "The frontmatter must be YAML `key: value` pairs.", "Rewrite the frontmatter as `name:` and `description:` fields.",
+                add(.manifestNotMapping, .warning, "Settings block isn’t a list of settings",
+                    "The settings block must be `key: value` lines.", "Rewrite the settings block with `name:` and `description:` lines.",
                     line: 2)
             }
             checkBody(&result, folderPaths: paths)

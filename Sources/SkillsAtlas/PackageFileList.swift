@@ -16,7 +16,7 @@ struct PackageFileList: View {
             Text(summary)
                 .font(AtlasFont.caption)
                 .foregroundStyle(AtlasColor.muted)
-            LazyVStack(alignment: .leading, spacing: 5) {
+            LazyVStack(alignment: .leading, spacing: AtlasSpace.xs) {
                 ForEach(files) { entry in row(entry) }
             }
             if !excluded.isEmpty {
@@ -48,7 +48,7 @@ struct PackageFileList: View {
                 .frame(width: 14)
                 .accessibilityHidden(true)
             Text(entry.path)
-                .font(AtlasFont.metadata)
+                .font(AtlasFont.mono)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
             ForEach(flags(for: entry), id: \.self) { flag in

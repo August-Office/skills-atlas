@@ -68,7 +68,7 @@ public struct GitHubSource: SkillSource {
         let name = folder.split(separator: "/").last.map(String.init) ?? reference.repo
         let narrowed = GitHubReference(owner: reference.owner, repo: reference.repo, ref: reference.ref, path: folder)!
         return RemoteSkill(
-            id: "github.com/\(reference.owner)/\(reference.repo)/\(folder)", name: name, author: reference.owner,
+            id: "github.com/\(reference.owner)/\(reference.repo)/\(folder)", name: name,
             repository: reference.repositoryURL.absoluteString, origin: .github(narrowed),
             provenance: ProvenanceRecord(kind: .github, repository: reference.repositoryURL.absoluteString,
                                          path: folder, ref: reference.ref, tree: tree)

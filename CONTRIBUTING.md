@@ -1,7 +1,7 @@
 # Contributing to Skills Atlas
 
-Thanks for helping. Bug reports, agent definitions, fixes and docs are all welcome. Please open an
-issue before large changes so we can agree on the approach.
+We welcome bug reports, new agent definitions, fixes and documentation. For a large change, open an
+issue first so we can agree on the approach before you start coding.
 
 By contributing you agree your work is released under the [MIT License](LICENSE).
 

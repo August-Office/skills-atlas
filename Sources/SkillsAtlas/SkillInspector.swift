@@ -18,7 +18,7 @@ enum InspectorTab: String, Identifiable, CaseIterable {
         case .instructions: "Read SKILL.md, the instructions the agent follows when it uses this skill"
         case .files: "Every file in the skill’s folder, including scripts and references"
         case .versions: "Source, updates, earlier versions and comparisons"
-        case .security: "What Atlas’s static checks found in this copy"
+        case .security: "Review potential risks in this copy"
         case .activity: "Which models called this skill, from agent history on this Mac"
         }
     }
@@ -48,15 +48,21 @@ struct SkillInspector: View {
             header
             AtlasDivider()
             ScrollView {
-                VStack(alignment: .leading, spacing: 19) {
+                VStack(alignment: .leading, spacing: 20) {
                     switch tab {
                     case .overview: overview
                     case .instructions:
                         InstructionView(library: model.library, skill: skill, location: location)
                             .id(location.id)
-                    case .files: SkillFiles(library: model.library, folder: location.folder)
-                    case .versions: SkillVersionsView(model: model, skill: skill, location: location)
-                    case .security: SkillSecurityView(model: model, location: location)
+                    case .files:
+                        SkillFiles(library: model.library, folder: location.folder)
+                            .id(location.id)
+                    case .versions:
+                        SkillVersionsView(model: model, skill: skill, location: location)
+                            .id(location.id)
+                    case .security:
+                        SkillSecurityView(model: model, location: location)
+                            .id(location.id)
                     case .activity: activity
                     }
                 }
@@ -119,20 +125,20 @@ struct SkillInspector: View {
 
             tabs
 
-            if [.instructions, .files].contains(tab), skill.locations.count > 1 {
-                Picker("Location", selection: Binding(get: { location.id }, set: { locationID = $0 })) {
+            if [.instructions, .files, .versions, .security].contains(tab), skill.locations.count > 1 {
+                Picker("Copy", selection: Binding(get: { location.id }, set: { locationID = $0 })) {
                     ForEach(skill.locations) { row in
                         Text(InstructionView.shortPath(row)).tag(row.id)
                     }
                 }
                 .lineLimit(1)
-                .fixedSize()
-                .help("Showing SKILL.md from \(location.file.path). Choose another copy to read or compare it.")
+                .truncationMode(.middle)
+                .help("Choose the installed copy to inspect. Currently showing \(location.folder.path).")
             }
         }
         .frame(maxWidth: 800, alignment: .leading)
         .padding(.horizontal, 24)
-        .padding(.top, 22)
+        .padding(.top, AtlasSpace.xl)
         .padding(.bottom, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -142,18 +148,17 @@ struct SkillInspector: View {
             PackageIcon(size: 44)
             VStack(alignment: .leading, spacing: 4) {
                 Text(skill.manifest.name)
-                    .font(AtlasFont.title)
-                    .tracking(-0.85)
+                    .atlasTitle()
                     .lineLimit(2)
                     .textSelection(.enabled)
                     .accessibilityAddTraits(.isHeader)
-                HStack(spacing: 5) {
-                    if let author = skill.author {
+                HStack(spacing: AtlasSpace.xs) {
+                    if let author = (tab == .overview || tab == .activity) ? skill.author : location.author {
                         if let profile = author.profile {
-                            Link("by \(author.name)", destination: profile)
+                            Link(author.byline, destination: profile)
                                 .help("\(author.help). Opens \(profile.absoluteString)")
                         } else {
-                            Text("by \(author.name)").help(author.help)
+                            Text(author.byline).help(author.help)
                         }
                         Text("·").accessibilityHidden(true)
                     }
@@ -168,32 +173,44 @@ struct SkillInspector: View {
     private var skillActions: some View {
         HStack(spacing: 8) {
             let favourite = model.favourites.contains(skill.id)
-            Button { model.toggleFavourite(skill.id) } label: {
+            Button { withAnimation(reduceMotion ? nil : AtlasMotion.press) { model.toggleFavourite(skill.id) } } label: {
                 Label(favourite ? "Remove from Favourites" : "Add to Favourites", systemImage: favourite ? "star.fill" : "star")
                     .labelStyle(.iconOnly)
+                    .contentTransition(.symbolEffect(.replace))
             }
             .help(favourite ? "Remove from Favourites" : "Add to Favourites")
-            Button { model.edit(location) } label: {
-                Label("Edit", systemImage: "pencil")
-            }
-            .help("Edit this copy’s SKILL.md")
-            .disabled(location.scope == .cache)
             Button { model.reviewImport(folder: location.folder) } label: {
                 Label("Install Copy", systemImage: "plus")
             }
             .help("Install a copy for another agent or project")
-            if skill.locations.contains(where: \.canRemove) {
-                Button { model.reviewRemoval(of: skill) } label: {
-                    Label("Remove Copies…", systemImage: "trash")
+            Menu {
+                Button("Edit Instructions…") { model.edit(location) }
+                    .disabled(location.scope == .cache)
+                if skill.locations.contains(where: \.canRemove) {
+                    Divider()
+                    Button("Remove Copies…", role: .destructive) { model.reviewRemoval(of: skill) }
                 }
-                .help("Choose which copies to move to Trash")
+            } label: {
+                Label("More Skill Actions", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
             }
+            .menuStyle(.borderlessButton)
+            .help("More skill actions")
         }
         .buttonStyle(AtlasButtonStyle())
         .fixedSize()
     }
 
     private var tabs: some View {
+        ViewThatFits(in: .horizontal) {
+            tabBar.fixedSize(horizontal: true, vertical: false)
+            Picker("Skill Details", selection: Binding(get: { tab }, set: { tab = $0 })) {
+                ForEach(InspectorTab.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.menu)
+        }
+    }
+
+    private var tabBar: some View {
         let shape = RoundedRectangle(cornerRadius: 11)
         return HStack(spacing: 4) {
             ForEach(Array(InspectorTab.allCases.enumerated()), id: \.element) { index, option in
@@ -203,7 +220,8 @@ struct SkillInspector: View {
                         .font(AtlasFont.label)
                         .foregroundStyle(selected ? AtlasColor.ink : AtlasColor.muted)
                         .lineLimit(1)
-                        .frame(maxWidth: .infinity, minHeight: 30)
+                        .padding(.horizontal, 9)
+                        .frame(minHeight: 30)
                         .contentShape(Rectangle())
                         .background {
                             if selected {
@@ -224,7 +242,7 @@ struct SkillInspector: View {
         .padding(4)
         .background(AtlasColor.fill, in: shape)
         .overlay(shape.strokeBorder(AtlasColor.border).allowsHitTesting(false))
-        .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(duration: 0.15, bounce: 0), value: tab)
+        .animation(reduceMotion ? AtlasMotion.reducedSelection : AtlasMotion.selection, value: tab)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Skill details")
     }
@@ -268,7 +286,23 @@ struct SkillInspector: View {
                     .foregroundStyle(AtlasColor.muted)
             }
 
+            DetailGroup(title: "Skill Dates") {
+                if skill.locations.count > 1 {
+                    Picker("Dates for", selection: Binding(get: { location.id }, set: { locationID = $0 })) {
+                        ForEach(skill.locations) { row in
+                            Text(InstructionView.shortPath(row)).tag(row.id)
+                        }
+                    }
+                }
+                SkillDateDetails(location: location, library: model.library, project: model.project)
+                    .id(location.id)
+            }
+
             DetailGroup(title: "Copies on This Mac") {
+                if skill.locations.contains(where: { $0.scope == .cache }) {
+                    Button("Review Plugin Cache…") { model.reviewingPluginCache = true }
+                        .help("See which plugin versions you can move to Trash")
+                }
                 ForEach(skill.locations) { row in
                     LocationRow(
                         location: row,
@@ -290,7 +324,7 @@ struct SkillInspector: View {
             }
 
             if !skill.manifest.metadata.isEmpty {
-                DetailGroup(title: "Manifest Metadata") {
+                DisclosureGroup("Details from the skill file") {
                     ForEach(skill.manifest.metadata.keys.sorted(), id: \.self) { key in
                         let value = skill.manifest.metadata[key] ?? ""
                         LabeledContent(key == "model" ? "Declared model" : key.replacingOccurrences(of: "-", with: " ").capitalized) {
@@ -379,19 +413,20 @@ private struct LocationRow: View {
         } else {
             location.scope.rawValue
         }
-        return location.manifest.version.map { "\(scope) · \($0)" } ?? scope
+        let state = switch location.availability {
+        case .enabled: "\(scope) · Enabled"
+        case .disabled: "\(scope) · Disabled"
+        default: scope
+        }
+        return location.manifest.version.map { "\(state) · \($0)" } ?? state
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .top, spacing: 9) {
+        VStack(alignment: .leading, spacing: AtlasSpace.s) {
+            HStack(alignment: .top, spacing: AtlasSpace.s) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(scopeLabel).font(AtlasFont.rowTitle)
-                    Text(primaryPath)
-                        .font(AtlasFont.metadata)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .foregroundStyle(AtlasColor.muted)
+                    agentDirectories
                 }
                 Spacer(minLength: 0)
                 Menu {
@@ -430,20 +465,25 @@ private struct LocationRow: View {
                 .menuStyle(.borderlessButton)
                 .fixedSize()
             }
-            agentDirectories
-            VStack(alignment: .leading, spacing: 3) {
-                Text(dateSummary)
-                    .help(dateDetail)
-                if let directorySkill = location.directorySkill {
-                    Button {
-                        openDirectorySkill(directorySkill)
-                    } label: {
-                        Label("Skills.sh · \(directorySkill.source)", systemImage: "globe")
+            DisclosureGroup("Folder details") {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(primaryPath)
+                        .font(AtlasFont.mono)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(dateSummary)
+                        .help(dateDetail)
+                    if let directorySkill = location.directorySkill {
+                        Button {
+                            openDirectorySkill(directorySkill)
+                        } label: {
+                            Label("Skills.sh · \(directorySkill.source)", systemImage: "globe")
+                        }
+                        .buttonStyle(.link)
+                        .help("Open this source in Discover")
+                    } else if let origin = location.origin {
+                        Text("Source \(origin)").lineLimit(2).textSelection(.enabled)
                     }
-                    .buttonStyle(.link)
-                    .help("Open this source in Discover")
-                } else if let origin = location.origin {
-                    Text("Source \(origin)").lineLimit(2).textSelection(.enabled)
                 }
             }
             .font(AtlasFont.caption)
@@ -473,11 +513,16 @@ private struct LocationRow: View {
                 Label {
                     Text("Cached by Codex. This copy may be inactive.")
                 } icon: {
-                    AgentLogo(agent: .codex, size: 12)
+                    AgentLogo(agent: .codex)
                 }
             } else {
                 HStack(spacing: 8) {
-                    AgentStrip(agents: location.agents, size: 12, limit: 8)
+                    // Logos only for the agents the text names; the count lives in the text, once.
+                    HStack(spacing: AtlasSpace.xs) {
+                        ForEach(location.agents.prefix(location.agents.count <= 3 ? 3 : 2)) { AgentLogo(agent: $0) }
+                    }
+                    .fixedSize()
+                    .accessibilityHidden(true)
                     Text(agentSummary).lineLimit(1)
                 }
                 .help(location.agents.map(\.name).joined(separator: ", "))
@@ -492,7 +537,7 @@ private struct LocationRow: View {
     /// "Codex, Cursor and 15 more". Hover lists every agent.
     private var agentSummary: String {
         let names = location.agents.map(\.name)
-        if names.isEmpty { return "No agent reads this folder at this depth" }
+        if names.isEmpty { return "No known agent reads this folder" }
         if names.count <= 3 { return names.formatted(.list(type: .and)) }
         return "\(names.prefix(2).joined(separator: ", ")) and \(names.count - 2) more"
     }
@@ -517,13 +562,13 @@ struct DetailGroup<Content: View>: View {
                 }
                 .font(AtlasFont.section)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+                .padding(.horizontal, AtlasSpace.l)
+                .padding(.vertical, AtlasSpace.m)
                 .background(AtlasColor.inset)
                 AtlasDivider()
-                VStack(alignment: .leading, spacing: 12) { content }
+                VStack(alignment: .leading, spacing: AtlasSpace.m) { content }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
+                    .padding(AtlasSpace.l)
             }
         }
     }
@@ -565,7 +610,7 @@ struct InstructionView: View {
                     if instructions.body.isEmpty { emptyBody } else { MarkdownDocument(source: instructions.body) }
                 case .source:
                     if !instructions.frontmatter.isEmpty {
-                        DisclosureGroup("Frontmatter") {
+                        DisclosureGroup("Skill file header") {
                             documentText(instructions.frontmatter).padding(.top, 7)
                         }
                         .help("The YAML header between the --- lines. Agents read the name and description here to decide when to use the skill.")
@@ -608,29 +653,46 @@ struct InstructionView: View {
     }
 
     private var controls: some View {
-        HStack(spacing: 8) {
-            Picker("View", selection: Binding(get: { mode }, set: { storedMode = $0.rawValue })) {
-                ForEach(modes) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            .help(modes.map { mode in
-                switch mode {
-                case .formatted: "Formatted: read the instructions with headings and lists rendered"
-                case .source: "Source: the exact SKILL.md text, including the frontmatter"
-                case .compare: "Compare: line-by-line differences from another copy"
+        VStack(alignment: .leading, spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    modePicker
+                    Spacer(minLength: 0)
+                    documentActions
                 }
-            }.joined(separator: "\n"))
-
+                VStack(alignment: .leading, spacing: 8) {
+                    modePicker
+                    documentActions
+                }
+            }
             if mode == .compare, versions.count > 1 {
                 Picker("With", selection: Binding(get: { compareLocation?.id ?? "" }, set: { compareID = $0 })) {
                     ForEach(versions) { Text(Self.shortPath($0)).tag($0.id) }
                 }
-                .fixedSize()
-                .help("The copy to compare against. Only copies with different instructions are listed.")
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help("Choose a copy to compare. This list shows copies whose instructions differ.")
             }
-            Spacer(minLength: 0)
+        }
+    }
+
+    private var modePicker: some View {
+        AtlasSegmentedControl(
+            title: "View",
+            options: modes,
+            selection: Binding(get: { mode }, set: { storedMode = $0.rawValue }),
+            label: \.rawValue
+        ) { mode in
+            switch mode {
+            case .formatted: "Read the instructions with headings and lists rendered"
+            case .source: "The exact SKILL.md text, including the frontmatter"
+            case .compare: "Line-by-line differences from another copy"
+            }
+        }
+    }
+
+    private var documentActions: some View {
+        HStack(spacing: 8) {
             Button {
                 guard let instructions else { return }
                 NSPasteboard.general.clearContents()
@@ -655,10 +717,11 @@ struct InstructionView: View {
             .help("Open SKILL.md in your default editor. Changes apply to this copy only.")
         }
         .buttonStyle(AtlasButtonStyle())
+        .fixedSize()
     }
 
     private var emptyBody: some View {
-        Text("SKILL.md has no instructions after the frontmatter.")
+        Text("This copy has no written instructions.")
             .foregroundStyle(AtlasColor.muted)
             .help("Agents only see the name and description. Add instructions below the closing --- line.")
     }
@@ -693,7 +756,7 @@ private struct SkillFiles: View {
     @State private var listing: Result<PackageInventory, Error>?
 
     var body: some View {
-        DetailGroup(title: "Package Files") {
+        DetailGroup(title: "Files in This Copy") {
             switch listing {
             case .success(let inventory):
                 if inventory.files.isEmpty {
@@ -708,7 +771,7 @@ private struct SkillFiles: View {
                 }
                 if let fingerprint = inventory.fingerprint {
                     Text("Fingerprint \(fingerprint.dropFirst("sha256:".count).prefix(12))")
-                        .font(AtlasFont.metadata)
+                        .font(AtlasFont.mono)
                         .foregroundStyle(AtlasColor.muted)
                         .textSelection(.enabled)
                         .help("SHA-256 of every file and folder in the package. Copies with the same fingerprint are identical.")

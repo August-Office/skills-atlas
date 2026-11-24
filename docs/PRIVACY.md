@@ -1,7 +1,6 @@
 # Privacy
 
-Skills Atlas is local-first. It has no account, no analytics, no crash reporting and no telemetry.
-Nothing about your skills, projects or usage is uploaded anywhere.
+You can use Skills Atlas without an account. Atlas collects no analytics, crash reports or telemetry.
 
 ## What Atlas reads on your Mac
 
@@ -9,9 +8,9 @@ Nothing about your skills, projects or usage is uploaded anywhere.
   **Choose Project…**. Atlas reads `SKILL.md` and supporting files to show them and to fingerprint packages.
 - **Agent settings** that decide which skills load, such as Claude Code's plugin registry and
   `enabledPlugins`, and Skills CLI lock files.
-- **Activity, only when you ask.** **Activity → Scan Local History** reads recent local Claude Code or
-  Gemini CLI transcripts to count skill calls. The summary stays in memory and is discarded when you
-  clear it or quit. Transcripts are never copied, stored or sent.
+- **Activity.** When you scan local history, Atlas reads agent session records on this Mac.
+  By default the activity index stays in memory. **Keep Between Launches** saves counts and scan
+  progress in `activity.json` in Atlas’s Application Support folder. Atlas keeps prompts and message text out of the index.
 
 Atlas watches skill folders with FSEvents so the library stays current. It ignores unrelated files,
 such as transcripts.
@@ -22,18 +21,17 @@ such as transcripts.
   date, source and fingerprint) and custom agents (`agents.json`).
 - Preferences (`io.github.teodorik.SkillsAtlas`): the open project, recently viewed skills, iCloud sync
   and update settings.
-- Skill folders, only when you install, remove, or sync a skill. Removed copies go to the Trash.
+- Skill folders when you save edits, install, update, restore, remove or sync a copy. Removed copies go to the Trash.
 - **iCloud Drive → Skills Atlas**, only after you turn on iCloud sync. Apple syncs that folder between
   your Macs under your Apple Account; Atlas has no server of its own.
 
 ## When Atlas uses the network
 
-Only for actions you take:
-
 | Action | Connects to | Sends |
 |---|---|---|
 | Search or browse **Discover** | `skills.sh` | Your search text |
 | **Review…** / install from Discover | `skills.sh` | The skill's identifier |
+| Browse, review, check GitHub history or check a remote skill for updates | GitHub or the Git host you choose | Repository and file requests. If you add a GitHub token, Atlas sends it only to `api.github.com`. |
 | **Check for Updates…**, or automatic checks once you allow them | `github.com` (release appcast and download) | A standard HTTP request; Sparkle's anonymous system profile is off |
 | Opening a link (documentation, a GitHub profile) | Your browser | Whatever your browser sends |
 

@@ -20,7 +20,7 @@ struct CollectionsView: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Collections").font(AtlasFont.heading).tracking(-0.5).accessibilityAddTraits(.isHeader)
+                    Text("Collections").atlasHeading().accessibilityAddTraits(.isHeader)
                     Text("Reusable sets of skills to apply to agents and projects, or share as a file.")
                         .foregroundStyle(AtlasColor.muted)
                 }
@@ -90,7 +90,7 @@ struct CollectionsView: View {
                                 .accessibilityAddTraits(selection == collection.id ? .isSelected : [])
                             }
                         }
-                        .padding(6)
+                        .padding(AtlasSpace.s)
                     }
                 }
             }

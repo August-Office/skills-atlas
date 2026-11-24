@@ -58,6 +58,22 @@ struct FoundationTests {
         #expect(after == (try PackageScanner.inventory(of: folder).fingerprint))
     }
 
+    @Test func refreshReadsChangedManifestEvenWhenSizeAndTimestampMatch() async throws {
+        let fixture = try TestHome()
+        defer { fixture.cleanUp() }
+        let folder = try fixture.makeSkill(at: ".agents/skills/example", name: "alpha")
+        let file = folder.appending(path: "SKILL.md")
+        let text = try String(contentsOf: file, encoding: .utf8)
+        let modified = try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        let first = await fixture.library.scan()
+        #expect(first.skills.contains { $0.manifest.name == "alpha" })
+        try Data(text.replacingOccurrences(of: "alpha", with: "bravo").utf8).write(to: file)
+        if let modified { try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: file.path) }
+        let second = await fixture.library.scan()
+        #expect(second.skills.contains { $0.manifest.name == "bravo" })
+        #expect(second.skills.first?.locations.first?.fingerprint != first.skills.first?.locations.first?.fingerprint)
+    }
+
     // MARK: Identity
 
     @Test func supportingFileDifferencesCountAsDifferentVersions() async throws {

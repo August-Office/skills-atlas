@@ -21,13 +21,14 @@ struct HealthView: View {
             for location in skill.locations { hasher.combine(location.id); hasher.combine(location.fingerprint) }
         }
         model.issues.forEach { hasher.combine($0.id) }
+        model.outdatedSkillIDs.sorted().forEach { hasher.combine($0) }
         hasher.combine(refreshes)
         return hasher.finalize()
     }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: AtlasSpace.xl) {
                 header
                 if let report {
                     summary(report)
@@ -41,7 +42,7 @@ struct HealthView: View {
                 }
             }
             .frame(maxWidth: 1050, alignment: .leading)
-            .padding(28)
+            .padding(AtlasSpace.page)
             .frame(maxWidth: .infinity)
         }
         .background(AtlasColor.canvas)
@@ -66,28 +67,30 @@ struct HealthView: View {
 
     private var heading: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Health").font(AtlasFont.title).tracking(-0.7).accessibilityAddTraits(.isHeader)
+            Text("Health").atlasTitle().accessibilityAddTraits(.isHeader)
             Text(subtitle).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
         }
     }
 
     private var subtitle: String {
         if running, report != nil { return "Checking again" }
-        guard let report, let checkedAt else { return "Manifests, conflicts, broken links and security patterns in every copy on this Mac." }
-        return "\(report.packageCount) packages in \(model.skills.count) skills, checked \(checkedAt.formatted(date: .omitted, time: .shortened))"
+        guard let report, let checkedAt else { return "Find skills with missing files, conflicting copies or security warnings." }
+        return "\(report.packageCount) copies of \(model.skills.count) skills, checked \(checkedAt.formatted(date: .omitted, time: .shortened))"
     }
 
     @ViewBuilder
     private var controls: some View {
-        Picker("Show", selection: $minimum) {
-            Text("Critical").tag(FindingSeverity.critical)
-            Text("Warnings").tag(FindingSeverity.warning)
-            Text("Everything").tag(FindingSeverity.info)
+        AtlasSegmentedControl(
+            title: "Show",
+            options: [FindingSeverity.critical, .warning, .info],
+            selection: $minimum
+        ) { severity in
+            switch severity {
+            case .critical: "Critical"
+            case .warning: "Warnings & Critical"
+            default: "Everything"
+            }
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .fixedSize()
-        .help("Critical shows only critical findings. Warnings adds warnings. Everything adds info.")
         Button { refreshes += 1 } label: {
             Label(running ? "Checking" : "Check Again", systemImage: "arrow.clockwise")
         }
@@ -103,7 +106,7 @@ struct HealthView: View {
                 metric(severity.pluralTitle, counts[severity] ?? 0, icon: severity.icon, color: severity.color)
                 Divider()
             }
-            metric("Packages Checked", report.packageCount, icon: nil, color: AtlasColor.muted)
+            metric("Copies Checked", report.packageCount, icon: nil, color: AtlasColor.muted)
         }
         .fixedSize(horizontal: false, vertical: true)
         .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 10))
@@ -117,10 +120,10 @@ struct HealthView: View {
                 Text(title)
             }
             .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-            Text(value, format: .number).font(AtlasFont.heading).monospacedDigit()
+            Text(value, format: .number).atlasHeading().monospacedDigit()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
+        .padding(AtlasSpace.l)
         .accessibilityElement(children: .combine)
     }
 
@@ -182,7 +185,7 @@ struct HealthView: View {
         running = true
         defer { running = false }
         do {
-            let result = try await model.library.health(for: catalog)
+            let result = try await model.library.health(for: catalog, context: HealthContext(outdatedSkillIDs: model.outdatedSkillIDs))
             try Task.checkCancellation()
             report = result
             checkedAt = .now
@@ -264,7 +267,7 @@ private struct HealthItemRow: View {
                             ForEach(item.paths, id: \.self) { path in
                                 HStack {
                                     Text((path as NSString).abbreviatingWithTildeInPath)
-                                        .font(AtlasFont.metadata).textSelection(.enabled)
+                                        .font(AtlasFont.mono).textSelection(.enabled)
                                         .lineLimit(1).truncationMode(.middle)
                                     Spacer(minLength: 4)
                                     RevealButton(url: URL(fileURLWithPath: path))
@@ -342,17 +345,17 @@ struct SkillSecurityView: View {
 extension HealthItemKind {
     var title: String {
         switch self {
-        case .duplicatePackage: "Duplicate Packages"
+        case .duplicatePackage: "Identical Copies"
         case .conflictingVersions: "Conflicting Versions"
         case .brokenLink: "Broken Links"
-        case .invalidManifest: "SKILL.md Problems"
+        case .invalidManifest: "Skill Files That Need Fixing"
         case .unreadableFolder: "Unreadable Folders"
-        case .oversizedPackage: "Oversized Packages"
+        case .oversizedPackage: "Large Skills"
         case .historyProblem: "Atlas History"
-        case .missingMetadata: "Missing Metadata"
+        case .missingMetadata: "Missing Skill Details"
         case .missingReferencedFile: "Missing Referenced Files"
-        case .manifestSuggestions: "SKILL.md Suggestions"
-        case .nameCollision: "Same Name"
+        case .manifestSuggestions: "Suggested Skill File Edits"
+        case .nameCollision: "Skills With the Same Name"
         case .cacheOnly: "Only in Plugin Cache"
         case .unsupportedConfiguration: "Unsupported Setup"
         case .outdated: "Updates Available"

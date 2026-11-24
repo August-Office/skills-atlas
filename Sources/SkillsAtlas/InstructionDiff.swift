@@ -73,7 +73,7 @@ struct InstructionDiff: View {
     }
 
     private func legend(_ marker: String, _ label: String, count: Int, tint: Color) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: AtlasSpace.xs) {
             Text(marker)
                 .font(AtlasFont.code)
                 .frame(width: 16, height: 16)

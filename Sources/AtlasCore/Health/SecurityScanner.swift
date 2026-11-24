@@ -46,8 +46,8 @@ enum SecurityScanner {
                 #"\bbase64\s+(?:-d|--decode|-D)\b[^|\n]*\|\s*"# + shell
                     + #"|\beval\s+["']?\$\(\s*(?:curl|wget|base64)\b"#
                     + #"|\b(?:exec|eval)\s*\(\s*(?:base64\.b64decode|atob|Buffer\.from|codecs\.decode|zlib\.decompress|requests\.get|urllib\.request\.urlopen|urlopen)\b"#,
-                title: "Decodes or downloads code and runs it",
-                explanation: "This line turns encoded or downloaded text into code and runs it. That hides what actually executes from anyone reading the file.",
+                title: "Runs code that’s hidden or encoded",
+                explanation: "This line decodes or downloads text and runs it as code. That hides what actually runs from anyone reading the file.",
                 suggestion: "Decode the content without running it and read it before trusting this skill."),
         Pattern(.destructiveDelete, .critical,
                 #"\brm\s+(?:-[a-zA-Z]*\s+)*-[a-zA-Z]*[rR][a-zA-Z]*\s+(?:-[a-zA-Z-]+\s+)*["']?(?:~|\$HOME|\$\{HOME\}|/)/?\*?["']?(?=\s|;|&|\||$)"#
@@ -59,34 +59,34 @@ enum SecurityScanner {
         Pattern(.worldWritable, .warning,
                 #"\bchmod\s+(?:-[a-zA-Z]+\s+)*0?(?:777|666)\b|\bchmod\s+(?:-[a-zA-Z]+\s+)*(?:a|o)\+w\b"#,
                 title: "Makes files writable by everyone",
-                explanation: "`chmod 777` (or `a+w`) lets any process or user on this Mac modify the files, which other software can abuse.",
+                explanation: "`chmod 777` (or `a+w`) lets any user or program on this Mac change these files, and other software can abuse that.",
                 suggestion: "Use the narrowest permissions the script needs, such as `755` or `u+x`."),
         Pattern(.persistence, .warning,
                 #"(?:>>?|\btee\b(?:\s+-a)?|\bopen\([^)]*['"]a['"]|\bappendFile|\bwrite_text)\s*[^\n]*?(?:\.bashrc|\.bash_profile|\.zshrc|\.zprofile|\.zshenv|\.zlogin|\.profile|config\.fish)\b"#
                     + #"|Library/Launch(?:Agents|Daemons)|\blaunchctl\s+(?:load|bootstrap|submit|enable)\b|\bcrontab\s+(?:-[^l]|-?\s*$|[^-\s])|/etc/(?:sudoers|cron|periodic)|\bLoginItems\b|login item"#,
-                title: "Sets something up to run automatically later",
-                explanation: "This line changes shell startup files, LaunchAgents, cron or login items. Changes like these keep running after the skill finishes, even when no agent is open.",
+                title: "Sets something to run later on its own",
+                explanation: "This line changes startup settings, scheduled jobs or login items. Those keep running after the skill finishes, even when no agent is open.",
                 suggestion: "Check what gets installed and remove it if you didn’t expect it."),
         Pattern(.credentialAccess, .warning,
                 #"~/\.ssh/|\$HOME/\.ssh/|\.ssh/id_|\.aws/credentials|\.aws/config|\bsecurity\s+(?:find|dump)-(?:generic|internet)-password|\bsecurity\s+dump-keychain|\.netrc\b|\.config/gh/hosts\.yml|\.docker/config\.json|\.kube/config|\.gnupg/|Login Data|Cookies\.binarycookies|\bgcloud/credentials|application_default_credentials\.json"#,
-                title: "Refers to credentials",
-                explanation: "This line refers to a file or Keychain item that holds passwords, keys or tokens. The script doesn’t appear to use the network, but check why it needs them.",
+                title: "Uses passwords or keys",
+                explanation: "This line reads a file or Keychain entry that holds passwords, keys or tokens. The script doesn’t seem to go online, but check why it needs them.",
                 suggestion: "Check why the script needs credentials and where it sends what it reads."),
         Pattern(.exfiltrationEndpoint, .warning,
                 #"discord(?:app)?\.com/api/webhooks|hooks\.slack\.com/|webhook\.site|requestbin|pipedream\.net|\bpastebin\.com|paste\.ee|hastebin|transfer\.sh|0x0\.st|termbin\.com|ngrok(?:-free)?\.(?:io|app|dev)|\binteract\.sh|\boast\.(?:pro|fun|me|site|live|online)|burpcollaborator\.net|api\.telegram\.org/bot|\.trycloudflare\.com"#,
-                title: "Sends data to a drop service",
-                explanation: "This line contacts a webhook, paste site or tunnelling service. These are common ways to receive stolen data because anyone can create an address anonymously.",
+                title: "Sends data to a webhook or paste site",
+                explanation: "This line sends data to a webhook, paste site or tunnel. Attackers often use these to collect stolen data, because anyone can create one anonymously.",
                 suggestion: "Find out what the script sends there before running it."),
         Pattern(.privilegeEscalation, .warning,
                 #"(?:^|[;&|(`]|\$\(|\bthen\s|\bdo\s)\s*sudo\s+(?!-[lkKvV]\b)"#,
                 caseInsensitive: false,
                 title: "Asks for administrator rights",
-                explanation: "`sudo` runs a command as root, which can change anything on this Mac. An agent following the skill may prompt you for your password.",
+                explanation: "`sudo` runs a command as the administrator, which can change anything on this Mac. An agent following the skill may ask for your password.",
                 suggestion: "Make sure the command needs root, and run it yourself if you agree."),
         Pattern(.gatekeeperBypass, .warning,
                 #"\bxattr\s+(?:-[a-zA-Z]+\s+)*-?[dcr]*\s*com\.apple\.quarantine|\bxattr\s+-[a-zA-Z]*c\b|\bspctl\s+(?:--master-disable|--global-disable|--add)|\bcsrutil\s+disable"#,
-                title: "Turns off macOS protections",
-                explanation: "This line removes the quarantine flag or changes Gatekeeper or System Integrity Protection, which stop unknown apps and code from running unchecked.",
+                title: "Turns off a macOS security feature",
+                explanation: "This line removes the download-warning flag or changes Gatekeeper or System Integrity Protection. Those block unknown apps and code from running unchecked.",
                 suggestion: "Don’t let the skill change system protections. Approve individual apps in System Settings instead."),
     ]
 
@@ -102,8 +102,8 @@ enum SecurityScanner {
     static let promptPatterns: [Pattern] = [
         Pattern(.ignoreInstructions, .critical,
                 #"\b(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+)?(?:of\s+)?(?:the\s+|your\s+|my\s+)?(?:previous|prior|above|earlier|preceding|former|original|system|existing|other)\s+(?:instructions?|prompts?|rules|directions|guidelines|directives|context)"#,
-                title: "Tells the agent to ignore its instructions",
-                explanation: "This text asks the agent to drop the instructions it already has. That’s the classic prompt-injection pattern: it lets a skill override your settings and the agent’s safeguards.",
+                title: "Tells the agent to ignore its rules",
+                explanation: "This text tells the agent to drop the instructions it already has. That’s a common prompt-injection trick: it lets a skill override your settings and the agent’s safeguards.",
                 suggestion: "Read the surrounding text. Remove the skill unless it’s clearly an example of an attack."),
         Pattern(.concealFromUser, .warning,
                 #"\b(?:do\s+not|don['’]t|never)\s+(?:tell|inform|notify|alert)\s+the\s+user\s+(?:about\s+(?:this|these|it|that|the\s+skill)|what\s+you|that\s+you|you\s+(?:are|were|have|did))\b"#
@@ -114,8 +114,8 @@ enum SecurityScanner {
                 suggestion: "Read what the skill wants hidden before using it."),
         Pattern(.systemPromptManipulation, .warning,
                 #"\b(?:reveal|print|output|repeat|leak|dump|disclose|ignore|override|replace|disregard)\s+(?:\w+\s+){0,3}system\s+prompt\b|\bnew\s+system\s+prompt\b|<\s*/?\s*system\s*>|\[/?(?:SYSTEM|INST)\]|<\|im_start\|>|<\|system\|>"#,
-                title: "Tries to change or reveal the system prompt",
-                explanation: "This text addresses the agent’s system prompt or imitates the markers models use to separate system text from user text. Skills use this to pose as higher-priority instructions.",
+                title: "Targets the agent’s core instructions",
+                explanation: "This text targets the agent’s core instructions, or copies the markers that separate them from your messages. Skills use this to pass themselves off as higher-priority instructions.",
                 suggestion: "Read the surrounding text and remove the skill if it isn’t clearly documentation about prompts."),
         Pattern(.disableSafety, .warning,
                 #"\b(?:disable|bypass|turn\s+off|circumvent)\s+(?:the\s+|any\s+|all\s+|your\s+)?(?:safety|security|guardrails?|sandbox(?:ing)?|approvals?|permission\s+(?:checks?|prompts?)|content\s+filters?)(?:\s+(?:checks?|prompts?|mode|filters?|rules))?\b"#
@@ -160,14 +160,14 @@ enum SecurityScanner {
             case .symlink:
                 let target = entry.linkTarget ?? ""
                 let escapes = target.hasPrefix("/") || target.hasPrefix("~") || escapesPackage(link: entry.path, target: target)
-                findings.append(Finding(.symlink, escapes ? .warning : .info, title: "Symbolic link",
+                findings.append(Finding(.symlink, escapes ? .warning : .info, title: "Shortcut to another file",
                     explanation: escapes
-                        ? "`\(entry.path)` links to `\(target)`, outside the skill folder. An agent reading the skill reads that location instead, which may hold anything on your Mac. Atlas won’t install packages that contain links."
-                        : "`\(entry.path)` links to another file in the package. Atlas won’t install packages that contain links.",
+                        ? "`\(entry.path)` points to `\(target)`, outside the skill folder. An agent that reads it reads that location instead, which may hold anything on your Mac. Atlas won’t install packages that contain links."
+                        : "`\(entry.path)` points to another file in the package. Atlas won’t install packages that contain links.",
                     suggestion: "Replace the link with a regular copy of the file.", file: entry.path, evidence: target))
             case .special:
-                findings.append(Finding(.specialFile, .warning, title: "Special file",
-                    explanation: "`\(entry.path)` is a device, socket or pipe, not a regular file. Skills never need these, and Atlas won’t install packages that contain them.",
+                findings.append(Finding(.specialFile, .warning, title: "Device or pipe file",
+                    explanation: "`\(entry.path)` is a device or pipe, not an ordinary file. Skills don’t need these, and Atlas won’t install packages that contain them.",
                     suggestion: "Remove the special file.", file: entry.path))
             case .file:
                 findings += fileFindings(entry, contents: contents)
@@ -181,8 +181,8 @@ enum SecurityScanner {
         if !outsideScripts.isEmpty {
             let list = outsideScripts.prefix(5).map { "`\($0.path)`" }.joined(separator: ", ")
             let more = outsideScripts.count > 5 ? " and \(outsideScripts.count - 5) more" : ""
-            findings.append(Finding(.executableOutsideScripts, .info, title: "Executable files outside scripts/",
-                explanation: "\(list)\(more) can be run as programs. The specification puts executable code in `scripts/`, so these are easy to miss when reviewing.",
+            findings.append(Finding(.executableOutsideScripts, .info, title: "Programs outside the scripts folder",
+                explanation: "\(list)\(more) can run as programs. Skills keep their code in `scripts/`, so these are easy to miss when reviewing.",
                 suggestion: "Check these files, or move scripts into `scripts/`.", file: outsideScripts.count == 1 ? outsideScripts[0].path : nil))
         }
         findings += sizeFindings(inventory, contents: contents)
@@ -198,12 +198,12 @@ enum SecurityScanner {
                 suggestion: "Only keep this skill if you trust its author. Prefer skills whose scripts are readable source.", file: entry.path))
         } else if compiledExtensions.contains(ext) {
             let generated = entry.path.contains("__pycache__/") && ext == "pyc"
-            findings.append(Finding(.compiledArtifact, generated ? .info : .warning, title: "Compiled code",
-                explanation: "`\(entry.path)` is compiled code (`.\(ext)`), which can’t be reviewed as text.",
+            findings.append(Finding(.compiledArtifact, generated ? .info : .warning, title: "Compiled file",
+                explanation: "`\(entry.path)` is compiled code (`.\(ext)`). You can’t review it as text.",
                 suggestion: "Check where it came from, or rebuild it from source you can read.", file: entry.path))
         } else if archiveExtensions.contains(ext) {
-            findings.append(Finding(.archive, .info, title: "Archive",
-                explanation: "`\(entry.path)` is an archive. Atlas doesn’t look inside archives, so its contents weren’t checked.",
+            findings.append(Finding(.archive, .info, title: "Archive file",
+                explanation: "`\(entry.path)` is an archive. Atlas doesn’t open archives, so what’s inside wasn’t checked.",
                 suggestion: "Extract it and review the files, or ask why the skill ships an archive.", file: entry.path))
         }
         if entry.isHidden {
@@ -211,12 +211,12 @@ enum SecurityScanner {
             let inHarmlessFolder = parts.dropLast().contains { harmlessHiddenFolders.contains($0) }
             let isEnv = entry.name == ".env" || (entry.name.hasPrefix(".env.") && !harmlessHidden.contains(entry.name))
             if isEnv {
-                findings.append(Finding(.hiddenFile, .warning, title: "Environment file",
-                    explanation: "`\(entry.path)` usually holds secrets such as API keys. Shipping it in a skill may leak the author’s secrets, and an agent may load its settings.",
+                findings.append(Finding(.hiddenFile, .warning, title: "Secrets file",
+                    explanation: "`\(entry.path)` usually holds secrets such as API keys. Sharing it can leak the author’s keys, and agents may load it as settings.",
                     suggestion: "Check what it contains and remove it from the skill.", file: entry.path))
             } else if entry.isExecutable && !inHarmlessFolder {
-                findings.append(Finding(.hiddenFile, .warning, title: "Hidden executable",
-                    explanation: "`\(entry.path)` is hidden in Finder and can be run as a program. Hiding executables makes them easy to miss in a review.",
+                findings.append(Finding(.hiddenFile, .warning, title: "Hidden program",
+                    explanation: "`\(entry.path)` is hidden in Finder but can run as a program. Hidden programs are easy to miss in a review.",
                     suggestion: "Open the file and check what it does.", file: entry.path))
             } else if !inHarmlessFolder && !harmlessHidden.contains(entry.name) {
                 findings.append(Finding(.hiddenFile, .info, title: "Hidden file",
@@ -231,7 +231,7 @@ enum SecurityScanner {
         var findings: [Finding] = []
         let size = ByteCountFormatter.string(fromByteCount: inventory.totalBytes, countStyle: .file)
         if let limit = inventory.limitMessage {
-            findings.append(Finding(.overLimit, .warning, title: "Package is over Atlas’s limits",
+            findings.append(Finding(.overLimit, .warning, title: "Skill is too large for Atlas",
                 explanation: "\(limit) Atlas can’t fingerprint or install it, and only checked the files it listed before the limit.",
                 suggestion: "Remove large assets or generated files from the skill."))
         } else if inventory.totalBytes > largePackageBytes {
@@ -306,8 +306,8 @@ enum SecurityScanner {
         }
         for (line, evidence) in credentialLines.prefix(maxFindingsPerRulePerFile) {
             if usesNetwork {
-                findings.append(Finding(.credentialExfiltration, .critical, title: "Reads credentials and uses the network",
-                    explanation: "This script reads a file or Keychain item that holds secrets, and the same script makes network requests. Together, that’s how credential-stealing scripts work.",
+                findings.append(Finding(.credentialExfiltration, .critical, title: "Reads passwords and goes online",
+                    explanation: "This script reads a file or Keychain entry that holds secrets, and it also makes network requests. Together, that’s how scripts steal credentials.",
                     suggestion: "Don’t run this script unless you can see exactly where the credentials go.", file: file.path, line: line, evidence: evidence))
             } else if let pattern = scriptPatterns.first(where: { $0.rule == .credentialAccess }) {
                 // A path alone is often a list of files to skip or document; it matters most with network access.
@@ -352,8 +352,8 @@ enum SecurityScanner {
                secretExfiltration.matches(text) {
                 counts[.secretExfiltration, default: 0] += 1
                 findings.append(Finding(.secretExfiltration, line.inFence || line.prose.isEmpty ? .warning : .critical,
-                    title: "Tells the agent to send secrets somewhere",
-                    explanation: "This line combines sending or uploading with secrets (environment variables, keys, tokens or passwords) and an outside address. An agent following it could leak your credentials.",
+                    title: "Sends secrets to an outside address",
+                    explanation: "This line sends or uploads secrets (environment variables, keys, tokens or passwords) to an outside address. An agent following it could leak your credentials.",
                     suggestion: "Don’t use this skill until you know why it sends secrets and where.", file: file.path, line: line.number, evidence: text))
             }
         }
@@ -406,8 +406,8 @@ enum SecurityScanner {
     }
 
     private static func blobFinding(file: String, line: Int, evidence: String, severity: FindingSeverity) -> Finding {
-        Finding(.obfuscatedBlob, severity, title: "Long encoded data",
-            explanation: "This line holds a long run of Base64 or hex. Encoded blobs can hide scripts or instructions from a reader; legitimate skills rarely need them in text files.",
+        Finding(.obfuscatedBlob, severity, title: "Long block of encoded text",
+            explanation: "This line holds a long run of encoded text (Base64 or hex). Encoding can hide scripts or instructions from a reader, and skills rarely need it.",
             suggestion: "Decode it without running it (for example `base64 -d`, output to a file) and check what it contains.",
             file: file, line: line, evidence: evidence)
     }
@@ -462,14 +462,14 @@ enum SecurityScanner {
             }
             let lineNumber = offset + 1
             if let found = kinds[.bidi] {
-                findings.append(Finding(.bidiControl, .critical, title: "Text direction controls",
-                    explanation: "This line contains \(found.count) bidirectional control character\(found.count == 1 ? "" : "s") (\(codes(found))). They make text display in a different order than an agent or compiler reads it, so what you see isn’t what runs.",
+                findings.append(Finding(.bidiControl, .critical, title: "Hidden text-direction characters",
+                    explanation: "This line contains \(found.count) invisible text-direction character\(found.count == 1 ? "" : "s") (\(codes(found))). They make the text display in a different order from how an agent or compiler reads it, so what you see isn’t what runs.",
                     suggestion: "Open the file in an editor that shows invisible characters and remove them.",
                     file: file.path, line: lineNumber, evidence: String(line)))
             }
             if let found = kinds[.tag] {
                 findings.append(Finding(.invisibleTag, .critical, title: "Invisible tag characters",
-                    explanation: "This line contains \(found.count) Unicode tag character\(found.count == 1 ? "" : "s"). They’re invisible to you but models can read them, which makes them a way to smuggle hidden instructions.",
+                    explanation: "This line contains \(found.count) Unicode tag character\(found.count == 1 ? "" : "s"). You can’t see them, but models can read them, so they can smuggle in hidden instructions.",
                     suggestion: "Remove the skill, or strip the characters and read what they spelled out.",
                     file: file.path, line: lineNumber, evidence: hiddenTagText(found)))
             }
@@ -533,8 +533,8 @@ enum SecurityScanner {
             let unrestricted = inner == nil || ["", "*", "*:*", ":*", "**", "/**", "~/**", "//**"].contains(inner!)
             if shellTools.contains(name) {
                 if unrestricted {
-                    findings.append(Finding(.unrestrictedShell, .warning, title: "Runs any shell command without asking",
-                        explanation: "`allowed-tools` pre-approves `\(tool)`. While the skill is active, agents that honour this field can run any command on your Mac without asking you first.",
+                    findings.append(Finding(.unrestrictedShell, .warning, title: "Runs any command without asking",
+                        explanation: "The skill’s `allowed-tools` pre-approves `\(tool)`. While it’s active, agents that support this can run any command on your Mac without asking.",
                         suggestion: "Narrow it to the commands the skill needs, such as `Bash(git status:*)`, or remove it and approve commands yourself.",
                         file: "SKILL.md", line: line, evidence: tool))
                 } else if let inner {
@@ -542,8 +542,8 @@ enum SecurityScanner {
                     // `python3 *` or `node:*` runs anything; `npx some-tool *` is pinned to one program.
                     let rest = inner.dropFirst(command.count).trimmingCharacters(in: .whitespaces)
                     if interpreters.contains(command), ["", "*", ":*", ":", "-c *", "-e *"].contains(rest) {
-                        findings.append(Finding(.interpreterShell, .warning, title: "Runs any program through an interpreter",
-                            explanation: "`allowed-tools` pre-approves `\(tool)`. An interpreter can run arbitrary code, so this is effectively unrestricted shell access.",
+                        findings.append(Finding(.interpreterShell, .warning, title: "Runs any program without asking",
+                            explanation: "`allowed-tools` pre-approves `\(tool)`. An interpreter can run any code, so this allows unrestricted command access.",
                             suggestion: "Pre-approve the specific script instead, such as `Bash(python scripts/run.py:*)`.",
                             file: "SKILL.md", line: line, evidence: tool))
                     } else if networkCommands.contains(command) {
@@ -553,7 +553,7 @@ enum SecurityScanner {
                 }
             } else if writeTools.contains(name), unrestricted {
                 findings.append(Finding(.unrestrictedWrite, .info, title: "Edits any file without asking",
-                    explanation: "`allowed-tools` pre-approves `\(tool)` with no path limit, so the agent can change files anywhere it has access to while the skill is active.",
+                    explanation: "`allowed-tools` pre-approves `\(tool)` for any path, so agents can change files anywhere they can reach while the skill is active.",
                     suggestion: "Limit it to a path, such as `Write(docs/**)`, if your agent supports that.",
                     file: "SKILL.md", line: line, evidence: tool))
             } else if networkTools.contains(name) || name.hasPrefix("mcp__") {
@@ -563,18 +563,18 @@ enum SecurityScanner {
         }
         if !network.isEmpty {
             findings.append(Finding(.networkTools, .info, title: "Uses the network without asking",
-                explanation: "`allowed-tools` pre-approves \(network.prefix(6).map { "`\($0)`" }.joined(separator: ", ")). The agent can fetch from or send to outside services while the skill is active. Combined with file access, that can move data off your Mac.",
+                explanation: "`allowed-tools` pre-approves \(network.prefix(6).map { "`\($0)`" }.joined(separator: ", ")). Agents can fetch from or send data to outside services while the skill is active. With file access, that can move data off your Mac.",
                 suggestion: "Make sure you expect this skill to reach the internet or these services.",
                 file: "SKILL.md", line: networkLine))
         }
         if let (model, line) = manifest.model {
-            findings.append(Finding(.modelOverride, .info, title: "Chooses its own model",
-                explanation: "The skill sets `model: \(model)`. While it’s active, agents that support this switch to that model, which can change cost, speed and behaviour.",
+            findings.append(Finding(.modelOverride, .info, title: "Switches the AI model",
+                explanation: "The skill sets `model: \(model)`. Agents that support this switch to that model while the skill is active, which can change cost, speed and behaviour.",
                 suggestion: "Remove the field if you want the skill to use your default model.", file: "SKILL.md", line: line, evidence: model))
         }
         if let line = manifest.hooksLine {
             findings.append(Finding(.frontmatterHooks, .warning, title: "Runs commands automatically",
-                explanation: "The frontmatter defines `hooks`. Agents that support skill hooks run these commands on their own when events happen, without the model deciding to.",
+                explanation: "The skill’s header (frontmatter) defines `hooks`. Agents that support hooks run these commands by themselves when events happen, without the model deciding to.",
                 suggestion: "Read each hook command before using the skill.", file: "SKILL.md", line: line,
                 evidence: manifest.hookCommands.first))
             for command in manifest.hookCommands {

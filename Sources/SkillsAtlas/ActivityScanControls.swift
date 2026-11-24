@@ -49,7 +49,7 @@ struct ActivityScanControls: View {
             Button("Scan History") { Task { await model.readActivity(source: agent) } }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("Atlas reads session logs on this Mac and keeps a usage summary in memory.")
+            Text("Atlas reads this agent’s local session logs to count skill calls. The results stay on this Mac.")
         }
     }
 }

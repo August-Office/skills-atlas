@@ -91,11 +91,10 @@ struct DirectoryView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: AtlasSpace.xl) {
+                VStack(alignment: .leading, spacing: AtlasSpace.xs) {
                     Text("Discover")
-                        .font(AtlasFont.title)
-                        .tracking(-0.7)
+                        .atlasTitle()
                         .accessibilityAddTraits(.isHeader)
                     Text("Find skills on Skills.sh and review them before installing.")
                         .foregroundStyle(AtlasColor.muted)
@@ -109,7 +108,7 @@ struct DirectoryView: View {
                 results
             }
             .frame(maxWidth: 1050, alignment: .leading)
-            .padding(28)
+            .padding(AtlasSpace.page)
             .frame(maxWidth: .infinity)
         }
         .background(AtlasColor.canvas)
@@ -145,7 +144,7 @@ struct DirectoryView: View {
     private var topicShortcuts: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Browse by Topic").font(AtlasFont.label).accessibilityAddTraits(.isHeader)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 128), spacing: 8)], alignment: .leading, spacing: 8) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 110), spacing: 8), count: topics.count), spacing: 8) {
                 ForEach(topics, id: \.self) { topic in
                     Button {
                         search.query = topic
@@ -158,14 +157,16 @@ struct DirectoryView: View {
             }
             .disabled(downloading != nil)
         }
-        .frame(maxWidth: 702, alignment: .leading)
     }
 
     @ViewBuilder
     private var results: some View {
         switch search.status {
         case .idle:
-            EmptyView()
+            Label("Choose Review to download a skill and check every file before anything is installed.",
+                  systemImage: "checkmark.shield")
+                .font(AtlasFont.caption)
+                .foregroundStyle(AtlasColor.muted)
         case .loading:
             ProgressView("Searching Skills.sh…").controlSize(.small)
         case .failed(let message):
@@ -196,46 +197,57 @@ struct DirectoryView: View {
     }
 
     private func resultRow(_ skill: DirectorySkill, installedSkill: Skill?) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(skill.name).font(AtlasFont.rowTitle).lineLimit(1).help(skill.name)
-                let parts = skill.source.split(separator: "/", maxSplits: 1).map(String.init)
-                Group {
-                    if parts.count == 2 {
-                        Text("by \(parts[0]) · \(parts[1])")
-                    } else {
-                        Text(skill.source)
+                HStack(spacing: 8) {
+                    Text(skill.name).font(AtlasFont.rowTitle).lineLimit(1).help(skill.name)
+                    if installedSkill != nil {
+                        Label("Installed", systemImage: "checkmark.circle")
+                            .font(AtlasFont.caption)
+                            .foregroundStyle(AtlasColor.muted)
+                            .fixedSize()
                     }
                 }
-                .font(AtlasFont.caption)
-                .foregroundStyle(AtlasColor.muted)
-                .lineLimit(1)
-                .help("Published by \(parts.first ?? skill.source) in \(skill.source) on GitHub")
-            }
-            Spacer(minLength: 4)
-            if let installedSkill {
-                Label("Installed", systemImage: "checkmark.circle")
+                if let author = installedSkill?.author, author.origin == .manifest {
+                    Text(author.byline)
+                        .font(AtlasFont.caption)
+                        .foregroundStyle(AtlasColor.muted)
+                        .lineLimit(1)
+                        .help(author.help)
+                }
+                Text("From \(skill.source)")
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
-                    .fixedSize()
-                Button("Open in Library") { openLibrarySkill(installedSkill.id) }
-                    .buttonStyle(AtlasButtonStyle())
-                    .accessibilityLabel("Open \(skill.name) in Library")
-            } else {
-                if let count = skill.installs {
+                    .lineLimit(1)
+                    .help(skill.source)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            // Fixed-width columns keep install counts and actions lined up from row to row.
+            Group {
+                if installedSkill == nil, let count = skill.installs {
                     Text("\(count.formatted(.number.notation(.compactName))) \(count == 1 ? "install" : "installs")")
                         .font(AtlasFont.caption)
                         .monospacedDigit()
                         .foregroundStyle(AtlasColor.muted)
-                        .fixedSize()
+                        .lineLimit(1)
                         .help("\(count.formatted()) installs on Skills.sh")
                 }
-                if skill.canDownload {
+            }
+            .frame(width: 96, alignment: .trailing)
+
+            Group {
+                if let installedSkill {
+                    Button("Open in Library") { openLibrarySkill(installedSkill.id) }
+                        .buttonStyle(AtlasButtonStyle())
+                        .accessibilityLabel("Open \(skill.name) in Library")
+                } else if skill.canDownload {
                     reviewButton(skill)
                 } else if let page = skill.page {
                     Link("View on Skills.sh", destination: page).fixedSize()
                 }
             }
+            .frame(width: 152, alignment: .trailing)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)

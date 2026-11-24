@@ -5,6 +5,8 @@ import Yams
 public struct SkillManifest: Sendable {
     public let name: String
     public let description: String
+    /// A name credited in the skill’s frontmatter or opening byline.
+    public let author: String?
     public let metadata: [String: String]
     let digest: SHA256Digest
     public let warning: String?
@@ -18,9 +20,10 @@ public struct SkillManifest: Sendable {
     static func read(_ data: Data, fallback: String) throws -> Self {
         let document = try ManifestDocument(data)
         let frontmatter = String(document.frontmatter)
-        let parsed = (try? Yams.load(yaml: frontmatter)) as? [String: Any]
+        let root = try? Yams.compose(yaml: frontmatter)
+        let parsed = root?.any as? [String: Any]
         // Keep scalars as written: `version: 1.10` must not become "1.1".
-        let raw = (try? Yams.compose(yaml: frontmatter))?.mapping
+        let raw = root?.mapping
         let name = (parsed?["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let description = (parsed?["description"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         var metadata: [String: String] = [:]
@@ -28,7 +31,7 @@ public struct SkillManifest: Sendable {
         for (key, value) in parsed?["metadata"] as? [String: Any] ?? [:] {
             if let value = rawMetadata?[key]?.scalar?.string ?? scalar(value) { metadata[key] = value }
         }
-        for key in ["author", "version", "license", "compatibility", "allowed-tools", "model", "source"] {
+        for key in ["author", "version", "license", "compatibility", "allowed-tools", "model", "source"] + Self.publicationDateKeys + Self.updateDateKeys {
             if let value = raw?[key]?.scalar?.string ?? scalar(parsed?[key]) { metadata[key] = value }
             else if let list = raw?[key]?.sequence?.compactMap(\.scalar?.string), !list.isEmpty {
                 metadata[key] = list.joined(separator: ", ")
@@ -37,11 +40,57 @@ public struct SkillManifest: Sendable {
         return Self(
             name: name.flatMap { $0.isEmpty ? nil : $0 } ?? fallback,
             description: description ?? "",
+            author: declaredAuthor(in: parsed) ?? openingByline(in: document.body),
             metadata: metadata,
             digest: SHA256.hash(data: data),
             warning: name?.isEmpty != false || description?.isEmpty != false
                 ? "Add a name and description to SKILL.md." : nil
         )
+    }
+
+    private static func declaredAuthor(in fields: [String: Any]?) -> String? {
+        func name(_ value: Any) -> String? {
+            let text = (value as? String) ?? ((value as? [String: Any])?["name"] as? String)
+            guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+            return text
+        }
+        for section in [fields, fields?["metadata"] as? [String: Any]] {
+            for key in ["author", "authors"] {
+                guard let value = section?[key] else { continue }
+                let names = (value as? [Any] ?? [value]).compactMap(name)
+                if !names.isEmpty { return names.joined(separator: ", ") }
+            }
+        }
+        return nil
+    }
+
+    /// Only consider an explicit byline at the start, optionally following the page title.
+    private static func openingByline(in body: Substring) -> String? {
+        var lines = body.split(maxSplits: 8, whereSeparator: \.isNewline).makeIterator()
+        func nextLine() -> String? {
+            while let row = lines.next() {
+                let text = row.trimmingCharacters(in: .whitespaces)
+                if !text.isEmpty { return text }
+            }
+            return nil
+        }
+        var first = nextLine()
+        if first?.hasPrefix("# ") == true { first = nextLine() }
+        guard var line = first, line.count <= 160 else { return nil }
+        let emphasized = line.hasPrefix("**") && line.hasSuffix("**") && line.count > 4
+        if emphasized { line = String(line.dropFirst(2).dropLast(2)) }
+        let prefixes = ["By ", "Author: ", "Authors: "]
+        guard let prefix = prefixes.first(where: { line.hasPrefix($0) }) else { return nil }
+        let credit = String(line.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+        if let link = credit.wholeMatch(of: /\[([^\]]+)\]\(https?:\/\/[^)]+\)/) {
+            return String(link.1)
+        }
+        // A plain opening sentence such as “By default, …” is not an author credit.
+        if prefix == "By " {
+            guard emphasized, credit.first?.isUppercase == true || credit.hasPrefix("@"),
+                  !credit.hasSuffix("."), !credit.hasSuffix("!") else { return nil }
+        }
+        return credit.isEmpty ? nil : credit
     }
 
     private static func scalar(_ value: Any?) -> String? {
@@ -112,11 +161,13 @@ public enum SkillRemovalKind: Equatable, Sendable {
 public enum SkillAvailability: String, Sendable {
     /// In a folder the agent scans. Agent settings or project trust may still hide it.
     case available
-    /// A plugin the agent's settings list as enabled.
+    /// A plugin or extension the agent's settings list as enabled: Claude Code `enabledPlugins`,
+    /// Codex `config.toml` or Gemini CLI `extension-enablement.json`.
     case enabled
-    /// A plugin the agent's settings list as disabled.
+    /// A plugin, extension or single skill the agent's settings turn off.
     case disabled
-    /// A plugin cache entry. It may be an older or inactive version.
+    /// A plugin cache entry. It may be an older or inactive version. The version Codex loads is
+    /// `enabled` or `disabled` instead when its config settles it.
     case cached
     /// Atlas found the copy but can't tell whether the agent uses it.
     case unknown
@@ -299,6 +350,8 @@ struct SkillRoot {
     var claudeNamespace: String?
     var excludedFolders: Set<String> = []
     var availability: SkillAvailability?
+    /// Per-skill settings applied on top of `availability`.
+    var skillSwitches: SkillSwitches?
 }
 
 func isInstallableSkillName(_ name: String) -> Bool {

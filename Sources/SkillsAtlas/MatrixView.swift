@@ -56,7 +56,7 @@ struct AvailabilityMatrixView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Skills Across Projects").font(AtlasFont.heading).tracking(-0.5).accessibilityAddTraits(.isHeader)
+            Text("Skills Across Projects").atlasHeading().accessibilityAddTraits(.isHeader)
             Text("Personal and project copies for each agent. Plugins and caches aren’t included.")
                 .foregroundStyle(AtlasColor.muted)
         }
@@ -159,7 +159,7 @@ struct AvailabilityMatrixView: View {
                 Text("·").foregroundStyle(AtlasColor.muted).accessibilityLabel("Not installed")
             } else {
                 if agent == nil {
-                    AgentStrip(agents: present, size: 11, limit: 3)
+                    AgentStrip(agents: present, limit: 3)
                 } else {
                     Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold))
                 }

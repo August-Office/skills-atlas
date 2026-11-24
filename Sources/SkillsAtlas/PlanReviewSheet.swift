@@ -69,7 +69,7 @@ struct PlanReviewSheet: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(report == nil ? title : "Done")
-                .font(AtlasFont.heading)
+                .atlasHeading()
                 .tracking(-0.5)
                 .accessibilityAddTraits(.isHeader)
             Text(report == nil ? subtitle : (plan.map { "Results for \($0.title)" } ?? ""))
@@ -161,7 +161,7 @@ struct PlanReviewSheet: View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    if let agent = item.agent { AgentLogo(agent: agent, size: 12) }
+                    if let agent = item.agent { AgentLogo(agent: agent) }
                     Text(item.name).font(AtlasFont.rowTitle)
                 }
                 if let destination = item.destination {
