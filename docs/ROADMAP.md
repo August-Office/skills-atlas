@@ -143,6 +143,8 @@ Sources and constraints are in [research/activity-and-discovery.md](research/act
 
 ## Known limitations
 
+- Opening **Plugin cache** logs one AppKit warning: "reentrant operation in its NSTableView delegate". It predates this branch and doesn't crash today, but Apple says it will become an assertion. It reproduces only when switching to that list, even with the cache preloaded and with selection changes delayed; selection timing, loading and duplicate IDs are ruled out. Next step: profile it with Xcode's debugger (lldb crashes with the Command Line Tools on the development Mac).
+
 - Archive extraction uses `/usr/bin/zipinfo` to reject absolute paths, `..` components, links and oversized archives before `ditto` extracts anything.
 - Replacing an existing copy keeps a backup in `<state>/backups`, but nothing prunes old backups yet.
 
