@@ -88,3 +88,29 @@ Measured on 2026-11-24 with `ATLAS_BENCHMARK=1 ./scripts/test.sh -c release --fi
 | Warm | 0.45 s |
 
 Warm scans reuse cached content hashes, so the remaining 0.45 s is file walking, `SKILL.md` reads, YAML parsing and grouping. The split between them hasn't been profiled yet.
+
+## Distribution
+
+The app is packaged by shell scripts, so it builds the same way with Xcode or the Command Line Tools.
+
+- **Version.** `VERSION` holds the marketing version (`CFBundleShortVersionString`). The build number
+  (`CFBundleVersion`) is the git commit count, which Sparkle uses to order updates.
+- **`scripts/build-app.sh`.** Builds each architecture with `swift build --arch`, joins them with
+  `lipo`, and assembles `Skills Atlas.app`: Info.plist (bundle ID `io.github.teodorik.SkillsAtlas`,
+  developer-tools category, macOS 14 minimum), the icon rendered from `assets/icon.svg`, fonts, logos,
+  licences, and `Sparkle.framework` in `Contents/Frameworks` (rpath `@executable_path/../Frameworks`).
+  It signs ad hoc by default, or with a Developer ID, the hardened runtime and
+  `packaging/SkillsAtlas.entitlements` when `DEVELOPER_ID_APPLICATION` is set, signing Sparkle's helpers
+  inside out. It notarises and staples only when notary credentials are present. Shared helpers are in
+  `scripts/lib/common.sh`.
+- **`scripts/make-dmg.sh`.** Makes a compressed (LZFSE) DMG with an Applications link, and signs,
+  notarises and staples it when credentials exist.
+- **Updates.** Sparkle 2 is a dependency of the app target only; `AtlasCore` stays free of it.
+  `AppUpdater` in `SkillsAtlasApp.swift` starts Sparkle only inside a bundle whose Info.plist has both
+  `SUFeedURL` and `SUPublicEDKey`, so `swift run` and keyless builds never contact the network.
+  `SUEnableAutomaticChecks` is left unset, so Sparkle asks before checking automatically. The feed is
+  `appcast.xml` on the latest GitHub release.
+- **CI.** `ci.yml` tests, checks `docs/AGENTS.md` against the registry, builds the universal app and a
+  DMG. `release.yml` runs on `v*` tags: it builds and signs with secrets in a job that can only read
+  the repository, then a separate job with `contents: write` and no secrets creates the draft release.
+  See [RELEASING.md](RELEASING.md).
