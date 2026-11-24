@@ -90,8 +90,18 @@ Sources and constraints are in [research/activity-and-discovery.md](research/act
   - Not yet: Cursor, Pi, Goose, Amp, Factory, VS Code Copilot Chat. Their logs give only heuristic or unverified evidence.
 - Incremental activity index, stored only with consent: done (`ActivityIndex`, `activity.json`).
 - Activity queries and local insights: done in AtlasCore (`ActivitySummary`, `ActivityInsights`).
-- Activity UI: show observed and inferred counts separately, coverage per agent, the consent switch, and insights. The app still uses the older per-agent `ActivityReport`.
-- Health checks: invalid manifests, missing referenced files, suspicious scripts, prompt-injection patterns, dangerous `allowed-tools`.
+- Activity UI: done. Activity section with observed, inferred and failed counts, usage over time, breakdowns, insights, coverage per agent, and the consent switch. Checked against real local history.
+
+### Health and security (Phase 5b)
+
+| Item | Status | Notes |
+|---|---|---|
+| Manifest validation | Done | `ManifestValidator` checks the [Agent Skills specification](https://agentskills.io/specification) rules for name, description, compatibility and metadata. It also reports unknown fields, YAML errors with line numbers, encoding problems, empty or long bodies, and referenced files that are missing. Tested. |
+| Security review | Done | `Library.securityReview(folder:)` runs on installed and staged packages. It checks package contents, script patterns, prompt injection, invisible characters, `allowed-tools`, `model`, `hooks` and size. Findings have stable IDs and point at a file and line. Tested with true-positive and false-positive fixtures. See [SECURITY.md](SECURITY.md). |
+| Library health | Done | `Library.health(for:context:)` reports version conflicts, duplicates, scan issues, missing metadata and references, oversized packages, name collisions, cache-only skills, unsupported configurations, updates and security findings. Runs off the main thread, can be cancelled, and caches per package by fingerprint. Tested. |
+| Real-library check | Done | 2026-11-24, on 295 skills and 317 packages, including the Codex plugin cache. Cold run 3.4 s, warm 0.01 s. Rules were tuned to cut noise: quoted attack examples, negated phrases, `__pycache__`, cross-skill links and emoji joiners. |
+| Outdated skills | Hook only | `HealthContext.outdatedSkillIDs` waits for the updates subsystem. |
+| UI | Not started | Health section, Security tab in the inspector, and findings in the install review. |
 
 ## Phase 6: Portability (core done, no UI yet)
 

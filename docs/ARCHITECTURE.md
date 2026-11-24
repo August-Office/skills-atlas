@@ -27,6 +27,13 @@ Dependencies: [Yams](https://github.com/jpsim/Yams) for YAML frontmatter, plus A
 | `Projects/SkillPlacement.swift` | `copySkill`, `InstallPlan` and `execute`: every multi-install goes through the install pipeline with conflict detection and backups. |
 | `Portability/` | `BackupStore`, collections, collection export/import, inventory and skill export, project lockfiles, library backups, and the `ditto`/`zipinfo` archive helpers. |
 
+| `Health/ManifestValidator.swift` | Checks SKILL.md against the Agent Skills specification and finds missing referenced files. |
+| `Health/SecurityScanner.swift` | Static checks for package contents, script patterns, prompt injection, invisible characters, requested permissions and size. |
+| `Health/PackageContents.swift` | Bounded, read-only text access to a package, with Markdown code/prose splitting. |
+| `Health/SecurityReview.swift` | `SecurityReview`, the per-package analysis, and `Library.securityReview(folder:)`. |
+| `Health/HealthReport.swift` | `HealthReport` for the whole catalog, the fingerprint-keyed cache, and `Library.health(for:context:)`. |
+| `Health/Finding.swift` | `Finding`, `FindingRule`, severities and evidence sanitising. |
+
 ## Skill identity
 
 A name is not an identity, because two authors can publish skills with the same name. Copies with the same name belong to one skill when any of these hold:
@@ -120,6 +127,15 @@ Files that disappear keep their counts, because agents prune old transcripts. Co
 After each scan, `LibraryModel` watches the skills roots, discovery's settings, plugin and lock files, and the real folders behind linked skills. The stream uses file-level FSEvents coalesced at 0.75 s. `EventFilter` drops unrelated changes such as transcripts under `~/.claude`.
 
 Missing roots are watched through their nearest existing ancestor below the home folder. The home folder itself is never watched. Paths are canonicalised with `realpath` because FSEvents reports `/private/var` where Foundation's `resolvingSymlinksInPath` returns `/var`.
+
+## Health and security
+
+Analysis is static and read-only: it never runs scripts or acts on instructions in skill files. See [SECURITY.md](SECURITY.md) for the rules and their limits.
+
+- `PackageAnalysis` reads one package: the inventory, then text files up to 1 MB each and 24 MB in total. It runs the manifest, permission, package and text checks. Findings are sorted by severity. IDs (`rule@file:line`, plus `#n` for repeats) stay stable while the content does.
+- `Library.securityReview(folder:)` returns a `SecurityReview` with the findings, the checks that ran, and notes on what was skipped. A clean review says "No issues found by these checks".
+- `Library.health(for:context:)` is `nonisolated`, so it runs on the global executor rather than the main actor or the `Library` actor. It analyses distinct packages in a bounded task group, up to 8 at a time, and throws `CancellationError` when cancelled. Results are cached in `HealthCache`, keyed by package fingerprint plus folder name. The folder name is part of the key because the name-matches-folder rule depends on it. After each run, the cache drops entries for packages no longer in the library.
+- `HealthReport.locationFindings` keeps per-copy findings, so the inspector's Security tab doesn't need a second review.
 
 ## Performance baseline
 

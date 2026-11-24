@@ -1,0 +1,348 @@
+import Foundation
+
+/// Inputs from other subsystems that health checks can't work out on their own.
+public struct HealthContext: Sendable {
+    /// Skill IDs the updates subsystem knows have a newer version upstream.
+    public var outdatedSkillIDs: Set<String>
+
+    public init(outdatedSkillIDs: Set<String> = []) {
+        self.outdatedSkillIDs = outdatedSkillIDs
+    }
+}
+
+public enum HealthItemKind: String, Codable, Sendable, CaseIterable {
+    case duplicatePackage
+    case conflictingVersions
+    case brokenLink
+    case invalidManifest
+    case unreadableFolder
+    case oversizedPackage
+    case historyProblem
+    case missingMetadata
+    case missingReferencedFile
+    case manifestSuggestions
+    case nameCollision
+    case cacheOnly
+    case unsupportedConfiguration
+    case outdated
+    case securityFindings
+}
+
+/// One entry in the Health section. It links to the skills and folders it's about.
+public struct HealthItem: Identifiable, Sendable {
+    /// Stable across rescans while the underlying problem stays the same.
+    public let id: String
+    public let kind: HealthItemKind
+    public let severity: FindingSeverity
+    public let title: String
+    public let explanation: String
+    public let suggestion: String
+    /// `Skill.id` values this item is about.
+    public let skillIDs: [String]
+    /// Folder paths of the copies involved, or the path a scan issue points at.
+    public let paths: [String]
+    /// File-level detail, when the item comes from package checks.
+    public let findings: [Finding]
+}
+
+public struct HealthReport: Sendable {
+    /// Most severe first.
+    public let items: [HealthItem]
+    /// Package findings for each copy, keyed by `SkillLocation.id`. The Security tab can show these
+    /// without reviewing the folder again.
+    public let locationFindings: [String: [Finding]]
+    /// Distinct packages the report covers, and how many came from the cache.
+    public let packageCount: Int
+    public let cachedPackageCount: Int
+
+    public func items(for skillID: String) -> [HealthItem] { items.filter { $0.skillIDs.contains(skillID) } }
+    public func items(of kind: HealthItemKind) -> [HealthItem] { items.filter { $0.kind == kind } }
+    public var countsByKind: [HealthItemKind: Int] { items.reduce(into: [:]) { $0[$1.kind, default: 0] += 1 } }
+    public var countsBySeverity: [FindingSeverity: Int] { items.reduce(into: [:]) { $0[$1.severity, default: 0] += 1 } }
+}
+
+/// Analyses of packages, keyed by fingerprint and folder name. A fingerprint covers every file and
+/// execute bit, so a cached analysis stays valid for as long as the fingerprint matches.
+final class HealthCache: @unchecked Sendable {
+    static let shared = HealthCache()
+    private var values: [String: PackageAnalysis] = [:]
+    private let lock = NSLock()
+    private(set) var hits = 0
+    private(set) var misses = 0
+
+    static func key(fingerprint: String, folderName: String) -> String { fingerprint + "|" + folderName }
+
+    func value(for key: String) -> PackageAnalysis? {
+        lock.withLock {
+            let value = values[key]
+            if value == nil { misses += 1 } else { hits += 1 }
+            return value
+        }
+    }
+
+    func store(_ analysis: PackageAnalysis, for key: String) { lock.withLock { values[key] = analysis } }
+
+    /// Drops entries for packages that are no longer in the library, so memory tracks library size.
+    func retain(only keys: Set<String>) { lock.withLock { values = values.filter { keys.contains($0.key) } } }
+
+    var count: Int { lock.withLock { values.count } }
+}
+
+struct HealthAnalyzer: Sendable {
+    let cache: HealthCache
+    var maxConcurrentPackages = min(8, max(2, ProcessInfo.processInfo.activeProcessorCount))
+
+    private struct Job: Sendable {
+        let key: String
+        let cacheKey: String?
+        let folder: URL
+    }
+
+    func report(for catalog: Catalog, context: HealthContext) async throws -> HealthReport {
+        // One job per distinct package. Identical content in a same-named folder is analysed once.
+        var jobs: [String: Job] = [:]
+        var jobKey: [String: String] = [:]
+        for skill in catalog.skills {
+            for location in skill.activeLocations {
+                let name = location.folder.lastPathComponent
+                let cacheKey = location.fingerprint.map { HealthCache.key(fingerprint: $0, folderName: name) }
+                let key = cacheKey ?? "path:" + location.resolvedFolder.path
+                jobKey[location.id] = key
+                if jobs[key] == nil { jobs[key] = Job(key: key, cacheKey: cacheKey, folder: location.folder) }
+            }
+        }
+
+        var analyses: [String: PackageAnalysis] = [:]
+        var cached = 0
+        try await withThrowingTaskGroup(of: (String, PackageAnalysis?, Bool).self) { group in
+            var pending = jobs.values.sorted { $0.key < $1.key }[...]
+            func addNext() {
+                guard let job = pending.popFirst() else { return }
+                group.addTask { [cache] in
+                    try Task.checkCancellation()
+                    if let cacheKey = job.cacheKey, let hit = cache.value(for: cacheKey) { return (job.key, hit, true) }
+                    guard let analysis = try? PackageAnalysis.analyze(folder: job.folder) else { return (job.key, nil, false) }
+                    if let fingerprint = analysis.fingerprint {
+                        cache.store(analysis, for: HealthCache.key(fingerprint: fingerprint, folderName: job.folder.lastPathComponent))
+                    }
+                    return (job.key, analysis, false)
+                }
+            }
+            for _ in 0..<maxConcurrentPackages { addNext() }
+            while let (key, analysis, wasCached) = try await group.next() {
+                if let analysis { analyses[key] = analysis }
+                if wasCached { cached += 1 }
+                addNext()
+            }
+        }
+        try Task.checkCancellation()
+
+        var items: [HealthItem] = []
+        var locationFindings: [String: [Finding]] = [:]
+        for skill in catalog.skills {
+            items += packageItems(for: skill, analyses: analyses, jobKey: jobKey, locationFindings: &locationFindings)
+            items += skillItems(for: skill, context: context)
+        }
+        items += duplicateItems(catalog)
+        items += collisionItems(catalog)
+        items += catalog.issues.map(issueItem)
+        items.sort {
+            $0.severity != $1.severity ? $0.severity > $1.severity
+                : $0.kind != $1.kind ? $0.kind.rawValue < $1.kind.rawValue : $0.id < $1.id
+        }
+        return HealthReport(items: items, locationFindings: locationFindings, packageCount: jobs.count, cachedPackageCount: cached)
+    }
+
+    // MARK: Package findings
+
+    private func packageItems(for skill: Skill, analyses: [String: PackageAnalysis], jobKey: [String: String],
+                              locationFindings: inout [String: [Finding]]) -> [HealthItem] {
+        var items: [HealthItem] = []
+        let byPackage = Dictionary(grouping: skill.activeLocations) { jobKey[$0.id] ?? $0.id }
+        for (key, locations) in byPackage.sorted(by: { $0.key < $1.key }) {
+            guard let analysis = analyses[key] else { continue }
+            for location in locations { locationFindings[location.id] = analysis.findings }
+            let paths = locations.map(\.folder.path)
+            let packageID = String(key.split(separator: "|").first?.suffix(12) ?? Substring(key))
+            var groups: [HealthItemKind: [Finding]] = [:]
+            for finding in analysis.findings {
+                guard let kind = Self.kind(for: finding) else { continue }
+                groups[kind, default: []].append(finding)
+            }
+            for (kind, findings) in groups where !(kind == .manifestSuggestions && skill.isCacheOnly) {
+                let severity = findings.highestSeverity ?? .info
+                let (title, explanation, suggestion) = Self.describe(kind, findings: findings)
+                items.append(HealthItem(id: "\(kind.rawValue)|\(skill.id)|\(packageID)", kind: kind, severity: severity,
+                                        title: title, explanation: explanation, suggestion: suggestion,
+                                        skillIDs: [skill.id], paths: paths, findings: findings))
+            }
+        }
+        return items
+    }
+
+    static func kind(for finding: Finding) -> HealthItemKind? {
+        switch finding.rule {
+        case .manifestMissingName, .manifestMissingDescription, .manifestMissingManifest:
+            return .missingMetadata
+        case .missingReferencedFile, .referenceOutsidePackage:
+            // Bare paths in prose are often examples for the person's project, so only broken links count.
+            return finding.severity >= .warning ? .missingReferencedFile : nil
+        case .largePackage, .manyFiles:
+            return .oversizedPackage
+        case .overLimit, .unscannedFiles:
+            // The scan already reports packages over the limits as a scan issue.
+            return nil
+        default:
+            switch finding.category {
+            case .manifest: return finding.severity >= .warning ? .invalidManifest : .manifestSuggestions
+            case .package, .scripts, .promptInjection, .permissions:
+                return finding.severity >= .warning ? .securityFindings : nil
+            case .references, .size: return nil
+            }
+        }
+    }
+
+    static func describe(_ kind: HealthItemKind, findings: [Finding]) -> (String, String, String) {
+        let count = findings.count
+        let first = findings[0]
+        switch kind {
+        case .missingMetadata:
+            return ("Missing name or description", first.explanation, first.suggestion)
+        case .invalidManifest:
+            return count == 1 ? (first.title, first.explanation, first.suggestion)
+                : ("SKILL.md has \(count) problems", "SKILL.md doesn’t follow the Agent Skills specification in \(count) places, so some agents may skip or misread it.", "Open the details and fix each one.")
+        case .manifestSuggestions:
+            return ("SKILL.md suggestions", "\(count) small thing\(count == 1 ? "" : "s") in SKILL.md could be tidied up. Agents still load the skill.", "Open the details if you maintain this skill.")
+        case .missingReferencedFile:
+            let files = findings.compactMap(\.evidence).prefix(3).map { "`\($0)`" }.joined(separator: ", ")
+            return ("Missing referenced file\(count == 1 ? "" : "s")", "The instructions mention \(files)\(count > 3 ? " and more" : ""), but the package doesn’t contain \(count == 1 ? "it" : "them"). An agent following the instructions will fail at that step.", "Add the files or fix the paths in SKILL.md.")
+        case .oversizedPackage:
+            return (first.title, first.explanation, first.suggestion)
+        case .securityFindings:
+            let critical = findings.count { $0.severity == .critical }
+            let warnings = findings.count { $0.severity == .warning }
+            let counts = [critical > 0 ? "\(critical) critical" : nil, warnings > 0 ? "\(warnings) warning\(warnings == 1 ? "" : "s")" : nil].compactMap { $0 }.joined(separator: ", ")
+            return ("Review this skill’s files", "Security checks matched patterns that need a careful read (\(counts)). First: \(first.title.lowercased()).", "Open the Security tab and read each finding before you use the skill.")
+        default:
+            return (first.title, first.explanation, first.suggestion)
+        }
+    }
+
+    // MARK: Skill-level checks
+
+    private func skillItems(for skill: Skill, context: HealthContext) -> [HealthItem] {
+        var items: [HealthItem] = []
+        let active = skill.activeLocations
+        if skill.hasDifferentPackages, !skill.isCacheOnly {
+            // Copies that differ matter most when one agent sees more than one of them.
+            var seenBy: [Agent: Set<String>] = [:]
+            for location in active {
+                for agent in location.agents { seenBy[agent, default: []].insert(location.fingerprint ?? "unknown:" + location.id) }
+            }
+            let confused = seenBy.filter { $0.value.count > 1 }.keys.sorted()
+            let scopes = Set(active.map(\.scope.rawValue)).sorted().joined(separator: ", ")
+            let explanation = confused.isEmpty
+                ? "\(skill.versionCount) different versions are installed (\(scopes)). No single agent reads more than one of them, so each agent gets a consistent copy."
+                : "\(skill.versionCount) different versions are installed (\(scopes)). \(confused.map(\.name).prefix(4).joined(separator: ", ")) \(confused.count == 1 ? "reads" : "read") more than one, and which copy wins depends on the agent."
+            items.append(HealthItem(id: "conflictingVersions|\(skill.id)", kind: .conflictingVersions,
+                                    severity: confused.isEmpty ? .info : .warning, title: "Different versions installed",
+                                    explanation: explanation, suggestion: "Compare the versions and keep the one you want, or remove the others.",
+                                    skillIDs: [skill.id], paths: active.map(\.folder.path), findings: []))
+        }
+        if skill.isCacheOnly {
+            items.append(HealthItem(id: "cacheOnly|\(skill.id)", kind: .cacheOnly, severity: .info, title: "Only in a plugin cache",
+                                    explanation: "This skill exists only in a plugin cache. Cached copies may be old or belong to a plugin that’s no longer installed, so no agent may be using it.",
+                                    suggestion: "Install the plugin or a copy of the skill if you want to use it.",
+                                    skillIDs: [skill.id], paths: skill.locations.map(\.folder.path), findings: []))
+        }
+        let unattributed = skill.locations.filter(\.agents.isEmpty)
+        if !unattributed.isEmpty {
+            items.append(HealthItem(id: "unsupportedConfiguration|unread|\(skill.id)", kind: .unsupportedConfiguration, severity: .warning,
+                                    title: "No agent reads this folder",
+                                    explanation: "This copy is deeper in a skills folder than any agent looks, so no agent will load it.",
+                                    suggestion: "Move the folder directly into a skills folder.",
+                                    skillIDs: [skill.id], paths: unattributed.map(\.folder.path), findings: []))
+        }
+        let reserved = skill.locations.filter { location in
+            location.agents.contains(.claude) && [.personal, .project].contains(location.scope)
+                && ["anthropic", "claude"].contains { location.manifest.name.lowercased().contains($0) }
+        }
+        if !reserved.isEmpty {
+            items.append(HealthItem(id: "unsupportedConfiguration|reserved|\(skill.id)", kind: .unsupportedConfiguration, severity: .info,
+                                    title: "Name uses a word Claude reserves",
+                                    explanation: "Anthropic’s skill rules reserve “anthropic” and “claude” in skill names. Claude apps and the Claude API reject uploads with these names; Claude Code may still load this copy.",
+                                    suggestion: "Rename the skill if you plan to upload it to Claude.",
+                                    skillIDs: [skill.id], paths: reserved.map(\.folder.path), findings: []))
+        }
+        if context.outdatedSkillIDs.contains(skill.id) {
+            items.append(HealthItem(id: "outdated|\(skill.id)", kind: .outdated, severity: .info, title: "Update available",
+                                    explanation: "A newer version of this skill is available from its source.",
+                                    suggestion: "Review the changes and update.", skillIDs: [skill.id],
+                                    paths: active.map(\.folder.path), findings: []))
+        }
+        return items
+    }
+
+    private func duplicateItems(_ catalog: Catalog) -> [HealthItem] {
+        var byFingerprint: [String: [(skill: String, location: SkillLocation)]] = [:]
+        for skill in catalog.skills {
+            for location in skill.locations where location.scope != .cache {
+                if let fingerprint = location.fingerprint { byFingerprint[fingerprint, default: []].append((skill.id, location)) }
+            }
+        }
+        return byFingerprint.compactMap { fingerprint, copies in
+            let folders = Set(copies.map(\.location.resolvedFolder.path))
+            guard folders.count > 1 else { return nil }
+            let skillIDs = Array(Set(copies.map(\.skill))).sorted()
+            return HealthItem(id: "duplicatePackage|\(fingerprint.suffix(16))", kind: .duplicatePackage, severity: .info,
+                              title: "Identical copies in \(folders.count) places",
+                              explanation: "The same package is stored in \(folders.count) folders. That’s fine when different agents need it, but edits to one copy won’t reach the others.",
+                              suggestion: "Keep one copy in a shared folder, or link the others to it.",
+                              skillIDs: skillIDs, paths: copies.map(\.location.folder.path).sorted(), findings: [])
+        }
+    }
+
+    private func collisionItems(_ catalog: Catalog) -> [HealthItem] {
+        let split = catalog.skills.filter { $0.qualifier != nil && $0.qualifier != "plugin-cache" }
+        return Dictionary(grouping: split) { $0.manifest.name.lowercased() }.compactMap { name, skills in
+            guard skills.count > 1 else { return nil }
+            return HealthItem(id: "nameCollision|\(name)", kind: .nameCollision, severity: .info,
+                              title: "\(skills.count) different skills named “\(skills[0].manifest.name)”",
+                              explanation: "Skills from different sources share this name. An agent that reads more than one of them may pick either, and you invoke both the same way.",
+                              suggestion: "Remove the one you don’t use, or rename one of them.",
+                              skillIDs: skills.map(\.id).sorted(), paths: skills.flatMap { $0.locations.map(\.folder.path) }, findings: [])
+        }
+    }
+
+    private func issueItem(_ issue: ScanIssue) -> HealthItem {
+        let kind: HealthItemKind = switch issue.kind {
+        case .brokenLink: .brokenLink
+        case .invalidManifest: .invalidManifest
+        case .unreadableFolder: .unreadableFolder
+        case .oversizedPackage: .oversizedPackage
+        case .history: .historyProblem
+        }
+        return HealthItem(id: "scan|\(issue.id)", kind: kind, severity: .warning, title: issue.title, explanation: issue.message,
+                          suggestion: kind == .brokenLink ? "Remove the link or restore its target." : "Follow the steps in the message, then rescan.",
+                          skillIDs: [], paths: issue.path.map { [$0] } ?? [], findings: [])
+    }
+}
+
+extension Library {
+    /// Health of the whole library: version conflicts, duplicates, scan problems, manifest and
+    /// reference problems, oversized packages, name collisions, cache-only skills, unsupported
+    /// configurations, updates and security findings that need a read.
+    ///
+    /// Runs off the caller's actor and off this actor, in parallel across packages. Package results
+    /// are cached by fingerprint, so a rescan only analyses packages that changed. Throws
+    /// `CancellationError` when the calling task is cancelled.
+    nonisolated public func health(for catalog: Catalog, context: HealthContext = HealthContext()) async throws -> HealthReport {
+        let cache = HealthCache.shared
+        let report = try await HealthAnalyzer(cache: cache).report(for: catalog, context: context)
+        let keys = catalog.skills.flatMap(\.activeLocations).compactMap { location in
+            location.fingerprint.map { HealthCache.key(fingerprint: $0, folderName: location.folder.lastPathComponent) }
+        }
+        cache.retain(only: Set(keys))
+        return report
+    }
+}
