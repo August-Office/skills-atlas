@@ -80,13 +80,17 @@ Sources and constraints are in [research/activity-and-discovery.md](research/act
 
 ## Phase 5: Intelligence
 
-- Activity readers for Codex, OpenCode, Copilot and others, wherever their logs give reliable evidence. See [research/activity-and-discovery.md](research/activity-and-discovery.md):
-  - Claude Code: typed `/skill` calls appear only as `<command-name>` messages, which the current reader misses.
-  - Gemini CLI: the session folder layout has changed.
-  - Codex: explicit `$skill` mentions are recorded. Skills the model picks itself can only be inferred from reads of `SKILL.md`, and must be labelled as inferred.
-  - OpenCode: sessions are stored in SQLite.
-  - Copilot CLI: has a `skill.invoked` event.
-- Incremental activity index, stored only with consent.
+- Activity readers (Phase 5a, done in AtlasCore; see [ARCHITECTURE.md](ARCHITECTURE.md#activity)):
+  - Claude Code: done, including typed `/skill` commands and subagent transcripts. Verified against real local transcripts.
+  - Codex: done. `$skill` selections are observed; `SKILL.md` reads are labelled inferred. Verified against real local rollouts.
+  - Gemini CLI: done for the JSONL layout and legacy `.json`. Built from Gemini CLI source; no local sessions to check against yet.
+  - OpenCode: done for the v1 and v2 SQLite schemas, read-only. Built from source; not run against a real database yet.
+  - Copilot CLI: done for `skill.invoked`. Built from the SDK schema; the folder layout is unverified.
+  - Qwen Code: done. Built from source; not checked against real files yet.
+  - Not yet: Cursor, Pi, Goose, Amp, Factory, VS Code Copilot Chat. Their logs give only heuristic or unverified evidence.
+- Incremental activity index, stored only with consent: done (`ActivityIndex`, `activity.json`).
+- Activity queries and local insights: done in AtlasCore (`ActivitySummary`, `ActivityInsights`).
+- Activity UI: show observed and inferred counts separately, coverage per agent, the consent switch, and insights. The app still uses the older per-agent `ActivityReport`.
 - Health checks: invalid manifests, missing referenced files, suspicious scripts, prompt-injection patterns, dangerous `allowed-tools`.
 
 ## Phase 6: Portability (core done, no UI yet)

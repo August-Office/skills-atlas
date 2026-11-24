@@ -2,7 +2,7 @@ import AtlasCore
 import SwiftUI
 
 struct ActivityScanControls: View {
-    static let sources: [Agent] = [.claude, .gemini]
+    static let sources: [Agent] = Library.activityAgents
 
     let model: LibraryModel
     @State private var source: Agent?

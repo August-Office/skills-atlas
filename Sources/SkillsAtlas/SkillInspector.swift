@@ -15,7 +15,7 @@ enum InspectorTab: String, Identifiable, CaseIterable {
         case .overview: "Where this skill is installed, who made it, and which agents load it"
         case .instructions: "Read SKILL.md, the instructions the agent follows when it uses this skill"
         case .files: "Every file in the skill’s folder, including scripts and references"
-        case .activity: "Which models called this skill, from your local Claude Code or Gemini CLI history"
+        case .activity: "Which models called this skill, from agent history on this Mac"
         }
     }
 }
@@ -309,7 +309,7 @@ struct SkillInspector: View {
             DetailGroup(title: "Model Activity") {
                 let sources = ActivityScanControls.sources
                 if model.reports.isEmpty {
-                    Text("Choose Claude Code or Gemini CLI to see which models called this skill.")
+                    Text("Choose an agent to see which models called this skill.")
                         .foregroundStyle(AtlasColor.muted)
                 } else {
                     let activity = sources.flatMap { model.reports[$0]?.activity(for: skill) ?? [] }
@@ -323,7 +323,8 @@ struct SkillInspector: View {
                             Image(systemName: "cpu").foregroundStyle(AtlasColor.muted)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(row.model).font(AtlasFont.rowTitle).textSelection(.enabled)
-                                Text("\(row.agent.name) · Last used \(formattedDate(row.lastUsed))")
+                                Text("\(row.agent.name) · Last used \(formattedDate(row.lastUsed))"
+                                     + (row.inferredCount > 0 ? " · \(row.inferredCount) inferred" : ""))
                                     .font(AtlasFont.caption)
                                     .foregroundStyle(AtlasColor.muted)
                             }
@@ -344,7 +345,7 @@ struct SkillInspector: View {
                 }
 
                 ActivityScanControls(model: model)
-                Text("Atlas counts successful model calls by skill name across all copies.")
+                Text("Atlas counts successful activations across all copies. Inferred uses, such as Codex reading SKILL.md, are included and labelled.")
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
             }

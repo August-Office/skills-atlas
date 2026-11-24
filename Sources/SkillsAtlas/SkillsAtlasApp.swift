@@ -330,6 +330,7 @@ final class LibraryModel {
 
     func clearActivity() {
         reports.removeAll()
+        Task { try? await library.clearActivity() }
         activityError = nil
     }
 
