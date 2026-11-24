@@ -1,4 +1,5 @@
 import AppKit
+import OSLog
 import AtlasCore
 import SwiftUI
 
@@ -9,14 +10,14 @@ struct SkillsAtlasApp: App {
     var body: some Scene {
         Window("Skills Atlas", id: "library") {
             LibraryView(model: library)
-                .frame(minWidth: 880, minHeight: 560)
+                .frame(minWidth: 920, minHeight: 560)
         }
         .defaultSize(width: 1180, height: 770)
         .commands {
             CommandGroup(after: .newItem) {
                 Button("Install Skill…") { library.chooseImport() }
                     .keyboardShortcut("i", modifiers: [.command, .shift])
-                Button("Refresh Library") { Task { await library.reload() } }
+                Button("Refresh Library") { Task { await library.refresh() } }
                     .keyboardShortcut("r")
                     .disabled(library.loading)
             }
@@ -29,20 +30,31 @@ struct SkillsAtlasApp: App {
 final class LibraryModel {
     let library: Library
     private(set) var skills: [Skill] = []
-    private(set) var issues: [String] = []
+    private(set) var issues: [ScanIssue] = []
     private(set) var loading = false
     private(set) var hasLoaded = false
     private(set) var hasLoadedPluginCache = false
     private(set) var readingActivity = false
     private(set) var reports: [Agent: ActivityReport] = [:]
+    private(set) var recentlyOpened = UserDefaults.standard.dictionary(forKey: "recentSkillViews") as? [String: Date] ?? [:]
     private(set) var activityError: String?
     private(set) var project: URL?
+    private(set) var iCloudEnabled = UserDefaults.standard.bool(forKey: "iCloudSyncEnabled")
+    private(set) var iCloudWorking = false
+    private(set) var iCloudReport: ICloudSyncReport?
+    private(set) var iCloudError: String?
     var importing: ImportRequest?
+    var removing: RemovalRequest?
+    var removalSummary: String?
     var notification: String?
     var selectedSkillID: String?
+    var inspectorTab: InspectorTab = .overview
     var installedSkillID: String?
     private var reloadRequested = false
     private var includesPluginCache = false
+
+    private let iCloudFolder = FileManager.default.homeDirectoryForCurrentUser
+        .appending(path: "Library/Mobile Documents/com~apple~CloudDocs/Skills Atlas", directoryHint: .isDirectory)
 
     init(library: Library = Library()) {
         self.library = library
@@ -62,8 +74,9 @@ final class LibraryModel {
             reloadRequested = false
             let snapshot = project
             let includePluginCache = includesPluginCache
-            let catalog = await library.scan(project: snapshot, includePluginCache: includePluginCache)
-            guard snapshot == project else {
+            let includeICloud = iCloudEnabled
+            let catalog = await library.scan(project: snapshot, includePluginCache: includePluginCache, iCloudEnabled: includeICloud)
+            guard snapshot == project, includeICloud == iCloudEnabled else {
                 reloadRequested = true
                 continue
             }
@@ -73,6 +86,94 @@ final class LibraryModel {
             hasLoadedPluginCache = includePluginCache
         } while reloadRequested
         loading = false
+        await watchForChanges()
+    }
+
+    private static let log = Logger(subsystem: "com.skillsatlas.app", category: "library")
+    private var watchTargets: [URL] = []
+    private var watchTask: Task<Void, Never>?
+
+    /// Rescans when skill folders change on disk. Restarts only when the set of watched paths
+    /// changes, such as after choosing a project or when a linked skill appears.
+    private func watchForChanges() async {
+        let linked = skills.flatMap(\.locations).filter(\.linked).map(\.resolvedFolder)
+        let targets = await library.watchTargets(project: project, includePluginCache: includesPluginCache, linkedFolders: linked)
+        guard targets != watchTargets || watchTask == nil else { return }
+        watchTargets = targets
+        watchTask?.cancel()
+        watchTask = Task { [weak self] in
+            for await changed in FileWatcher.changes(in: targets) {
+                guard !Task.isCancelled else { return }
+                Self.log.debug("Rescanning after changes in \(changed.count) watched folders")
+                await self?.reload()
+            }
+        }
+    }
+
+    func refresh() async {
+        await syncICloud(reloadCatalog: true)
+    }
+
+    func enableICloud() async {
+        guard !iCloudWorking else { return }
+        iCloudWorking = true
+        iCloudError = nil
+        do {
+            try await library.prepareICloudFolder(iCloudFolder)
+            iCloudEnabled = true
+            UserDefaults.standard.set(true, forKey: "iCloudSyncEnabled")
+        } catch {
+            iCloudError = error.localizedDescription
+        }
+        iCloudWorking = false
+        if iCloudEnabled { await refresh() }
+    }
+
+    func disableICloud() async {
+        guard !iCloudWorking else { return }
+        iCloudEnabled = false
+        UserDefaults.standard.set(false, forKey: "iCloudSyncEnabled")
+        iCloudReport = nil
+        iCloudError = nil
+        await reload()
+    }
+
+    func syncICloud(reloadCatalog: Bool = false) async {
+        guard iCloudEnabled, !iCloudWorking else {
+            if reloadCatalog { await reload() }
+            return
+        }
+        iCloudWorking = true
+        defer { iCloudWorking = false }
+        iCloudError = nil
+        do {
+            iCloudReport = try await library.syncICloud(folder: iCloudFolder)
+        } catch {
+            iCloudError = error.localizedDescription
+        }
+        if reloadCatalog || iCloudReport?.libraryChanged == true { await reload() }
+    }
+
+    func updateICloud(_ action: ICloudSkillAction) async {
+        guard iCloudEnabled, !iCloudWorking else {
+            notification = "iCloud is busy. Try again when sync finishes."
+            return
+        }
+        iCloudWorking = true
+        do {
+            switch action {
+            case .add(let location, let agent):
+                try await library.addToICloud(location, agent: agent, folder: iCloudFolder)
+            case .stop(let location):
+                try await library.stopSyncing(location, folder: iCloudFolder)
+            case .restore(let copy):
+                try await library.restoreICloudCopy(copy, folder: iCloudFolder)
+            }
+        } catch {
+            notification = error.localizedDescription
+        }
+        iCloudWorking = false
+        await refresh()
     }
 
     func loadPluginCache() async {
@@ -95,7 +196,7 @@ final class LibraryModel {
 
     func chooseImport() {
         let panel = folderPanel(title: "Choose a skill folder", prompt: "Review Skill")
-        panel.message = "Select the folder that contains SKILL.md and its supporting files."
+        panel.message = "Choose the folder with SKILL.md and any supporting files."
         guard panel.runModal() == .OK, let url = panel.url else { return }
         reviewImport(folder: url)
     }
@@ -104,8 +205,8 @@ final class LibraryModel {
         Task {
             do {
                 let manifest = try await library.inspect(folder: folder)
-                let contents = await library.contents(folder: folder)
-                importing = ImportRequest(folder: folder, manifest: manifest, contents: contents)
+                let inventory = try await library.inventory(folder: folder)
+                importing = ImportRequest(folder: folder, manifest: manifest, inventory: inventory)
             } catch {
                 notification = error.localizedDescription
             }
@@ -126,13 +227,29 @@ final class LibraryModel {
         activityError = nil
     }
 
-    func remove(_ location: SkillLocation) async {
-        do {
-            try await library.moveToTrash(location)
-            await reload()
-        } catch {
-            notification = error.localizedDescription
+    func recordOpening(_ id: String) {
+        #if DEBUG
+        if SnapshotCapture.folder != nil { return }
+        #endif
+        recentlyOpened[id] = Date()
+        if recentlyOpened.count > 24 {
+            recentlyOpened = Dictionary(uniqueKeysWithValues: recentlyOpened.sorted { $0.value > $1.value }.prefix(24).map { ($0.key, $0.value) })
         }
+        UserDefaults.standard.set(recentlyOpened, forKey: "recentSkillViews")
+    }
+
+    func reviewRemoval(of skill: Skill, location: SkillLocation? = nil) {
+        removing = RemovalRequest(skill: skill, location: location)
+    }
+
+    func remove(_ locations: [SkillLocation]) async -> [SkillRemovalFailure] {
+        let failures = await library.moveToTrash(locations)
+        let count = locations.count - failures.count
+        if count > 0 {
+            await refresh()
+            removalSummary = "\(count) \(count == 1 ? "copy" : "copies") moved to Trash"
+        }
+        return failures
     }
 
     private func folderPanel(title: String, prompt: String) -> NSOpenPanel {
@@ -147,9 +264,55 @@ final class LibraryModel {
     }
 }
 
+enum ICloudSkillAction {
+    case add(SkillLocation, Agent)
+    case stop(SkillLocation)
+    case restore(ICloudSkillCopy)
+}
+
+struct RemovalRequest: Identifiable {
+    var id: String { skill.id }
+    let skill: Skill
+    let location: SkillLocation?
+}
+
 struct ImportRequest: Identifiable {
-    var id: URL { folder }
-    let folder: URL
+    enum Source {
+        case folder(URL)
+        case directory(DirectoryPackage)
+    }
+
+    let id = UUID()
+    let source: Source
     let manifest: SkillManifest
-    let contents: PackageContents
+    /// Everything that will be copied. Installation is checked against `fingerprint`.
+    let entries: [PackageEntry]
+    let excluded: [PackageEntry]
+    let fingerprint: String?
+    /// Why this package can't be installed, if it can't.
+    let blocker: String?
+
+    init(folder: URL, manifest: SkillManifest, inventory: PackageInventory) {
+        source = .folder(folder)
+        self.manifest = manifest
+        entries = inventory.entries
+        excluded = inventory.excluded
+        fingerprint = inventory.fingerprint
+        if let limit = inventory.limitMessage {
+            blocker = limit
+        } else if let entry = inventory.blockingEntries.first {
+            blocker = "\(entry.path) is a link or special file. Atlas installs regular files and folders only. Replace it with a regular file, then review again."
+        } else {
+            blocker = nil
+        }
+    }
+
+    init(package: DirectoryPackage) {
+        source = .directory(package)
+        manifest = package.manifest
+        entries = package.entries
+        excluded = []
+        fingerprint = nil
+        blocker = nil
+    }
 }

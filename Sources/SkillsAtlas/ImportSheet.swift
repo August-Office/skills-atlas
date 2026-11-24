@@ -5,100 +5,274 @@ struct ImportSheet: View {
     @Environment(\.dismiss) private var dismiss
     let request: ImportRequest
     let model: LibraryModel
-    @State private var agent: Agent = .codex
+    @AppStorage("installAgents") private var storedAgents = Agent.codex.rawValue
     @State private var inProject = false
     @State private var installing = false
+    @State private var showingInstructions = false
+    @State private var showingFiles = false
     @State private var error: String?
-    @State private var destination: URL?
+    @State private var plan: [InstallTarget] = []
+    @State private var destinations: [Agent: URL] = [:]
+    @State private var installed: Set<Agent> = []
+    @State private var failures: [Agent: String] = [:]
 
     private var project: URL? { inProject ? model.project : nil }
-    private var destinationKey: String { agent.rawValue + (project?.path ?? "") }
+
+    private var agents: Set<Agent> {
+        get { Set(storedAgents.split(separator: ",").compactMap { Agent(rawValue: String($0)) }) }
+        nonmutating set { storedAgents = Agent.allCases.filter(newValue.contains).map(\.rawValue).joined(separator: ",") }
+    }
+
+    /// The fewest folders that reach the chosen agents, as planned by `Library.installTargets`.
+    private var targets: [Agent] { plan.map(\.agent) }
+    private var destinationKey: String { storedAgents + (project?.path ?? "") }
+
+    private func exists(_ agent: Agent) -> Bool {
+        guard let url = destinations[agent] else { return false }
+        return FileManager.default.fileExists(atPath: url.path)
+    }
+
+    private var pending: [Agent] { targets.filter { !installed.contains($0) && !exists($0) } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack(spacing: 12) {
                 PackageIcon(size: 43)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Install skill").font(.title2.weight(.semibold))
-                    Text(request.manifest.name).foregroundStyle(.secondary)
+                    Text("Install Skill").font(AtlasFont.heading).tracking(-0.5)
+                        .accessibilityAddTraits(.isHeader)
+                    HStack(spacing: 6) {
+                        Text(request.manifest.name)
+                        if let author = request.manifest.metadata["author"], !author.isEmpty {
+                            Text("by \(author)").help("Author declared in SKILL.md")
+                        } else if case .directory(let package) = request.source,
+                                  let owner = package.page.pathComponents.dropFirst().first {
+                            Text("by \(owner)").help("Owner of this skill’s source on Skills.sh")
+                        }
+                    }
+                    .foregroundStyle(AtlasColor.muted)
                 }
             }
+            ViewThatFits(in: .vertical) {
+                review.fixedSize(horizontal: false, vertical: true)
+                ScrollView { review }
+            }
+            .frame(maxHeight: 370)
+            AtlasDivider()
+            HStack {
+                if installing { ProgressView("Installing…").controlSize(.small) }
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                .buttonStyle(AtlasButtonStyle())
+                .keyboardShortcut(.cancelAction)
+                .disabled(installing)
+                Button(pending.count > 1 ? "Install in \(pending.count) Folders" : "Install") { Task { await install() } }
+                    .buttonStyle(AtlasButtonStyle(prominent: true))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(installing || pending.isEmpty || request.manifest.warning != nil || request.blocker != nil)
+                    .help(pending.isEmpty ? "Choose at least one agent that doesn’t have this skill yet"
+                          : "Copy the skill into \(pending.count == 1 ? "1 folder" : "\(pending.count) folders")")
+            }
+        }
+        .font(AtlasFont.body)
+        .foregroundStyle(AtlasColor.ink)
+        .tint(AtlasColor.ink)
+        .padding(24)
+        .frame(width: 490)
+        .background(AtlasColor.canvas)
+        .interactiveDismissDisabled(installing)
+        .task(id: destinationKey) {
+            error = nil
+            let planned = await model.library.installTargets(for: agents, project: project)
+            var paths: [Agent: URL] = [:]
+            for target in planned {
+                paths[target.agent] = await model.library.destination(for: request.manifest.name, agent: target.agent, project: project)
+            }
+            guard !Task.isCancelled else { return }
+            plan = planned
+            destinations = paths
+            installed = []
+            failures = [:]
+        }
+    }
+
+    private var review: some View {
+        VStack(alignment: .leading, spacing: 15) {
             if !request.manifest.description.isEmpty {
-                Text(request.manifest.description).lineLimit(4).foregroundStyle(.secondary)
+                Text(request.manifest.description).lineLimit(4).foregroundStyle(AtlasColor.muted)
+            }
+            if case .directory(let package) = request.source {
+                Link(destination: package.page) {
+                    Label(package.page.path.dropFirst(), systemImage: "arrow.up.right.square")
+                        .font(AtlasFont.metadata)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                DisclosureGroup("Skill Instructions", isExpanded: $showingInstructions) {
+                    ScrollView {
+                        Text(verbatim: package.instructions.body)
+                            .font(AtlasFont.code)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 6)
+                    }
+                    .frame(maxHeight: 180)
+                }
+                .help("Read what this skill tells the agent before you install it")
             }
             if let warning = request.manifest.warning {
                 Label(warning, systemImage: "exclamationmark.triangle")
             }
-            Divider()
-            Picker("Agent", selection: $agent) {
-                ForEach(Agent.allCases) { agent in Label(agent.name, systemImage: agent.icon).tag(agent) }
+            installationLocation.disabled(installing)
+            if let blocker = request.blocker {
+                Label(blocker, systemImage: "exclamationmark.triangle")
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Picker("Scope", selection: $inProject) {
-                Text("Personal").tag(false)
-                if let project = model.project { Text(project.lastPathComponent).tag(true) }
-            }
-            if let destination {
-                Text((destination.path as NSString).abbreviatingWithTildeInPath)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-            }
-            if agent == .codex {
-                Text("Codex uses a shared skills folder also searched by Cursor, Gemini CLI, and OpenCode.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            if !request.contents.files.isEmpty {
-                DisclosureGroup(request.contents.truncated ? "Package files (500+)" : "Package files (\(request.contents.files.count))") {
+            let files = request.entries.filter { $0.kind != .directory }
+            if !files.isEmpty {
+                DisclosureGroup("Package Files (\(files.count))", isExpanded: $showingFiles) {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(request.contents.files) { file in
-                                Text(file.path)
-                                    .font(.caption.monospaced())
-                                    .textSelection(.enabled)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 6)
+                        PackageFileList(entries: request.entries, excluded: request.excluded)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 6)
                     }
-                    .frame(maxHeight: 180)
+                    .frame(maxHeight: 220)
+                }
+                .onAppear {
+                    // Hidden and executable files deserve a look before installing.
+                    if files.contains(where: { $0.isHidden || $0.isExecutable }) { showingFiles = true }
                 }
             }
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.red)
+                    .foregroundStyle(AtlasColor.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    private var installationLocation: some View {
+        DetailGroup(title: "Install For", icon: "person.2") {
             HStack {
+                Text(agents.count == Agent.allCases.count ? "All agents" : "\(agents.count) of \(Agent.allCases.count) agents")
+                    .font(AtlasFont.caption)
+                    .foregroundStyle(AtlasColor.muted)
                 Spacer()
-                if installing { ProgressView().controlSize(.small) }
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .disabled(installing)
-                Button("Install") { Task { await install() } }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(installing || request.manifest.warning != nil)
+                Toggle("All Agents", isOn: Binding(
+                    get: { agents.count == Agent.allCases.count },
+                    set: { agents = $0 ? Set(Agent.allCases) : [.codex] }
+                ))
+                .toggleStyle(.checkbox)
+                .help("Install for Codex, Claude Code, Cursor, Gemini CLI and OpenCode")
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 8, alignment: .leading)], alignment: .leading, spacing: 8) {
+                ForEach(Agent.allCases) { agent in
+                    Toggle(isOn: Binding(
+                        get: { agents.contains(agent) },
+                        set: { on in
+                            var next = agents
+                            if on { next.insert(agent) } else { next.remove(agent) }
+                            agents = next
+                        }
+                    )) {
+                        AgentLabel(agent: agent, logoSize: 14)
+                    }
+                    .toggleStyle(.checkbox)
+                    .help("Make this skill available to \(agent.name)")
+                }
+            }
+            Picker("Install In", selection: $inProject) {
+                Text("Personal").tag(false)
+                if let project = model.project { Text(project.lastPathComponent).tag(true) }
+            }
+            .help("Personal installs work in every project. A project install only applies inside that folder.")
+            if !targets.isEmpty {
+                AtlasDivider()
+                VStack(alignment: .leading, spacing: 9) {
+                    ForEach(plan, id: \.agent) { target in destinationRow(target) }
+                }
             }
         }
-        .padding(24)
-        .frame(width: 490)
-        .interactiveDismissDisabled(installing)
-        .task(id: destinationKey) {
-            error = nil
-            destination = await model.library.destination(for: request.manifest.name, agent: agent, project: project)
+    }
+
+    private func destinationRow(_ target: InstallTarget) -> some View {
+        let agent = target.agent
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(destinations[agent].map { ($0.path as NSString).abbreviatingWithTildeInPath } ?? "…")
+                    .font(AtlasFont.metadata)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 5) {
+                    Text("For")
+                    AgentStrip(agents: target.serves, size: 11)
+                    Text(target.serves.map(\.name).joined(separator: ", ")).lineLimit(1)
+                }
+                .font(AtlasFont.caption)
+                .foregroundStyle(AtlasColor.muted)
+                .help("Agents you chose that will load the skill from this folder")
+                if !target.alsoReadBy.isEmpty {
+                    Label("Also read by \(target.alsoReadBy.map(\.name).joined(separator: ", "))", systemImage: "info.circle")
+                        .font(AtlasFont.caption)
+                        .foregroundStyle(AtlasColor.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help("These agents read this folder too, so they’ll also load the skill.")
+                }
+                if let failure = failures[agent] {
+                    Label(failure, systemImage: "exclamationmark.triangle")
+                        .font(AtlasFont.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 4)
+            Group {
+                if installed.contains(agent) {
+                    Label("Installed", systemImage: "checkmark.circle")
+                } else if exists(agent) {
+                    Label("Already here", systemImage: "checkmark.circle")
+                        .help("A skill with this name is already in this folder. Atlas won’t overwrite it.")
+                }
+            }
+            .font(AtlasFont.caption)
+            .foregroundStyle(AtlasColor.muted)
+            .fixedSize()
         }
     }
 
     private func install() async {
+        guard !installing else { return }
         installing = true
         error = nil
+        failures = [:]
         defer { installing = false }
-        do {
-            let name = try await model.library.install(folder: request.folder, agent: agent, project: project)
-            await model.reload()
-            model.installedSkillID = name
-            dismiss()
-        } catch {
-            self.error = error.localizedDescription
+        var firstName: String?
+        var firstTarget: String?
+        for agent in pending {
+            do {
+                let name: String
+                switch request.source {
+                case .folder(let folder):
+                    name = try await model.library.install(folder: folder, agent: agent, project: project,
+                                                           reviewedFingerprint: request.fingerprint)
+                case .directory(let package):
+                    name = try await model.library.install(package, agent: agent, project: project)
+                }
+                installed.insert(agent)
+                firstName = firstName ?? name
+                firstTarget = firstTarget ?? destinations[agent]?.standardizedFileURL.path
+            } catch {
+                failures[agent] = error.localizedDescription
+            }
         }
+        guard let firstName else {
+            error = failures.count == 1 ? failures.values.first : "Atlas couldn’t install this skill. See the folders above."
+            return
+        }
+        await model.reload()
+        model.installedSkillID = model.skills.first { skill in
+            skill.locations.contains { $0.folder.standardizedFileURL.path == firstTarget }
+        }?.id ?? firstName
+        // Keep the sheet open when some folders failed, so the reasons stay visible.
+        if failures.isEmpty { dismiss() }
     }
 }

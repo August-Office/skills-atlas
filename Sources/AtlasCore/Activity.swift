@@ -12,6 +12,8 @@ public struct ActivityReport: Sendable {
     public let scanned: Int
     public let skipped: Int
     public let generatedAt: Date
+    public let callsByDay: [Date: Int]
+    public var totalCalls: Int { callsByDay.values.reduce(0, +) }
     fileprivate let source: Agent
     fileprivate let skills: [String: [String: ModelActivity]]
 
@@ -61,6 +63,8 @@ enum ActivityReader {
         files.sort { $0.modified > $1.modified }
 
         var skills: [String: [String: ModelActivity]] = [:]
+        var callsByDay: [Date: Int] = [:]
+        let calendar = Calendar.current
         var seen = Set<String>()
         var scanned = 0
         for entry in files.prefix(200) {
@@ -75,6 +79,7 @@ enum ActivityReader {
                 : geminiActivations(in: data, legacyJSON: entry.url.pathExtension == "json")
             for (id, invocation) in activations {
                 guard seen.insert(id).inserted else { continue }
+                callsByDay[calendar.startOfDay(for: invocation.date), default: 0] += 1
                 var activity = skills[invocation.name]?[invocation.model] ?? ModelActivity(
                     agent: source, model: invocation.model, count: 0, lastUsed: invocation.date
                 )
@@ -83,7 +88,10 @@ enum ActivityReader {
                 skills[invocation.name, default: [:]][invocation.model] = activity
             }
         }
-        return ActivityReport(scanned: scanned, skipped: files.count - scanned, generatedAt: Date(), source: source, skills: skills)
+        return ActivityReport(
+            scanned: scanned, skipped: files.count - scanned, generatedAt: Date(),
+            callsByDay: callsByDay, source: source, skills: skills
+        )
     }
 
     private static func isTranscript(_ url: URL, source: Agent) -> Bool {

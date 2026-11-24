@@ -8,7 +8,7 @@ let package = Package(
     dependencies: [.package(url: "https://github.com/jpsim/Yams.git", from: "6.0.0")],
     targets: [
         .target(name: "AtlasCore", dependencies: ["Yams"]),
-        .executableTarget(name: "SkillsAtlas", dependencies: ["AtlasCore"]),
+        .executableTarget(name: "SkillsAtlas", dependencies: ["AtlasCore"], resources: [.copy("Fonts"), .copy("AgentLogos")]),
         .testTarget(name: "AtlasCoreTests", dependencies: ["AtlasCore"])
     ]
 )

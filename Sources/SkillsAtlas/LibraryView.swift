@@ -3,10 +3,18 @@ import AtlasCore
 import SwiftUI
 
 private enum LibraryFilter: Hashable {
-    case all, variants, cache, agent(Agent)
+    case home, discover, all, variants, cache, agent(Agent)
+
+    var showsSkills: Bool { self != .home && self != .discover }
+
+    var isAgent: Bool {
+        if case .agent = self { true } else { false }
+    }
 
     var title: String {
         switch self {
+        case .home: "Home"
+        case .discover: "Discover"
         case .all: "All skills"
         case .variants: "Multiple versions"
         case .cache: "Plugin cache"
@@ -16,6 +24,8 @@ private enum LibraryFilter: Hashable {
 
     var icon: String {
         switch self {
+        case .home: "house"
+        case .discover: "globe"
         case .all: "square.grid.2x2"
         case .variants: "square.on.square"
         case .cache: "shippingbox"
@@ -25,8 +35,9 @@ private enum LibraryFilter: Hashable {
 
     func contains(_ skill: Skill) -> Bool {
         switch self {
+        case .home, .discover: false
         case .all: !skill.isCacheOnly
-        case .variants: skill.hasDifferentInstructions && !skill.isCacheOnly
+        case .variants: skill.hasDifferentPackages && !skill.isCacheOnly
         case .cache: skill.locations.contains { $0.scope == .cache }
         case .agent(let agent): skill.locations.contains { $0.scope != .cache && $0.agents.contains(agent) }
         }
@@ -35,17 +46,26 @@ private enum LibraryFilter: Hashable {
 
 struct LibraryView: View {
     let model: LibraryModel
-    @State private var filter: LibraryFilter? = .all
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var filter: LibraryFilter? = .home
     @State private var search = ""
+    @FocusState private var searchFocused: Bool
+    @FocusState private var sidebarFocused: Bool
+    @State private var focusSearchOnOpen = false
+    @State private var skillToReveal: String?
     @State private var showIssues = false
+    @State private var showICloud = false
+    @State private var directorySearch = DirectorySearch()
 
-    private var currentFilter: LibraryFilter { filter ?? .all }
+    private var currentFilter: LibraryFilter { filter ?? .home }
 
     private var visibleSkills: [Skill] {
+        guard currentFilter.showsSkills else { return [] }
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         return model.skills.filter { skill in
             currentFilter.contains(skill) && (query.isEmpty || skill.locations.contains { location in
-                [location.manifest.name, location.manifest.description, location.id, location.origin ?? ""]
+                [location.manifest.name, location.manifest.description, location.id, location.origin ?? "",
+                 location.author?.name ?? ""]
                     .contains { $0.localizedStandardContains(query) }
             })
         }
@@ -54,51 +74,59 @@ struct LibraryView: View {
     var body: some View {
         @Bindable var model = model
         let skills = visibleSkills
+        let selection = skills.first { $0.id == model.selectedSkillID }
 
-        NavigationSplitView {
-            sidebar.navigationSplitViewColumnWidth(min: 175, ideal: 195, max: 220)
-        } content: {
-            libraryList(skills)
-                .navigationSplitViewColumnWidth(min: 255, ideal: 320, max: 425)
-        } detail: {
-            if let skill = skills.first(where: { $0.id == model.selectedSkillID }) {
-                SkillInspector(skill: skill, model: model).id(skill.id)
-            } else {
-                ContentUnavailableView("Select a skill", systemImage: "doc.text.magnifyingglass",
-                                       description: Text("Choose a skill to view its files, locations, and model activity."))
+        navigation(skills, selection: selection)
+        .font(AtlasFont.body)
+        .toolbar { libraryToolbar }
+        .task { await model.refresh() }
+        .task(id: model.iCloudEnabled) {
+            guard model.iCloudEnabled else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(30)) }
+                catch { return }
+                await model.syncICloud()
             }
         }
-        .navigationSplitViewStyle(.balanced)
-        .tint(.atlasAccent)
-        .toolbar {
-            Button { Task { await model.reload() } } label: {
-                Label("Refresh Library", systemImage: "arrow.clockwise")
-            }
-            .help("Rescan local skill folders")
-            .disabled(model.loading)
-
-            Button { model.chooseImport() } label: {
-                Label("Install Skill", systemImage: "plus")
-            }
-            .help("Install from a skill folder")
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await model.syncICloud() } }
         }
-        .task { await model.reload() }
         .task(id: currentFilter) {
             if currentFilter == .cache { await model.loadPluginCache() }
         }
-        .onChange(of: skills.map(\.id), initial: true) { _, ids in
+        .onChange(of: skills.map(\.id), initial: true) { previousIDs, ids in
+            guard currentFilter.showsSkills else { return }
             if let selected = model.selectedSkillID, ids.contains(selected) { return }
-            model.selectedSkillID = ids.first
+            let next: String?
+            if let selected = model.selectedSkillID, let index = previousIDs.firstIndex(of: selected),
+               !ids.isEmpty, !model.skills.contains(where: { $0.id == selected }) {
+                next = ids[min(index, ids.count - 1)]
+            } else {
+                next = ids.first
+            }
+            // Changing the List selection while the table is reloading is reentrant. Wait a turn.
+            DispatchQueue.main.async { model.selectedSkillID = next }
+        }
+        .task(id: selection?.id) {
+            // Count a skill as opened only once someone stays on it, not when it's auto-selected.
+            guard let id = selection?.id else { return }
+            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+            model.recordOpening(id)
         }
         .onChange(of: model.installedSkillID) { _, id in
             if let id {
-                filter = .all
-                search = ""
-                model.selectedSkillID = id
+                openLibrary(skillID: id)
                 model.installedSkillID = nil
             }
         }
         .sheet(item: $model.importing) { ImportSheet(request: $0, model: model) }
+        .sheet(item: $model.removing) { RemoveSkillSheet(request: $0, model: model) }
+        .task(id: model.removalSummary) {
+            guard model.removalSummary != nil else { return }
+            do { try await Task.sleep(for: .seconds(6)) }
+            catch { return }
+            model.removalSummary = nil
+        }
         .alert("Skills Atlas", isPresented: Binding(
             get: { model.notification != nil },
             set: { if !$0 { model.notification = nil } }
@@ -107,30 +135,238 @@ struct LibraryView: View {
         } message: {
             Text(model.notification ?? "")
         }
+        #if DEBUG
+        .task { await runSnapshots() }
+        #endif
     }
+
+    private func navigation(_ skills: [Skill], selection: Skill?) -> some View {
+        NavigationSplitView {
+            sidebar.navigationSplitViewColumnWidth(min: 175, ideal: 195, max: 220)
+        } detail: {
+            detail(skills, selection: selection)
+                .foregroundStyle(AtlasColor.ink)
+                .tint(AtlasColor.ink)
+        }
+        .navigationSplitViewStyle(.balanced)
+    }
+
+    @ViewBuilder
+    private func detail(_ skills: [Skill], selection: Skill?) -> some View {
+            switch currentFilter {
+            case .home:
+                HomeDashboard(model: model, browseLibrary: { openLibrary() }, discover: { filter = .discover },
+                              openSkill: { openLibrary(skillID: $0) }, openICloud: { showICloud = true })
+            case .discover:
+                DirectoryView(search: directorySearch, model: model, openLibrarySkill: { openLibrary(skillID: $0) })
+            default:
+                HSplitView {
+                    // HSplitView keeps panes proportional when the window shrinks, so cap the list:
+                    // past ~360 pt it stops helping and starts pushing the inspector off-screen.
+                    libraryList(skills)
+                        .frame(minWidth: 245, idealWidth: 315, maxWidth: 360)
+                    inspector(selection)
+                        .frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+    }
+
+    @ViewBuilder
+    private func inspector(_ selection: Skill?) -> some View {
+        if let selection {
+            SkillInspector(skill: selection, model: model, openDirectorySkill: { skill in
+                directorySearch.show(skill)
+                filter = .discover
+            })
+            .id(selection.id)
+        } else {
+            ContentUnavailableView("Choose a Skill", systemImage: "doc.text.magnifyingglass",
+                                   description: Text("Select a skill to read its instructions and see where it lives."))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(AtlasColor.canvas)
+        }
+    }
+
+    private func openLibrary(skillID: String? = nil) {
+        filter = .all
+        search = ""
+        if let skillID {
+            model.selectedSkillID = skillID
+            skillToReveal = skillID
+        }
+    }
+
+    private func findInLibrary() {
+        if !currentFilter.showsSkills {
+            focusSearchOnOpen = true
+            openLibrary()
+        } else {
+            searchFocused = true
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var libraryToolbar: some ToolbarContent {
+        ToolbarItemGroup {
+            Button(action: findInLibrary) {
+                Label("Find in Library", systemImage: "magnifyingglass")
+            }
+            .keyboardShortcut("f", modifiers: .command)
+            .help("Search skills in the library (⌘F)")
+
+            Button { Task { await model.refresh() } } label: {
+                Label("Refresh Library", systemImage: "arrow.clockwise")
+            }
+            .help("Look for changes in your skill folders")
+            .disabled(model.loading)
+
+            Button { showICloud.toggle() } label: {
+                Label("iCloud Sync", systemImage: iCloudIcon)
+            }
+            .help("Share skills across your Macs")
+            .popover(isPresented: $showICloud) { iCloudSettings }
+        }
+
+        ToolbarItem(placement: .primaryAction) {
+            Button { model.chooseImport() } label: {
+                Label("Install Skill", systemImage: "plus")
+                    .labelStyle(.titleAndIcon)
+            }
+            .buttonStyle(AtlasButtonStyle(prominent: true))
+            .help("Install from a folder with a SKILL.md file")
+        }
+    }
+
+    private var iCloudIcon: String {
+        if model.iCloudError != nil || model.iCloudReport?.issues.isEmpty == false {
+            return "exclamationmark.icloud"
+        }
+        return model.iCloudEnabled ? "checkmark.icloud" : "icloud"
+    }
+
+    private var iCloudSettings: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("iCloud Sync", systemImage: "icloud")
+                .font(AtlasFont.section)
+                .accessibilityAddTraits(.isHeader)
+            Text(model.iCloudEnabled
+                 ? "Use Add to iCloud in a skill’s location menu. Atlas syncs changes while it’s open."
+                 : "Share personal skills across Macs on the same Apple Account. Turn on sync to install shared copies here.")
+                .foregroundStyle(AtlasColor.muted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if model.iCloudWorking {
+                ProgressView("Checking iCloud Drive…").controlSize(.small)
+            } else if let error = model.iCloudError {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(AtlasColor.muted)
+                    .textSelection(.enabled)
+            } else if let report = model.iCloudReport {
+                Text("\(report.count) \(report.count == 1 ? "shared copy" : "shared copies") in iCloud Drive")
+                    .font(AtlasFont.label)
+                if report.downloading > 0 {
+                    Text("Waiting for \(report.downloading) \(report.downloading == 1 ? "download" : "downloads") from iCloud.")
+                        .foregroundStyle(AtlasColor.muted)
+                }
+                if !report.issues.isEmpty {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(report.issues, id: \.self) { issue in
+                                Label(issue, systemImage: "exclamationmark.triangle")
+                                    .textSelection(.enabled)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 150)
+                }
+                if !report.removedCopies.isEmpty {
+                    AtlasDivider()
+                    Text("Removed from This Mac").font(AtlasFont.section)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(report.removedCopies) { copy in
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(copy.name).lineLimit(1)
+                                        AgentLabel(agent: copy.agent, logoSize: 12)
+                                            .font(AtlasFont.caption)
+                                            .foregroundStyle(AtlasColor.muted)
+                                    }
+                                    Spacer()
+                                    Button("Restore") { Task { await model.updateICloud(.restore(copy)) } }
+                                        .buttonStyle(AtlasButtonStyle())
+                                        .accessibilityLabel("Restore \(copy.name) for \(copy.agent.name)")
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxHeight: min(144, CGFloat(report.removedCopies.count) * 40))
+                }
+            }
+
+            HStack {
+                if model.iCloudEnabled {
+                    Button("Turn Off") { Task { await model.disableICloud() } }
+                        .buttonStyle(AtlasButtonStyle())
+                    Spacer()
+                    Button("Sync Now") { Task { await model.syncICloud() } }
+                        .buttonStyle(AtlasButtonStyle(prominent: true))
+                } else {
+                    Spacer()
+                    Button("Turn On") { Task { await model.enableICloud() } }
+                        .buttonStyle(AtlasButtonStyle(prominent: true))
+                }
+            }
+            .disabled(model.iCloudWorking)
+        }
+        .font(AtlasFont.body)
+        .foregroundStyle(AtlasColor.ink)
+        .padding(16)
+        .frame(width: 340)
+        .background(AtlasColor.canvas)
+    }
+
+    private static let sidebarFilters: [LibraryFilter] =
+        [.home, .discover, .all, .variants, .cache] + Agent.allCases.map { .agent($0) }
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            List(selection: $filter) {
-                Section("Library") {
-                    filterRow(.all)
-                    filterRow(.variants)
-                    filterRow(.cache)
-                }
-                Section("Agents") {
-                    ForEach(Agent.allCases) { agent in filterRow(.agent(agent)) }
+            // Custom rows instead of List(selection:): the system sidebar highlight changes with window
+            // activation (accent, graphite, black) and our ink text can't follow it in every state.
+            VStack(alignment: .leading, spacing: 2) {
+                sidebarHeading("Library").padding(.top, 6)
+                ForEach(Self.sidebarFilters.prefix(5), id: \.self) { filterRow($0) }
+                sidebarHeading("Agents").padding(.top, 14)
+                ForEach(Self.sidebarFilters.dropFirst(5), id: \.self) { filterRow($0) }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .focusable()
+            .focused($sidebarFocused)
+            .focusEffectDisabled()
+            .onMoveCommand { direction in
+                guard let index = Self.sidebarFilters.firstIndex(of: currentFilter) else { return }
+                switch direction {
+                case .up: filter = Self.sidebarFilters[max(0, index - 1)]
+                case .down: filter = Self.sidebarFilters[min(Self.sidebarFilters.count - 1, index + 1)]
+                default: break
                 }
             }
-            .listStyle(.sidebar)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Sidebar")
 
-            Divider().padding(.horizontal, 12)
+            AtlasDivider().padding(.horizontal, 12)
             Menu {
                 Button(model.project == nil ? "Choose Project…" : "Choose Another Project…") { model.chooseProject() }
                 if model.project != nil {
                     Button("Clear Project") { model.updateProject(nil) }
                 }
             } label: {
-                Label(model.project?.lastPathComponent ?? "Add project…", systemImage: "folder")
+                Label(model.project?.lastPathComponent ?? "Choose Project…", systemImage: "folder")
+                    .font(AtlasFont.label)
+                    .foregroundStyle(AtlasColor.ink)
                     .lineLimit(1)
             }
             .menuStyle(.borderlessButton)
@@ -139,47 +375,54 @@ struct LibraryView: View {
             .padding(.vertical, 13)
             .help(model.project?.path ?? "Scan skill folders in a project")
         }
+        .background(AtlasColor.inset)
+    }
+
+    private func sidebarHeading(_ title: String) -> some View {
+        Text(title)
+            .font(AtlasFont.caption)
+            .foregroundStyle(AtlasColor.muted)
+            .padding(.horizontal, 8)
+            .padding(.bottom, 4)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private func filterRow(_ value: LibraryFilter) -> some View {
-        let count = model.skills.count(where: value.contains)
-        return HStack {
-            Label(value.title, systemImage: value.icon)
-            Spacer(minLength: 3)
-            if model.hasLoaded && (value != .cache || model.hasLoadedPluginCache) {
-                Text(count, format: .number)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
+        let selected = currentFilter == value
+        return Button { filter = value } label: {
+            SidebarRow(
+                title: value.title,
+                icon: value.icon,
+                agent: { if case .agent(let agent) = value { agent } else { nil } }(),
+                count: value.showsSkills && model.hasLoaded && (value != .cache || model.hasLoadedPluginCache)
+                    ? model.skills.count(where: value.contains) : nil,
+                selected: selected
+            )
         }
-        .tag(value)
+        .buttonStyle(SidebarButtonStyle(selected: selected, focused: selected && sidebarFocused))
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func libraryList(_ skills: [Skill]) -> some View {
         @Bindable var model = model
 
         return VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(currentFilter.title).font(.title2.weight(.semibold))
+            VStack(alignment: .leading, spacing: 12) {
+                Text(currentFilter.title).font(AtlasFont.heading)
+                    .tracking(-0.55)
                     .accessibilityAddTraits(.isHeader)
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Search skills", text: $search)
-                        .textFieldStyle(.plain)
-                    if !search.isEmpty {
-                        Button { search = "" } label: {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                AtlasSearchField(prompt: "Search skills", accessibilityTitle: "Search skills",
+                                 text: $search, focus: $searchFocused)
+                    .onAppear {
+                        if focusSearchOnOpen {
+                            searchFocused = true
+                            focusSearchOnOpen = false
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Clear search")
                     }
-                }
-                .padding(8)
-                .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 7))
             }
-            .padding(15)
+            .padding(16)
 
-            Divider()
+            AtlasDivider()
             if currentFilter == .cache && !model.hasLoadedPluginCache {
                 ProgressView("Scanning plugin cache…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -187,24 +430,94 @@ struct LibraryView: View {
                 ProgressView("Scanning this Mac…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if skills.isEmpty {
-                if search.isEmpty {
-                    ContentUnavailableView("No skills here", systemImage: currentFilter.icon)
-                } else {
-                    ContentUnavailableView.search(text: search)
+                Group {
+                    if search.isEmpty {
+                        ContentUnavailableView {
+                            Label(emptyLibraryTitle, systemImage: currentFilter.icon)
+                        } description: {
+                            Text(emptyLibraryDetail)
+                        } actions: {
+                            if currentFilter == .all || currentFilter.isAgent {
+                                Button("Install Skill…") { model.chooseImport() }
+                                    .buttonStyle(AtlasButtonStyle())
+                            }
+                        }
+                    } else {
+                        ContentUnavailableView {
+                            Label("No Results for “\(search)”", systemImage: "magnifyingglass")
+                        } description: {
+                            Text(currentFilter == .all ? "Check the spelling or try a shorter search."
+                                 : "Nothing in \(currentFilter.title) matches. Try All Skills.")
+                        } actions: {
+                            HStack {
+                                Button("Clear Search") { search = ""; searchFocused = true }
+                                if currentFilter != .all {
+                                    Button("Search All Skills") {
+                                        let query = search
+                                        filter = .all
+                                        search = query
+                                    }
+                                }
+                            }
+                            .buttonStyle(AtlasButtonStyle())
+                        }
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(skills, selection: $model.selectedSkillID) { skill in
-                    SkillRow(skill: skill).tag(skill.id)
+                ScrollViewReader { proxy in
+                    // Never hand the table an ID it doesn't contain: AppKit would clear it mid-update.
+                    let selection = Binding<String?>(
+                        get: { skills.contains { $0.id == model.selectedSkillID } ? model.selectedSkillID : nil },
+                        set: { model.selectedSkillID = $0 }
+                    )
+                    List(skills, selection: selection) { skill in
+                        SkillRow(skill: skill)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                            .listRowBackground(model.selectedSkillID == skill.id ? AtlasColor.selected : AtlasColor.canvas)
+                            .listRowSeparatorTint(AtlasColor.border)
+                            .tag(skill.id)
+                            .id(skill.id)
+                            .contextMenu {
+                                Button("Install Copy…") { model.reviewImport(folder: skill.locations[0].folder) }
+                                Button("Reveal in Finder") {
+                                    NSWorkspace.shared.activateFileViewerSelecting(skill.locations.map(\.file))
+                                }
+                                Button("Copy Name") {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(skill.manifest.name, forType: .string)
+                                }
+                                if skill.locations.contains(where: \.canRemove) {
+                                    Divider()
+                                    Button(role: .destructive) {
+                                        model.reviewRemoval(of: skill)
+                                    } label: {
+                                        Label("Remove Copies…", systemImage: "trash")
+                                    }
+                                }
+                            }
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    // Each filter is a different dataset. A fresh table avoids diffing 62 → 233 rows while
+                    // the selected row disappears, which made AppKit update selection mid-reload.
+                    .id(currentFilter)
+                    .onChange(of: skillToReveal, initial: true) { _, id in
+                        guard let id else { return }
+                        if skills.contains(where: { $0.id == id }) { proxy.scrollTo(id) }
+                        skillToReveal = nil
+                    }
                 }
-                .listStyle(.plain)
             }
-            Divider()
+            AtlasDivider()
             HStack {
                 if model.loading {
                     ProgressView().controlSize(.small)
                     Text("Scanning…")
+                } else if let summary = model.removalSummary {
+                    Label(summary, systemImage: "checkmark.circle")
                 } else {
-                    Label("\(skills.count) \(skills.count == 1 ? "skill" : "skills") on this Mac", systemImage: "laptopcomputer")
+                    Text("\(skills.count) \(skills.count == 1 ? "skill" : "skills")")
                 }
 
                 Spacer()
@@ -216,10 +529,21 @@ struct LibraryView: View {
                     .buttonStyle(.borderless)
                     .popover(isPresented: $showIssues) {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Scan issues").font(.headline)
+                            Text("Scan Issues").font(AtlasFont.section)
                             ScrollView {
-                                ForEach(Array(model.issues.enumerated()), id: \.offset) { _, issue in
-                                    Text(issue).textSelection(.enabled).padding(.bottom, 4)
+                                ForEach(model.issues) { issue in
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(issue.title).font(AtlasFont.label)
+                                        if let path = issue.path {
+                                            Text((path as NSString).abbreviatingWithTildeInPath)
+                                                .font(AtlasFont.metadata)
+                                                .foregroundStyle(AtlasColor.muted)
+                                        }
+                                        Text(issue.message)
+                                    }
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.bottom, 6)
                                 }
                             }
                         }
@@ -228,47 +552,96 @@ struct LibraryView: View {
                     }
                 }
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .font(AtlasFont.caption)
+            .foregroundStyle(AtlasColor.muted)
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.background)
+        .background(AtlasColor.canvas)
+    }
+
+    private var emptyLibraryDetail: String {
+        switch currentFilter {
+        case .variants: "Every skill’s copies have the same instructions."
+        case .cache: "Codex hasn’t cached any plugin skills on this Mac."
+        case .agent(let agent): "Install a skill for \(agent.name) or choose a project in the sidebar."
+        default: "Install a skill from a folder, or find one in Discover."
+        }
+    }
+
+    private var emptyLibraryTitle: String {
+        switch currentFilter {
+        case .home, .discover: "No Skills Yet"
+        case .all: "No Skills Yet"
+        case .variants: "No Different Versions"
+        case .cache: "No Cached Skills"
+        case .agent(let agent): "No Skills for \(agent.name)"
+        }
     }
 }
 
 private struct SkillRow: View {
     let skill: Skill
 
+    private var agents: [Agent] {
+        let found = Set(skill.locations.filter { $0.scope != .cache }.flatMap(\.agents))
+        return Agent.allCases.filter(found.contains)
+    }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            PackageIcon(size: 30)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 5) {
-                    Text(skill.manifest.name)
-                        .font(.callout.weight(.semibold))
-                        .lineLimit(1)
-                    if skill.hasDifferentInstructions {
-                        Image(systemName: "square.on.square")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .accessibilityLabel("Multiple instruction versions")
-                    }
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text(skill.manifest.name)
+                    .font(AtlasFont.rowTitle)
+                    .lineLimit(1)
+                    .help(skill.manifest.name)
+                if skill.hasDifferentInstructions {
+                    Image(systemName: "square.on.square")
+                        .font(AtlasFont.metadata)
+                        .foregroundStyle(AtlasColor.muted)
+                        .accessibilityLabel("Multiple instruction versions")
+                        .help("Copies of this skill have different instructions")
                 }
-                Text(skill.manifest.description.isEmpty ? "No description" : skill.manifest.description)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                if let author = skill.author {
+                    Text(author.name)
+                        .font(AtlasFont.caption)
+                        .foregroundStyle(AtlasColor.muted)
+                        .lineLimit(1)
+                        .layoutPriority(-1)
+                        .help("By \(author.name) · \(author.help)")
+                }
+                Spacer(minLength: 4)
+                AgentStrip(agents: agents)
+                    .foregroundStyle(AtlasColor.muted)
+                    .help("\(skill.locations.count) \(skill.locations.count == 1 ? "copy" : "copies") · \(agents.map(\.name).joined(separator: ", "))")
             }
-            Spacer(minLength: 0)
-            Text(skill.locations.count, format: .number)
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .accessibilityLabel("\(skill.locations.count) locations")
-                .padding(.top, 2)
+            Text(skill.manifest.description.isEmpty ? "No description" : skill.manifest.description)
+                .font(AtlasFont.caption)
+                .foregroundStyle(AtlasColor.muted)
+                .lineLimit(2)
         }
-        .padding(.vertical, 5)
+        .foregroundStyle(AtlasColor.ink)
+        .padding(.vertical, 9)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue("\(skill.locations.count) \(skill.locations.count == 1 ? "copy" : "copies"), \(agents.map(\.name).joined(separator: ", "))")
+    }
+}
+
+/// Compact row of agent logos. Shows which agents can load a skill without reading labels.
+struct AgentStrip: View {
+    let agents: [Agent]
+    var size: CGFloat = 12
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if agents.isEmpty {
+                Image(systemName: "shippingbox").font(.system(size: size - 1)).foregroundStyle(AtlasColor.muted)
+            }
+            ForEach(agents) { AgentLogo(agent: $0, size: size) }
+        }
+        .fixedSize()
+        .accessibilityHidden(true)
     }
 }
 
@@ -278,13 +651,184 @@ struct PackageIcon: View {
     var body: some View {
         Image(systemName: "shippingbox")
             .font(.system(size: size * 0.47, weight: .medium))
-            .foregroundStyle(Color.atlasAccent)
+            .foregroundStyle(AtlasColor.ink)
             .frame(width: size, height: size)
-            .background(Color.atlasAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: size * 0.24))
+            .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(AtlasColor.border))
             .accessibilityHidden(true)
     }
 }
 
-extension Color {
-    static let atlasAccent = Color(nsColor: .systemIndigo)
+#if DEBUG
+extension LibraryView {
+    /// Walks every screen and writes PNGs when `ATLAS_SNAPSHOTS` is set. Quits when done.
+    fileprivate func runSnapshots() async {
+        guard SnapshotCapture.folder != nil else { return }
+        let only = ProcessInfo.processInfo.environment["ATLAS_SNAPSHOT_ONLY"]
+        SnapshotCapture.prepareWindow()
+        while !model.hasLoaded { await SnapshotCapture.settle(0.2) }
+        if only == "narrow" {
+            filter = .all
+            model.selectedSkillID = model.skills.first?.id
+            for width in [920.0, 1000] {
+                SnapshotCapture.prepareWindow(width: width, height: 600)
+                for tab in [InspectorTab.overview, .files] {
+                    model.inspectorTab = tab
+                    await SnapshotCapture.settle(0.8)
+                    SnapshotCapture.capture("narrow-\(Int(width))-\(tab.rawValue)")
+                }
+            }
+            NSApp.terminate(nil)
+            return
+        }
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            NSApp.appearance = NSAppearance(named: appearance)
+            let mode = appearance == .aqua ? "light" : "dark"
+            func shot(_ name: String, wait: Double = 0.7) async {
+                await SnapshotCapture.settle(wait)
+                SnapshotCapture.capture("\(mode)-\(name)")
+            }
+            filter = .home
+            await shot("01-home")
+            if mode == "dark", only == "light" { continue }
+            filter = .discover
+            await shot("02-discover")
+            if mode == "light" {
+                directorySearch.query = "design"
+                directorySearch.submit()
+                await shot("03-discover-results", wait: 5)
+                directorySearch.query = ""
+            }
+            filter = .all
+            let sample = model.skills.filter { !$0.isCacheOnly }
+                .max { $0.locations.count < $1.locations.count }
+            model.selectedSkillID = sample?.id
+            for (index, tab) in InspectorTab.allCases.enumerated() {
+                model.inspectorTab = tab
+                await shot("1\(index)-all-\(tab.rawValue.lowercased())")
+            }
+            model.inspectorTab = .overview
+            filter = .variants
+            await shot("20-variants")
+            let savedProject = model.project
+            if let fixture = ProcessInfo.processInfo.environment["ATLAS_SNAPSHOT_PROJECT"] {
+                model.updateProject(URL(fileURLWithPath: fixture, isDirectory: true))
+                await SnapshotCapture.settle(2)
+            }
+            if let variant = model.skills.first(where: \.hasDifferentInstructions) {
+                filter = .all
+                model.selectedSkillID = variant.id
+                await shot("14-variant-overview")
+                let previous = UserDefaults.standard.string(forKey: InstructionView.modeKey)
+                UserDefaults.standard.set(InstructionView.Mode.compare.rawValue, forKey: InstructionView.modeKey)
+                model.inspectorTab = .instructions
+                await shot("15-variant-compare", wait: 1.2)
+                UserDefaults.standard.set(InstructionView.Mode.formatted.rawValue, forKey: InstructionView.modeKey)
+                await shot("16-variant-formatted")
+                UserDefaults.standard.set(previous, forKey: InstructionView.modeKey)
+                model.inspectorTab = .overview
+            }
+            if model.project != savedProject {
+                model.updateProject(savedProject)
+                await SnapshotCapture.settle(2)
+            }
+            filter = .agent(.claude)
+            await shot("21-agent-claude")
+            search = "zzzz-no-match"
+            await shot("22-search-empty")
+            search = ""
+            await shot("24-agent-claude-cleared")
+            if mode == "light" {
+                filter = .cache
+                await shot("23-cache", wait: 3)
+                filter = .all
+                if let sample {
+                    model.reviewImport(folder: sample.locations[0].folder)
+                    await shot("30-install-sheet", wait: 1.2)
+                    let savedAgents = UserDefaults.standard.string(forKey: "installAgents")
+                    UserDefaults.standard.set(Agent.allCases.map(\.rawValue).joined(separator: ","), forKey: "installAgents")
+                    await shot("32-install-all-agents", wait: 1.2)
+                    UserDefaults.standard.set(savedAgents, forKey: "installAgents")
+                    model.importing = nil
+                    await SnapshotCapture.settle(0.6)
+                    model.reviewRemoval(of: sample)
+                    await shot("31-remove-sheet", wait: 1)
+                    model.removing = nil
+                    await SnapshotCapture.settle(0.6)
+                }
+                SnapshotCapture.prepareWindow(width: 900, height: 600)
+                filter = .home
+                await shot("40-narrow-home")
+                filter = .all
+                await shot("41-narrow-all")
+                SnapshotCapture.prepareWindow()
+            }
+        }
+        NSApp.terminate(nil)
+    }
+}
+#endif
+
+private struct SidebarRow: View {
+    let title: String
+    let icon: String
+    let agent: Agent?
+    let count: Int?
+    let selected: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Group {
+                if let agent {
+                    AgentLogo(agent: agent)
+                } else {
+                    Image(systemName: icon).foregroundStyle(AtlasColor.muted)
+                }
+            }
+            .frame(width: 18, height: 16)
+            Text(title)
+                .font(selected ? AtlasFont.rowTitle : AtlasFont.body)
+                .lineLimit(1)
+            Spacer(minLength: 3)
+            if let count {
+                Text(count, format: .number)
+                    .font(AtlasFont.metadata)
+                    .foregroundStyle(AtlasColor.muted)
+            }
+        }
+        .foregroundStyle(AtlasColor.ink)
+    }
+}
+
+/// Selection is a neutral fill that reads against ink text in light and dark, active or not.
+private struct SidebarButtonStyle: ButtonStyle {
+    let selected: Bool
+    let focused: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        Row(configuration: configuration, selected: selected, focused: focused)
+    }
+
+    private struct Row: View {
+        @State private var hovered = false
+        let configuration: Configuration
+        let selected: Bool
+        let focused: Bool
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: 7)
+            configuration.label
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+                .background(fill, in: shape)
+                .overlay(shape.strokeBorder(focused ? AtlasColor.focus : .clear))
+                .contentShape(shape)
+                .onHover { hovered = $0 }
+        }
+
+        private var fill: Color {
+            if selected || configuration.isPressed { return AtlasColor.selected }
+            return hovered ? AtlasColor.fill : .clear
+        }
+    }
 }

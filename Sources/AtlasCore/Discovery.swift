@@ -6,6 +6,7 @@ struct Discovery {
     let claudeHome: URL
     let configHome: URL
     let geminiHome: URL
+    let globalSkillLock: URL
 
     init(home: URL, environment: [String: String]) {
         self.home = home.resolvingSymlinksInPath().standardizedFileURL
@@ -19,6 +20,11 @@ struct Discovery {
         claudeHome = directory("CLAUDE_CONFIG_DIR", fallback: ".claude")
         configHome = directory("XDG_CONFIG_HOME", fallback: ".config")
         geminiHome = directory("GEMINI_CLI_HOME", fallback: ".").appending(path: ".gemini").standardizedFileURL
+        if let path = environment["XDG_STATE_HOME"], path.hasPrefix("/") {
+            globalSkillLock = URL(fileURLWithPath: path).appending(path: "skills/.skill-lock.json")
+        } else {
+            globalSkillLock = self.home.appending(path: ".agents/.skill-lock.json")
+        }
     }
 
     func installRoot(agent: Agent, project: URL?) -> URL {
@@ -42,6 +48,17 @@ struct Discovery {
         case (.openCode, let project?):
             project.appending(path: ".opencode/skills")
         }
+    }
+
+    /// Agents that load a skill installed directly in `agent`'s install folder.
+    func readers(ofInstallRootFor agent: Agent, project: URL?) -> [Agent] {
+        let root = installRoot(agent: agent, project: project).standardizedFileURL
+        let scope: SkillScope = project == nil ? .personal : .project
+        guard let match = roots(project: project, includePluginCache: false)
+            .first(where: { $0.scope == scope && $0.url.standardizedFileURL.path == root.path })
+        else { return [agent] }
+        let readers = agents(for: match, folder: root.appending(path: "skill", directoryHint: .isDirectory))
+        return Agent.allCases.filter { readers.contains($0) || $0 == agent }
     }
 
     func roots(project: URL?, includePluginCache: Bool) -> [SkillRoot] {
@@ -72,6 +89,24 @@ struct Discovery {
         return roots
     }
 
+    func watchTargets(project: URL?, includePluginCache: Bool) -> [URL] {
+        var urls = roots(project: project, includePluginCache: includePluginCache).map(\.url)
+        urls += [
+            claudeHome.appending(path: "plugins/installed_plugins.json"),
+            claudeHome.appending(path: "settings.json"),
+            globalSkillLock
+        ]
+        if let project {
+            urls += [
+                project.appending(path: ".claude/settings.json"),
+                project.appending(path: ".claude/settings.local.json"),
+                project.appending(path: "skills-lock.json")
+            ]
+        }
+        if includePluginCache { urls.append(codexHome.appending(path: "plugins/cache")) }
+        return urls
+    }
+
     func agents(for root: SkillRoot, folder: URL) -> [Agent] {
         // Cursor and OpenCode recurse through compatible roots. Gemini only scans the root and
         // its immediate skill folders, and Codex doesn't use root manifests in this catalog.
@@ -84,24 +119,94 @@ struct Discovery {
         return root.agents
     }
 
+    func directoryOrigins(project: URL?) -> [String: String] {
+        var origins = directoryOrigins(lock: globalSkillLock, root: installRoot(agent: .codex, project: nil))
+        if let project {
+            let local = directoryOrigins(lock: project.appending(path: "skills-lock.json"),
+                                         root: installRoot(agent: .codex, project: project))
+            origins.merge(local) { _, projectOrigin in projectOrigin }
+        }
+        return origins
+    }
+
+    private func directoryOrigins(lock: URL, root: URL) -> [String: String] {
+        let limit = 2 * 1024 * 1024
+        guard let values = try? lock.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              values.isRegularFile == true, values.isSymbolicLink == false,
+              let handle = try? FileHandle(forReadingFrom: lock)
+        else { return [:] }
+        defer { try? handle.close() }
+        guard let length = try? handle.seekToEnd(), length <= limit,
+              (try? handle.seek(toOffset: 0)) != nil,
+              let data = try? handle.read(upToCount: limit + 1), data.count <= limit,
+              let receipt = try? JSONDecoder().decode(DirectoryLock.self, from: data)
+        else { return [:] }
+        let root = root.resolvingSymlinksInPath().standardizedFileURL
+        return receipt.skills.reduce(into: [:]) { origins, pair in
+            let (name, entry) = pair
+            guard isInstallableSkillName(name), entry.sourceType == "github",
+                  entry.source.components(separatedBy: "/").count == 2,
+                  let page = DirectorySkill(source: entry.source, slug: entry.skillName ?? name)?.page
+            else { return }
+            origins[root.appending(path: name).path] = page.absoluteString
+        }
+    }
+
+    private struct DirectoryLock: Decodable {
+        struct Entry: Decodable {
+            let source: String
+            let sourceType: String
+            let skillName: String?
+        }
+
+        let skills: [String: Entry]
+    }
+
     private func claudePlugins(project: URL?) -> [SkillRoot] {
         let registry = claudeHome.appending(path: "plugins/installed_plugins.json")
         guard let data = try? Data(contentsOf: registry),
               let manifest = try? JSONDecoder().decode(PluginRegistry.self, from: data)
         else { return [] }
 
+        let enabled = enabledClaudePlugins(project: project)
         return manifest.plugins.sorted { $0.key < $1.key }.flatMap { identifier, entries in
             entries.compactMap { entry -> SkillRoot? in
                 guard let path = entry.installPath, path.hasPrefix("/") else { return nil }
                 if let projectPath = entry.projectPath, project?.path != projectPath { return nil }
                 if ["local", "project"].contains(entry.scope ?? ""), entry.projectPath == nil { return nil }
                 let name = String(identifier.prefix { $0 != "@" })
+                let availability: SkillAvailability = switch enabled[identifier] {
+                case true?: .enabled
+                case false?: .disabled
+                case nil: .unknown
+                }
                 return SkillRoot(
                     url: URL(fileURLWithPath: path).appending(path: "skills"),
-                    agents: [.claude], scope: .plugin, depth: 4, origin: identifier, claudeNamespace: name
+                    agents: [.claude], scope: .plugin, depth: 4, origin: identifier, claudeNamespace: name,
+                    availability: availability
                 )
             }
         }
+    }
+
+    /// Claude Code records plugin state as `"enabledPlugins": {"name@marketplace": true}` in its
+    /// settings files. Project settings override user settings, and local settings override both.
+    func enabledClaudePlugins(project: URL?) -> [String: Bool] {
+        var files = [claudeHome.appending(path: "settings.json")]
+        if let project {
+            files += [project.appending(path: ".claude/settings.json"), project.appending(path: ".claude/settings.local.json")]
+        }
+        var result: [String: Bool] = [:]
+        for file in files {
+            guard let data = readSmallFile(file, limit: 1_048_576),
+                  let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let plugins = object["enabledPlugins"] as? [String: Any]
+            else { continue }
+            for (identifier, value) in plugins {
+                if let flag = value as? Bool { result[identifier] = flag }
+            }
+        }
+        return result
     }
 
     private func codexCache() -> [SkillRoot] {
@@ -134,6 +239,14 @@ func children(_ directory: URL) -> [URL] {
         options: [.skipsHiddenFiles]
     ))?.map { directory.appending(path: $0.lastPathComponent, directoryHint: .inferFromPath) }
         .sorted { $0.path < $1.path } ?? []
+}
+
+/// Reads a regular file no larger than `limit`, without following a link at the final component.
+func readSmallFile(_ url: URL, limit: Int) -> Data? {
+    guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+          values.isRegularFile == true, values.isSymbolicLink == false, (values.fileSize ?? .max) <= limit
+    else { return nil }
+    return try? Data(contentsOf: url)
 }
 
 func exists(_ url: URL) -> Bool {

@@ -15,6 +15,7 @@ trap 'rm -rf "$work"' EXIT
 staged="$work/Skills Atlas.app"
 mkdir -p "$staged/Contents/MacOS" "$staged/Contents/Resources" "$work/Atlas.iconset"
 cp "$bin/SkillsAtlas" "$staged/Contents/MacOS/SkillsAtlas"
+cp -R Sources/SkillsAtlas/Fonts Sources/SkillsAtlas/AgentLogos "$staged/Contents/Resources/"
 if [[ "$configuration" == release ]]; then
     strip -S -x "$staged/Contents/MacOS/SkillsAtlas"
 fi

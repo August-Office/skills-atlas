@@ -2,22 +2,38 @@ import AppKit
 import AtlasCore
 import SwiftUI
 
-private enum InspectorTab: String, Identifiable, CaseIterable {
+enum InspectorTab: String, Identifiable, CaseIterable {
     case overview = "Overview"
     case instructions = "Instructions"
     case files = "Files"
     case activity = "Activity"
 
     var id: Self { self }
+
+    var helpText: String {
+        switch self {
+        case .overview: "Where this skill is installed, who made it, and which agents load it"
+        case .instructions: "Read SKILL.md, the instructions the agent follows when it uses this skill"
+        case .files: "Every file in the skill’s folder, including scripts and references"
+        case .activity: "Which models called this skill, from your local Claude Code or Gemini CLI history"
+        }
+    }
 }
 
 struct SkillInspector: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let skill: Skill
     let model: LibraryModel
-    @State private var tab: InspectorTab = .overview
+    let openDirectorySkill: (DirectorySkill) -> Void
+    @Namespace private var tabSelection
     @State private var locationID: String?
-    @State private var removing: SkillLocation?
-    @State private var activitySource: Agent?
+    @State private var cloudAction: ICloudSkillAction?
+    @AppStorage(InstructionView.modeKey) private var instructionMode = InstructionView.Mode.formatted.rawValue
+
+    private var tab: InspectorTab {
+        get { model.inspectorTab }
+        nonmutating set { model.inspectorTab = newValue }
+    }
 
     private var location: SkillLocation {
         skill.locations.first { $0.id == locationID } ?? skill.locations[0]
@@ -26,197 +42,300 @@ struct SkillInspector: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider()
+            AtlasDivider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 19) {
                     switch tab {
                     case .overview: overview
                     case .instructions:
-                        InstructionView(library: model.library, file: location.file, modifiedAt: location.modifiedAt)
+                        InstructionView(library: model.library, skill: skill, location: location)
                             .id(location.id)
                     case .files: SkillFiles(library: model.library, folder: location.folder)
                     case .activity: activity
                     }
                 }
                 .frame(maxWidth: 800, alignment: .leading)
-                .padding(.horizontal, 25)
-                .padding(.vertical, 22)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 20)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .id(tab)
         }
-        .background(.background)
-        .alert("Scan local \(activitySource?.name ?? "") history?", isPresented: Binding(
-            get: { activitySource != nil },
-            set: { if !$0 { activitySource = nil } }
-        ), presenting: activitySource) { source in
-            Button("Scan History") { Task { await model.readActivity(source: source) } }
+        .font(AtlasFont.body)
+        .foregroundStyle(AtlasColor.ink)
+        .background(AtlasColor.canvas)
+        .alert(cloudTitle, isPresented: Binding(
+            get: { cloudAction != nil },
+            set: { if !$0 { cloudAction = nil } }
+        ), presenting: cloudAction) { action in
+            switch action {
+            case .add:
+                Button("Add to iCloud") { Task { await model.updateICloud(action) } }
+            case .stop:
+                Button("Stop Syncing", role: .destructive) { Task { await model.updateICloud(action) } }
+            case .restore:
+                EmptyView()
+            }
             Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("Skills Atlas reads local session logs to match successful skill calls to the model that made them. The app keeps only summary counts and timestamps in memory.")
+        } message: { action in
+            switch action {
+            case .add(_, let agent):
+                Text("Atlas will share this folder, including its supporting files, with \(agent.name) on your other Macs.")
+            case .stop:
+                Text("Atlas removes the shared copy from iCloud Drive. Each Mac keeps its installed copy.")
+            case .restore:
+                EmptyView()
+            }
         }
-        .confirmationDialog("Move this skill copy to Trash?", isPresented: Binding(
-            get: { removing != nil },
-            set: { if !$0 { removing = nil } }
-        ), titleVisibility: .visible, presenting: removing) { location in
-            Button("Move to Trash", role: .destructive) { Task { await model.remove(location) } }
-        } message: { location in
-            Text(location.folder.path)
+    }
+
+    private var cloudTitle: String {
+        switch cloudAction {
+        case .add: "Sync this skill with iCloud?"
+        case .stop: "Stop syncing this skill?"
+        default: ""
         }
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 15) {
-            HStack(alignment: .center, spacing: 13) {
-                PackageIcon(size: 48)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(skill.manifest.name)
-                        .font(.title.weight(.semibold))
-                        .lineLimit(2)
-                        .textSelection(.enabled)
-                        .accessibilityAddTraits(.isHeader)
-                    Text(skill.isCacheOnly ? "Plugin cache" : "\(skill.locations.count) \(skill.locations.count == 1 ? "location" : "locations") on this Mac")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 12) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 16) {
+                    skillHeading.fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 0)
+                    skillActions
                 }
-                Spacer(minLength: 4)
-                Button { model.reviewImport(folder: location.folder) } label: {
-                    Label("Install Copy", systemImage: "plus")
+                VStack(alignment: .leading, spacing: 12) {
+                    skillHeading
+                    skillActions
                 }
-                .help("Install a copy for another agent or project")
             }
-            Picker("Skill details", selection: $tab) {
-                ForEach(InspectorTab.allCases) { tab in Text(tab.rawValue).tag(tab) }
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
+
+            tabs
 
             if [.instructions, .files].contains(tab), skill.locations.count > 1 {
                 Picker("Location", selection: Binding(get: { location.id }, set: { locationID = $0 })) {
                     ForEach(skill.locations) { row in
-                        Text((row.id as NSString).abbreviatingWithTildeInPath).tag(row.id)
+                        Text(InstructionView.shortPath(row)).tag(row.id)
                     }
                 }
                 .lineLimit(1)
+                .fixedSize()
+                .help("Showing SKILL.md from \(location.file.path). Choose another copy to read or compare it.")
             }
         }
-        .padding(.horizontal, 25)
-        .padding(.top, 19)
-        .padding(.bottom, 15)
+        .frame(maxWidth: 800, alignment: .leading)
+        .padding(.horizontal, 24)
+        .padding(.top, 22)
+        .padding(.bottom, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var skillHeading: some View {
+        HStack(alignment: .center, spacing: 12) {
+            PackageIcon(size: 44)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(skill.manifest.name)
+                    .font(AtlasFont.title)
+                    .tracking(-0.85)
+                    .lineLimit(2)
+                    .textSelection(.enabled)
+                    .accessibilityAddTraits(.isHeader)
+                HStack(spacing: 5) {
+                    if let author = skill.author {
+                        if let profile = author.profile {
+                            Link("by \(author.name)", destination: profile)
+                                .help("\(author.help). Opens \(profile.absoluteString)")
+                        } else {
+                            Text("by \(author.name)").help(author.help)
+                        }
+                        Text("·").accessibilityHidden(true)
+                    }
+                    Text(skill.isCacheOnly ? "Plugin cache" : "\(skill.locations.count) \(skill.locations.count == 1 ? "copy" : "copies") on this Mac")
+                }
+                .font(AtlasFont.caption)
+                .foregroundStyle(AtlasColor.muted)
+            }
+        }
+    }
+
+    private var skillActions: some View {
+        HStack(spacing: 8) {
+            Button { model.reviewImport(folder: location.folder) } label: {
+                Label("Install Copy", systemImage: "plus")
+            }
+            .help("Install a copy for another agent or project")
+            if skill.locations.contains(where: \.canRemove) {
+                Button { model.reviewRemoval(of: skill) } label: {
+                    Label("Remove Copies…", systemImage: "trash")
+                }
+                .help("Choose which copies to move to Trash")
+            }
+        }
+        .buttonStyle(AtlasButtonStyle())
+        .fixedSize()
+    }
+
+    private var tabs: some View {
+        let shape = RoundedRectangle(cornerRadius: 11)
+        return HStack(spacing: 4) {
+            ForEach(Array(InspectorTab.allCases.enumerated()), id: \.element) { index, option in
+                let selected = tab == option
+                Button { tab = option } label: {
+                    Text(option.rawValue)
+                        .font(AtlasFont.label)
+                        .foregroundStyle(selected ? AtlasColor.ink : AtlasColor.muted)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, minHeight: 30)
+                        .contentShape(Rectangle())
+                        .background {
+                            if selected {
+                                if reduceMotion {
+                                    tabIndicator.transition(.opacity)
+                                } else {
+                                    tabIndicator.matchedGeometryEffect(id: "selection", in: tabSelection)
+                                }
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
+                .help("\(option.helpText) (⌘\(index + 1))")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(4)
+        .background(AtlasColor.fill, in: shape)
+        .overlay(shape.strokeBorder(AtlasColor.border).allowsHitTesting(false))
+        .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(duration: 0.15, bounce: 0), value: tab)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Skill details")
+    }
+
+    private var tabIndicator: some View {
+        let shape = RoundedRectangle(cornerRadius: 6)
+        return shape.fill(AtlasColor.canvas).overlay(shape.strokeBorder(AtlasColor.border))
     }
 
     private var overview: some View {
         Group {
             if !skill.manifest.description.isEmpty {
                 Text(skill.manifest.description)
-                    .font(.body)
-                    .foregroundStyle(.secondary)
+                    .font(AtlasFont.detail)
+                    .foregroundStyle(AtlasColor.muted)
+                    .lineSpacing(3)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             if skill.hasDifferentInstructions {
-                Label("These locations contain different SKILL.md files.", systemImage: "square.on.square")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    Label("These copies have different instructions.", systemImage: "square.on.square")
+                        .foregroundStyle(AtlasColor.muted)
+                    Spacer(minLength: 0)
+                    Button("Compare Versions") {
+                        instructionMode = InstructionView.Mode.compare.rawValue
+                        tab = .instructions
+                    }
+                    .buttonStyle(AtlasButtonStyle())
+                    .help("See line by line where the copies’ instructions differ")
+                }
+                .help("Agents may behave differently depending on which copy they load")
+                .padding(12)
+                .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(AtlasColor.border))
             }
 
             if let warning = skill.manifest.warning {
                 Label(warning, systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AtlasColor.muted)
+            }
+
+            DetailGroup(title: "Copies on This Mac") {
+                ForEach(skill.locations) { row in
+                    LocationRow(
+                        location: row,
+                        cloudAgents: model.iCloudEnabled && !model.iCloudWorking &&
+                            row.scope == .personal && !row.linked && !row.isICloudManaged && row.manifest.warning == nil
+                            ? row.agents : [],
+                        canStopSyncing: row.isICloudManaged && !model.iCloudWorking,
+                        open: {
+                            locationID = row.id
+                            tab = .instructions
+                        },
+                        trash: { model.reviewRemoval(of: skill, location: row) },
+                        addToICloud: { cloudAction = .add(row, $0) },
+                        stopSyncing: { cloudAction = .stop(row) },
+                        openDirectorySkill: openDirectorySkill
+                    )
+                    if row.id != skill.locations.last?.id { AtlasDivider().padding(.vertical, 3) }
+                }
             }
 
             if !skill.manifest.metadata.isEmpty {
-                DetailGroup(title: "Manifest metadata") {
+                DetailGroup(title: "Manifest Metadata") {
                     ForEach(skill.manifest.metadata.keys.sorted(), id: \.self) { key in
+                        let value = skill.manifest.metadata[key] ?? ""
                         LabeledContent(key == "model" ? "Declared model" : key.replacingOccurrences(of: "-", with: " ").capitalized) {
-                            Text(skill.manifest.metadata[key] ?? "")
-                                .multilineTextAlignment(.trailing)
-                                .textSelection(.enabled)
+                            if let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased()) {
+                                Link(value, destination: url)
+                                    .multilineTextAlignment(.trailing)
+                                    .help("Open \(value)")
+                            } else {
+                                Text(value)
+                                    .multilineTextAlignment(.trailing)
+                                    .textSelection(.enabled)
+                            }
                         }
                     }
                 }
-            }
-
-            DetailGroup(title: "Discovery locations") {
-                ForEach(skill.locations) { row in
-                    LocationRow(location: row) {
-                        locationID = row.id
-                        tab = .instructions
-                    } trash: {
-                        removing = row
-                    }
-                    if row.id != skill.locations.last?.id { Divider().padding(.vertical, 4) }
-                }
-                Text("Agent settings and project trust can affect which copy loads.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
         }
     }
 
     private var activity: some View {
         Group {
-            DetailGroup(title: "Model activity") {
-                let sources: [Agent] = [.claude, .gemini]
+            DetailGroup(title: "Model Activity") {
+                let sources = ActivityScanControls.sources
                 if model.reports.isEmpty {
-                    Text("Scan local agent history to see model names, call counts, and last use.")
-                        .foregroundStyle(.secondary)
+                    Text("Choose Claude Code or Gemini CLI to see which models called this skill.")
+                        .foregroundStyle(AtlasColor.muted)
                 } else {
                     let activity = sources.flatMap { model.reports[$0]?.activity(for: skill) ?? [] }
                         .sorted { $0.lastUsed > $1.lastUsed }
                     if activity.isEmpty {
-                        Text("No matching skill calls in the scanned history.")
-                            .foregroundStyle(.secondary)
+                        Text("This skill didn’t appear in the sessions Atlas scanned.")
+                            .foregroundStyle(AtlasColor.muted)
                     }
                     ForEach(activity) { row in
                         HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: "cpu").foregroundStyle(Color.atlasAccent)
+                            Image(systemName: "cpu").foregroundStyle(AtlasColor.muted)
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(row.model).font(.callout.weight(.semibold)).textSelection(.enabled)
+                                Text(row.model).font(AtlasFont.rowTitle).textSelection(.enabled)
                                 Text("\(row.agent.name) · Last used \(formattedDate(row.lastUsed))")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .font(AtlasFont.caption)
+                                    .foregroundStyle(AtlasColor.muted)
                             }
                             Spacer()
                             Text("\(row.count) \(row.count == 1 ? "call" : "calls")")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                                .font(AtlasFont.metadata)
+                                .foregroundStyle(AtlasColor.muted)
                         }
                     }
                     Divider()
                     ForEach(sources) { source in
                         if let report = model.reports[source] {
                             Text("\(source.name) · \(report.scanned) scanned, \(report.skipped) skipped · \(formattedDate(report.generatedAt))")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .font(AtlasFont.caption)
+                                .foregroundStyle(AtlasColor.muted)
                         }
                     }
                 }
 
-                if let message = model.activityError {
-                    Label(message, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.secondary)
-                }
-                HStack {
-                    Menu("Scan Local History") {
-                        ForEach(sources) { source in
-                            Button(source.name) { activitySource = source }
-                        }
-                    }
-                    .fixedSize()
-                    .disabled(model.readingActivity)
-                    if !model.reports.isEmpty {
-                        Button("Clear Results") { model.clearActivity() }
-                            .disabled(model.readingActivity)
-                    }
-                    if model.readingActivity {
-                        ProgressView().controlSize(.small)
-                        Text("Scanning…").foregroundStyle(.secondary)
-                    }
-                }
-                Text("Activity covers successful model-initiated skill calls in Claude Code and Gemini CLI. Calls are matched by skill name across locations.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                ActivityScanControls(model: model)
+                Text("Atlas counts successful model calls by skill name across all copies.")
+                    .font(AtlasFont.caption)
+                    .foregroundStyle(AtlasColor.muted)
             }
         }
     }
@@ -224,13 +343,24 @@ struct SkillInspector: View {
 
 private struct LocationRow: View {
     let location: SkillLocation
+    let cloudAgents: [Agent]
+    let canStopSyncing: Bool
     let open: () -> Void
     let trash: () -> Void
+    let addToICloud: (Agent) -> Void
+    let stopSyncing: () -> Void
+    let openDirectorySkill: (DirectorySkill) -> Void
 
-    private var primaryPath: String { (location.id as NSString).abbreviatingWithTildeInPath }
+    private var primaryPath: String { (location.folder.path as NSString).abbreviatingWithTildeInPath }
 
     private var scopeLabel: String {
-        let scope = location.linked ? "\(location.scope.rawValue) · Linked folder" : location.scope.rawValue
+        let scope = if location.isICloudManaged {
+            "\(location.scope.rawValue) · iCloud Sync"
+        } else if location.linked {
+            "\(location.scope.rawValue) · Linked folder"
+        } else {
+            location.scope.rawValue
+        }
         return location.manifest.version.map { "\(scope) · \($0)" } ?? scope
     }
 
@@ -238,12 +368,12 @@ private struct LocationRow: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .top, spacing: 9) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(scopeLabel).font(.callout.weight(.semibold))
+                    Text(scopeLabel).font(AtlasFont.rowTitle)
                     Text(primaryPath)
-                        .font(.caption.monospaced())
+                        .font(AtlasFont.metadata)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AtlasColor.muted)
                 }
                 Spacer(minLength: 0)
                 Menu {
@@ -255,6 +385,23 @@ private struct LocationRow: View {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(location.id, forType: .string)
                     }
+                    if canStopSyncing {
+                        Button("Stop Syncing…", action: stopSyncing)
+                    } else if cloudAgents.count == 1, let agent = cloudAgents.first {
+                        Button("Add to iCloud…") { addToICloud(agent) }
+                    } else if !cloudAgents.isEmpty {
+                        Menu("Add to iCloud") {
+                            ForEach(cloudAgents) { agent in
+                                Button { addToICloud(agent) } label: {
+                                    Label {
+                                        Text("\(agent.name)…")
+                                    } icon: {
+                                        AgentLogo.menuImage(for: agent)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if location.canRemove {
                         Divider()
                         Button("Move to Trash…", role: .destructive, action: trash)
@@ -265,86 +412,165 @@ private struct LocationRow: View {
                 .menuStyle(.borderlessButton)
                 .fixedSize()
             }
-            Text(location.scope == .cache
-                ? "Codex plugin cache · Activation unverified"
-                : location.agents.map(\.name).joined(separator: " · "))
-                .font(.caption.weight(.medium))
-                .foregroundStyle(Color.atlasAccent)
-                .accessibilityLabel(location.scope == .cache
-                    ? "Codex plugin cache. Activation unverified."
-                    : "Agent directories: \(location.agents.map(\.name).joined(separator: ", "))")
+            agentDirectories
             VStack(alignment: .leading, spacing: 3) {
-                if let date = location.installedAt {
-                    Text("Installed \(formattedDate(date))")
-                } else {
-                    Text("First seen \(formattedDate(location.firstSeen))")
-                    if let date = location.folderCreatedAt { Text("Folder created \(formattedDate(date))") }
-                }
-                if let date = location.modifiedAt {
-                    Text("Instructions modified \(formattedDate(date))")
-                }
-                if let origin = location.origin {
+                Text(dateSummary)
+                    .help(dateDetail)
+                if let directorySkill = location.directorySkill {
+                    Button {
+                        openDirectorySkill(directorySkill)
+                    } label: {
+                        Label("Skills.sh · \(directorySkill.source)", systemImage: "globe")
+                    }
+                    .buttonStyle(.link)
+                    .help("Open this source in Discover")
+                } else if let origin = location.origin {
                     Text("Source \(origin)").lineLimit(2).textSelection(.enabled)
                 }
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .font(AtlasFont.caption)
+            .foregroundStyle(AtlasColor.muted)
+        }
+    }
+
+    private var dateSummary: String {
+        let short = { (date: Date) in date.formatted(date: .abbreviated, time: .omitted) }
+        var parts = [location.installedAt.map { "Installed \(short($0))" } ?? "First seen \(short(location.firstSeen))"]
+        if let date = location.modifiedAt { parts.append("Edited \(short(date))") }
+        return parts.joined(separator: " · ")
+    }
+
+    private var dateDetail: String {
+        var lines: [String] = []
+        if let date = location.installedAt { lines.append("Installed by Atlas \(formattedDate(date))") }
+        lines.append("First seen \(formattedDate(location.firstSeen))")
+        if let date = location.folderCreatedAt { lines.append("Folder created \(formattedDate(date))") }
+        if let date = location.modifiedAt { lines.append("Instructions modified \(formattedDate(date))") }
+        return lines.joined(separator: "\n")
+    }
+
+    private var agentDirectories: some View {
+        Group {
+            if location.scope == .cache {
+                Label {
+                    Text("Cached by Codex. This copy may be inactive.")
+                } icon: {
+                    AgentLogo(agent: .codex, size: 12)
+                }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 14) { agents }
+                    VStack(alignment: .leading, spacing: 5) { agents }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Agent directories: \(location.agents.map(\.name).joined(separator: ", "))")
+            }
+        }
+        .font(AtlasFont.label)
+        .foregroundStyle(AtlasColor.muted)
+    }
+
+    private var agents: some View {
+        ForEach(location.agents) { agent in
+            AgentLabel(agent: agent, logoSize: 12).fixedSize()
         }
     }
 }
 
 struct DetailGroup<Content: View>: View {
     let title: String
+    var icon: String? = nil
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text(title)
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
-            VStack(alignment: .leading, spacing: 10) { content }
+        AtlasCard {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    if let icon {
+                        Image(systemName: icon)
+                            .frame(width: 16)
+                            .foregroundStyle(AtlasColor.muted)
+                            .accessibilityHidden(true)
+                    }
+                    Text(title).accessibilityAddTraits(.isHeader)
+                }
+                .font(AtlasFont.section)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(13)
-                .background(.quaternary.opacity(0.26), in: RoundedRectangle(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(.quaternary.opacity(0.5)))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(AtlasColor.inset)
+                AtlasDivider()
+                VStack(alignment: .leading, spacing: 12) { content }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-private struct InstructionView: View {
+struct InstructionView: View {
+    enum Mode: String, CaseIterable, Identifiable {
+        case formatted = "Formatted", source = "Source", compare = "Compare"
+        var id: Self { self }
+    }
+
+    static let modeKey = "instructionsMode"
+
     let library: Library
-    let file: URL
-    let modifiedAt: Date?
+    let skill: Skill
+    let location: SkillLocation
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(modeKey) private var storedMode = Mode.formatted.rawValue
     @State private var instructions: SkillInstructions?
     @State private var errorMessage: String?
+    @State private var compareID: String?
+    @State private var comparison: SkillInstructions?
+    @State private var copied = false
+
+    private var versions: [SkillLocation] { skill.otherVersions(than: location) }
+    private var modes: [Mode] { versions.isEmpty ? [.formatted, .source] : Mode.allCases }
+    private var mode: Mode {
+        let mode = Mode(rawValue: storedMode) ?? .formatted
+        return modes.contains(mode) ? mode : .formatted
+    }
+    private var compareLocation: SkillLocation? { versions.first { $0.id == compareID } ?? versions.first }
 
     var body: some View {
         Group {
+            controls
             if let instructions {
-                if !instructions.frontmatter.isEmpty {
-                    DisclosureGroup("Frontmatter") {
-                        documentText(instructions.frontmatter)
-                            .padding(.top, 7)
+                switch mode {
+                case .formatted:
+                    if instructions.body.isEmpty { emptyBody } else { MarkdownDocument(source: instructions.body) }
+                case .source:
+                    if !instructions.frontmatter.isEmpty {
+                        DisclosureGroup("Frontmatter") {
+                            documentText(instructions.frontmatter).padding(.top, 7)
+                        }
+                        .help("The YAML header between the --- lines. Agents read the name and description here to decide when to use the skill.")
+                        AtlasDivider()
                     }
-                    Divider()
-                }
-                if instructions.body.isEmpty {
-                    Text("This manifest has no instructions.").foregroundStyle(.secondary)
-                } else {
-                    documentText(instructions.body)
+                    if instructions.body.isEmpty { emptyBody } else { documentText(instructions.body) }
+                case .compare:
+                    if let comparison, let other = compareLocation {
+                        InstructionDiff(base: Self.fullText(instructions), other: Self.fullText(comparison),
+                                        baseLabel: Self.shortPath(location), otherLabel: Self.shortPath(other))
+                            .id(other.id)
+                    } else {
+                        ProgressView("Reading the other version…").controlSize(.small)
+                    }
                 }
             } else if let errorMessage {
                 Label(errorMessage, systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AtlasColor.muted)
             } else {
-                ProgressView("Reading instructions…")
+                ProgressView("Reading instructions…").controlSize(.small)
             }
         }
-        .task(id: modifiedAt) {
+        .task(id: location.modifiedAt) {
             errorMessage = nil
             do {
-                let document = try await library.instructions(for: file)
+                let document = try await library.instructions(for: location.file)
                 if !Task.isCancelled { instructions = document }
             } catch {
                 if !Task.isCancelled {
@@ -353,53 +579,130 @@ private struct InstructionView: View {
                 }
             }
         }
+        .task(id: mode == .compare ? compareLocation?.id : nil) {
+            guard mode == .compare, let other = compareLocation else { return }
+            comparison = nil
+            comparison = try? await library.instructions(for: other.file)
+        }
+    }
+
+    private var controls: some View {
+        HStack(spacing: 8) {
+            Picker("View", selection: Binding(get: { mode }, set: { storedMode = $0.rawValue })) {
+                ForEach(modes) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .help(modes.map { mode in
+                switch mode {
+                case .formatted: "Formatted: read the instructions with headings and lists rendered"
+                case .source: "Source: the exact SKILL.md text, including the frontmatter"
+                case .compare: "Compare: line-by-line differences from another copy"
+                }
+            }.joined(separator: "\n"))
+
+            if mode == .compare, versions.count > 1 {
+                Picker("With", selection: Binding(get: { compareLocation?.id ?? "" }, set: { compareID = $0 })) {
+                    ForEach(versions) { Text(Self.shortPath($0)).tag($0.id) }
+                }
+                .fixedSize()
+                .help("The copy to compare against. Only copies with different instructions are listed.")
+            }
+            Spacer(minLength: 0)
+            Button {
+                guard let instructions else { return }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(Self.fullText(instructions), forType: .string)
+                copied = true
+            } label: {
+                Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+            }
+            .help("Copy the whole SKILL.md, frontmatter included, to the clipboard")
+            .disabled(instructions == nil)
+            .task(id: copied) {
+                guard copied else { return }
+                try? await Task.sleep(for: .seconds(1.5))
+                copied = false
+            }
+            Button {
+                NSWorkspace.shared.open(location.file)
+            } label: {
+                Label("Open", systemImage: "arrow.up.forward.app")
+            }
+            .help("Open SKILL.md in your default editor. Changes apply to this copy only.")
+        }
+        .buttonStyle(AtlasButtonStyle())
+    }
+
+    private var emptyBody: some View {
+        Text("SKILL.md has no instructions after the frontmatter.")
+            .foregroundStyle(AtlasColor.muted)
+            .help("Agents only see the name and description. Add instructions below the closing --- line.")
     }
 
     private func documentText(_ text: String) -> some View {
         Text(verbatim: text)
-            .font(.system(.callout, design: .monospaced))
+            .font(AtlasFont.code)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
+    }
+
+    static func fullText(_ document: SkillInstructions) -> String {
+        document.frontmatter.isEmpty ? document.body : "---\n\(document.frontmatter)\n---\n\n\(document.body)"
+    }
+
+    /// The part that tells copies apart: `.claude/skills/name` rather than a long shared prefix.
+    static func shortPath(_ location: SkillLocation) -> String {
+        let parts = location.folder.pathComponents
+        let tail = parts.suffix(3).joined(separator: "/")
+        switch location.scope {
+        case .personal: return (location.folder.path as NSString).abbreviatingWithTildeInPath
+        case .project: return "Project · \(tail)"
+        default: return "Cache · \(tail)"
+        }
     }
 }
 
 private struct SkillFiles: View {
     let library: Library
     let folder: URL
-    @State private var listing: PackageContents?
+    @State private var listing: Result<PackageInventory, Error>?
 
     var body: some View {
-        DetailGroup(title: "Package files") {
-            if let listing {
-                if listing.files.isEmpty { Text("No readable package files.").foregroundStyle(.secondary) }
-                ForEach(listing.files) { file in
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: file.isLink ? "link" : "doc")
-                            .foregroundStyle(.secondary)
-                        Text(file.path)
-                            .font(.callout.monospaced())
-                            .textSelection(.enabled)
-                        Spacer(minLength: 5)
-                        Button {
-                            NSWorkspace.shared.activateFileViewerSelecting([file.url])
-                        } label: {
-                            Label("Reveal \(file.path) in Finder", systemImage: "arrow.up.forward")
-                                .labelStyle(.iconOnly)
-                        }
-                        .buttonStyle(.borderless)
-                    }
+        DetailGroup(title: "Package Files") {
+            switch listing {
+            case .success(let inventory):
+                if inventory.files.isEmpty {
+                    Text("There are no readable files in this skill folder.").foregroundStyle(AtlasColor.muted)
+                } else {
+                    PackageFileList(entries: inventory.entries, excluded: inventory.excluded,
+                                    root: folder.resolvingSymlinksInPath())
                 }
-                if listing.truncated {
-                    Text("Showing the first 500 files.").foregroundStyle(.secondary)
+                if let limit = inventory.limitMessage {
+                    Label(limit + " Atlas shows the files it read before stopping.", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(AtlasColor.muted)
                 }
-            } else {
+                if let fingerprint = inventory.fingerprint {
+                    Text("Fingerprint \(fingerprint.dropFirst("sha256:".count).prefix(12))")
+                        .font(AtlasFont.metadata)
+                        .foregroundStyle(AtlasColor.muted)
+                        .textSelection(.enabled)
+                        .help("SHA-256 of every file and folder in the package. Copies with the same fingerprint are identical.")
+                }
+            case .failure(let error):
+                Label(error.localizedDescription, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(AtlasColor.muted)
+            case nil:
                 ProgressView("Reading files…")
             }
         }
         .task(id: folder) {
             listing = nil
-            let result = await library.contents(folder: folder)
+            let result: Result<PackageInventory, Error>
+            do { result = .success(try await library.inventory(folder: folder)) } catch { result = .failure(error) }
             if !Task.isCancelled { listing = result }
         }
     }

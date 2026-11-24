@@ -21,9 +21,10 @@ struct LibraryTests {
         #expect(Set(example.agents) == Set(Agent.allCases))
         #expect(example.locations.contains { $0.linked })
         #expect(!example.hasDifferentInstructions)
-        #expect(example.locations.allSatisfy { $0.installedAt == nil && !$0.canRemove })
+        #expect(example.locations.allSatisfy { $0.installedAt == nil && $0.canRemove })
         let synced = try #require(result.skills.first { $0.id == "cloud-skill" }?.locations.first)
         #expect(synced.scope == .account)
+        #expect(!synced.canRemove)
         #expect(synced.activityName == "anthropic-skills:cloud-skill")
     }
 
@@ -96,7 +97,7 @@ struct LibraryTests {
         #expect(installed >= started)
         #expect(location.firstSeen == installed)
         #expect(location.origin == folder.path)
-        let contents = await reopened.contents(folder: location.folder)
+        let contents = try await reopened.inventory(folder: location.folder)
         #expect(Set(contents.files.map(\.path)) == ["SKILL.md", "references/guide.md"])
 
         await #expect(throws: AtlasError.self) {
@@ -118,6 +119,86 @@ struct LibraryTests {
         #expect(result.skills.isEmpty)
     }
 
+    @Test func installsReviewedDirectoryPackagesAndRecordsTheirSource() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let page = try #require(URL(string: "https://skills.sh/example/skills/directory-skill"))
+        let data = try JSONSerialization.data(withJSONObject: ["files": [
+            ["path": "SKILL.md", "contents": "---\nname: directory-skill\ndescription: A test skill\n---\nReview these instructions."],
+            ["path": "references/note.md", "contents": "Supporting notes"]
+        ]])
+        let package = try DirectoryPackage(data: data, page: page, fallbackName: "directory-skill")
+        #expect(package.instructions.body == "Review these instructions.")
+        #expect(package.filePaths == ["SKILL.md", "references/note.md"])
+        #expect(try await fixture.library.install(package, agent: .codex, project: nil) == "directory-skill")
+        let catalog = await fixture.library.scan()
+        let installed = try #require(catalog.skills.first?.locations.first)
+        #expect(installed.origin == page.absoluteString)
+        #expect(installed.directorySkill?.id == "example/skills/directory-skill")
+        #expect(try String(contentsOf: installed.folder.appending(path: "references/note.md"), encoding: .utf8) == "Supporting notes")
+        #expect(try await fixture.library.install(folder: installed.folder, agent: .claude, project: nil) == "directory-skill")
+        let copies = try #require(await fixture.library.scan().skills.first?.locations)
+        #expect(copies.count == 2)
+        #expect(copies.allSatisfy { $0.directorySkill?.page == page })
+        await #expect(throws: AtlasError.self) {
+            try await fixture.library.install(package, agent: .codex, project: nil)
+        }
+    }
+
+    @Test func resolvesOnlyDirectSkillsDirectoryLinks() throws {
+        let shared = try #require(URL(string: "https://www.skills.sh/owner/repo/example/?ref=share#instructions"))
+        let skill = try #require(DirectorySkill(page: shared))
+        #expect(skill.id == "owner/repo/example")
+        #expect(skill.page?.absoluteString == "https://skills.sh/owner/repo/example")
+        #expect(skill.installs == nil)
+        #expect(skill.canDownload)
+        for link in [
+            "https://skills.sh.evil.example/owner/repo/example",
+            "https://example@skills.sh/owner/repo/example",
+            "http://skills.sh/owner/repo/example",
+            "https://skills.sh/owner/repo",
+            "https://skills.sh/owner%2Frepo/example",
+        ] {
+            #expect(DirectorySkill(page: try #require(URL(string: link))) == nil)
+        }
+    }
+
+    @Test func recognizesSkillsCLILockEntriesOnlyForDiscoveredCopies() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let global = try fixture.makeSkill(at: ".agents/skills/bookmark", name: "bookmark")
+        let project = fixture.home.appending(path: "project")
+        try fixture.makeSkill(at: "project/.agents/skills/bookmark", name: "bookmark")
+        try fixture.makeSkill(at: ".cursor/skills/bookmark", name: "bookmark")
+        let claude = fixture.home.appending(path: ".claude/skills")
+        try FileManager.default.createDirectory(at: claude, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: claude.appending(path: "bookmark"), withDestinationURL: global)
+        try fixture.write(
+            #"{"version":3,"skills":{"bookmark":{"source":"owner/repo","sourceType":"github","skillName":"original"},"missing":{"source":"owner/repo","sourceType":"github"}}}"#,
+            to: fixture.home.appending(path: ".agents/.skill-lock.json")
+        )
+        try fixture.write(
+            #"{"version":2,"skills":{"bookmark":{"source":"team/project","sourceType":"github"}}}"#,
+            to: project.appending(path: "skills-lock.json")
+        )
+
+        let scan = await fixture.library.scan(project: project)
+        let skill = try #require(scan.skills.first)
+        #expect(skill.locations.count == 4)
+        #expect(skill.locations.compactMap { $0.directorySkill?.id }.sorted() == [
+            "owner/repo/original", "owner/repo/original", "team/project/bookmark",
+        ])
+    }
+
+    @Test(arguments: [["../outside"], ["/absolute"], [".git/config"], ["A.md", "a.md"], ["references", "references/a.md"]])
+    func rejectsDirectoryPackagesWithConflictingOrUncontainedPaths(_ paths: [String]) throws {
+        let page = try #require(URL(string: "https://skills.sh/example/skills/directory-skill"))
+        let files = [["path": "SKILL.md", "contents": "---\nname: directory-skill\ndescription: A test skill\n---\n"]]
+            + paths.map { ["path": $0, "contents": "Invalid path"] }
+        let data = try JSONSerialization.data(withJSONObject: ["files": files])
+        #expect(throws: AtlasError.self) { try DirectoryPackage(data: data, page: page, fallbackName: "directory-skill") }
+    }
+
     @Test func refusesToTrashAnExternallyReplacedFolder() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }
@@ -131,7 +212,168 @@ struct LibraryTests {
         await #expect(throws: AtlasError.self) { try await fixture.library.moveToTrash(location) }
         let after = await fixture.library.scan()
         #expect(after.skills.first?.locations.first?.installedAt == nil)
-        #expect(after.skills.first?.locations.first?.canRemove == false)
+        #expect(after.skills.first?.locations.first?.canRemove == true)
+    }
+
+    @Test func trashesDiscoveredCopiesAndLeavesLinkTargetsAlone() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let original = try fixture.makeSkill(at: ".agents/skills/example")
+        try fixture.write("Supporting file", to: original.appending(path: "guide.md"))
+        let link = fixture.home.appending(path: ".claude/skills/example")
+        try FileManager.default.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: original)
+        let catalog = await fixture.library.scan()
+        let skill = try #require(catalog.skills.first)
+        let linkedCopy = try #require(skill.locations.first { $0.folder.path == link.path })
+        #expect(linkedCopy.removalKind == .link)
+
+        let trashedLink = try await fixture.library.moveToTrash(linkedCopy)
+        defer { if let trashedLink { try? FileManager.default.removeItem(at: trashedLink) } }
+        #expect(!exists(link))
+        #expect(exists(original.appending(path: "SKILL.md")))
+
+        let physicalCopy = try #require(skill.locations.first { $0.folder.path == original.path })
+        #expect(physicalCopy.installedAt == nil)
+        let trashedFolder = try await fixture.library.moveToTrash(physicalCopy)
+        defer { if let trashedFolder { try? FileManager.default.removeItem(at: trashedFolder) } }
+        let removed = try #require(trashedFolder)
+        #expect(!exists(original))
+        #expect(try String(contentsOf: removed.appending(path: "guide.md"), encoding: .utf8) == "Supporting file")
+    }
+
+    @Test func protectsAgentRootsAndDetectsChangedSkillInstructions() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let geminiRoot = try fixture.makeSkill(at: ".gemini/skills", name: "gemini-root")
+        let skill = try fixture.makeSkill(at: ".agents/skills/example")
+        let catalog = await fixture.library.scan()
+        let protected = try #require(catalog.skills.first { $0.id == "gemini-root" }?.locations.first)
+        #expect(!protected.canRemove)
+        await #expect(throws: AtlasError.self) { try await fixture.library.moveToTrash(protected) }
+        #expect(exists(geminiRoot))
+
+        let original = try #require(catalog.skills.first { $0.id == "example" }?.locations.first)
+        try fixture.write("---\nname: changed\ndescription: Different skill\n---\n", to: skill.appending(path: "SKILL.md"))
+        await #expect(throws: AtlasError.self) { try await fixture.library.moveToTrash(original) }
+        #expect(exists(skill))
+    }
+
+    @Test func syncsWholeSkillsAndEditsBetweenIndependentMacLibraries() async throws {
+        let first = try Fixture()
+        defer { first.cleanUp() }
+        let second = try Fixture()
+        defer { second.cleanUp() }
+        let cloud = first.home.appending(path: "iCloud Library")
+        let original = try first.makeSkill(at: ".codex/skills/example")
+        let script = original.appending(path: "scripts/run.sh")
+        try first.write("#!/bin/sh\n", to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+
+        try await first.library.prepareICloudFolder(cloud)
+        try await second.library.prepareICloudFolder(cloud)
+        let sourceCatalog = await first.library.scan()
+        let source = try #require(sourceCatalog.skills.first?.locations.first)
+        try await first.library.addToICloud(source, agent: .codex, folder: cloud)
+
+        let installed = try await second.library.syncICloud(folder: cloud)
+        #expect(installed.count == 1)
+        #expect(installed.libraryChanged)
+        #expect(installed.issues.isEmpty)
+        let destination = second.home.appending(path: ".agents/skills/example")
+        let newScript = destination.appending(path: "scripts/run.sh")
+        #expect(FileManager.default.isExecutableFile(atPath: newScript.path))
+        let catalog = await second.library.scan(iCloudEnabled: true)
+        #expect(catalog.skills.first?.locations.first?.isICloudManaged == true)
+        #expect(catalog.skills.first?.locations.first?.canRemove == true)
+        let idle = try await second.library.syncICloud(folder: cloud)
+        #expect(!idle.libraryChanged)
+        #expect(idle.issues.isEmpty)
+
+        try FileManager.default.removeItem(at: destination)
+        let restored = try await second.library.syncICloud(folder: cloud)
+        #expect(restored.libraryChanged)
+        #expect(restored.issues.isEmpty)
+        #expect(FileManager.default.isExecutableFile(atPath: newScript.path))
+
+        try second.write("An edit from the other Mac", to: destination.appending(path: "references/notes.md"))
+        let outgoing = try await second.library.syncICloud(folder: cloud)
+        let incoming = try await first.library.syncICloud(folder: cloud)
+        #expect(outgoing.issues.isEmpty)
+        #expect(incoming.issues.isEmpty)
+        #expect(try String(contentsOf: original.appending(path: "references/notes.md"), encoding: .utf8) == "An edit from the other Mac")
+        #expect(!FileManager.default.fileExists(atPath: first.home.appending(path: ".agents/skills/example").path))
+
+        let secondCatalog = await second.library.scan(iCloudEnabled: true)
+        let secondLocation = try #require(secondCatalog.skills.first?.locations.first)
+        let trashed = try await second.library.moveToTrash(secondLocation)
+        defer { if let trashed { try? FileManager.default.removeItem(at: trashed) } }
+        let reopened = Library(home: second.home, stateDirectory: second.state, environment: [:])
+        let suppressed = try await reopened.syncICloud(folder: cloud)
+        #expect(!exists(destination))
+        #expect(exists(original))
+        #expect(suppressed.count == 1)
+        let removedCopy = try #require(suppressed.removedCopies.first)
+        try await reopened.restoreICloudCopy(removedCopy, folder: cloud)
+        let reinstalled = try await reopened.syncICloud(folder: cloud)
+        #expect(reinstalled.issues.isEmpty)
+        #expect(reinstalled.removedCopies.isEmpty)
+        #expect(exists(destination))
+
+        let synced = await first.library.scan(iCloudEnabled: true)
+        let syncedLocation = try #require(synced.skills.first?.locations.first)
+        try await first.library.stopSyncing(syncedLocation, folder: cloud)
+        let removed = try await second.library.syncICloud(folder: cloud)
+        #expect(removed.count == 0)
+        let afterRemoval = await second.library.scan(iCloudEnabled: true)
+        #expect(afterRemoval.skills.first?.locations.first?.isICloudManaged == false)
+        #expect(FileManager.default.fileExists(atPath: newScript.path))
+    }
+
+    @Test func preservesDivergingAndUnmanagedLocalCopies() async throws {
+        let first = try Fixture()
+        defer { first.cleanUp() }
+        let second = try Fixture()
+        defer { second.cleanUp() }
+        let third = try Fixture()
+        defer { third.cleanUp() }
+        let cloud = first.home.appending(path: "iCloud Library")
+        let original = try first.makeSkill(at: ".claude/skills/example")
+        let unrelated = try third.makeSkill(at: ".claude/skills/example")
+        try third.write("Independent version", to: unrelated.appending(path: "notes.md"))
+        try await first.library.prepareICloudFolder(cloud)
+        let catalog = await first.library.scan()
+        let source = try #require(catalog.skills.first?.locations.first)
+        try await first.library.addToICloud(source, agent: .claude, folder: cloud)
+
+        let blocked = try await third.library.syncICloud(folder: cloud)
+        #expect(blocked.issues.count == 1)
+        #expect(!blocked.libraryChanged)
+        #expect(try String(contentsOf: unrelated.appending(path: "notes.md"), encoding: .utf8) == "Independent version")
+
+        let installed = try await second.library.syncICloud(folder: cloud)
+        #expect(installed.issues.isEmpty)
+        let localNotes = second.home.appending(path: ".claude/skills/example/notes.md")
+        try second.write("Edited on second Mac", to: localNotes)
+        try first.write("Edited on first Mac", to: original.appending(path: "notes.md"))
+        let outgoing = try await first.library.syncICloud(folder: cloud)
+        #expect(outgoing.issues.isEmpty)
+        let conflict = try await second.library.syncICloud(folder: cloud)
+        #expect(conflict.issues.count == 1)
+        #expect(try String(contentsOf: localNotes, encoding: .utf8) == "Edited on second Mac")
+        let store = CloudSkillStore(folder: cloud)
+        let keys = try store.keys()
+        let key = try #require(keys.first)
+        let snapshot = try store.read(key)
+        let remote = try #require(snapshot)
+        let unpacked = first.home.appending(path: "unpacked")
+        try remote.write(to: unpacked)
+        #expect(try String(contentsOf: unpacked.appending(path: "notes.md"), encoding: .utf8) == "Edited on first Mac")
+    }
+
+    @Test func rejectsArchivePathsThatEscapeTheSkillFolder() throws {
+        let malicious = Data(#"{"version":1,"entries":[{"path":"../outside","contents":"YQ=="}]}"#.utf8)
+        #expect(throws: AtlasError.self) { try CloudSkill(data: malicious) }
     }
 
     @Test func readsOnlySuccessfulClaudeCallsAndDeduplicatesRepeatedLogs() async throws {
@@ -153,6 +395,8 @@ struct LibraryTests {
         #expect(report.scanned == 2)
         #expect(models.map(\.model) == ["claude-opus", "claude-sonnet"])
         #expect(models.map(\.count) == [1, 1])
+        #expect(report.totalCalls == 2)
+        #expect(report.callsByDay.values.sorted() == [1, 1])
     }
 
     @Test func readsGeminiCallsWithModelAndIgnoresRewoundOrFailedCalls() async throws {
@@ -177,6 +421,8 @@ struct LibraryTests {
         #expect(models.map(\.agent) == [.gemini])
         #expect(models.map(\.model) == ["gemini-flash"])
         #expect(models.map(\.count) == [2])
+        #expect(report.totalCalls == 2)
+        #expect(Array(report.callsByDay.values) == [2])
     }
 
     private struct Fixture {

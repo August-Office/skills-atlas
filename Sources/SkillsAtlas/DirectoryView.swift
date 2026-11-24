@@ -1,0 +1,290 @@
+import AtlasCore
+import SwiftUI
+
+@MainActor
+@Observable
+final class DirectorySearch {
+    struct Request: Identifiable {
+        let id = UUID()
+        let query: String
+    }
+
+    enum Status {
+        case idle, loading, results([DirectorySkill]), failed(String)
+    }
+
+    var query = ""
+    private(set) var request: Request?
+    private(set) var status: Status = .idle
+
+    private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var canSubmit: Bool { (2...2048).contains(trimmedQuery.count) }
+
+    func submit() {
+        let input = trimmedQuery
+        guard canSubmit else { return }
+        if input.contains("://") {
+            guard let url = URL(string: input), let skill = DirectorySkill(page: url) else {
+                request = nil
+                status = .failed("Enter a search term or paste a direct link to a skill on Skills.sh.")
+                return
+            }
+            show(skill)
+        } else if input.count <= 160 {
+            status = .loading
+            request = Request(query: input)
+        } else {
+            request = nil
+            status = .failed("Use up to 160 characters when searching by topic or name.")
+        }
+    }
+
+    func show(_ skill: DirectorySkill) {
+        query = skill.page?.absoluteString ?? skill.id
+        request = nil
+        status = .results([skill])
+    }
+
+    func reset() {
+        request = nil
+        status = .idle
+    }
+
+    func fetch(_ request: Request) async {
+        do {
+            let skills = try await SkillsDirectory.search(request.query)
+            guard !Task.isCancelled, self.request?.id == request.id else { return }
+            status = .results(skills)
+        } catch {
+            guard !Task.isCancelled, self.request?.id == request.id else { return }
+            status = .failed(error.localizedDescription)
+        }
+    }
+}
+
+struct DirectoryView: View {
+    @Bindable var search: DirectorySearch
+    let model: LibraryModel
+    let openLibrarySkill: (String) -> Void
+    @FocusState private var searchFocused: Bool
+    @State private var downloading: DirectorySkill?
+    @State private var downloadFailure: DownloadFailure?
+    @State private var review: ImportRequest?
+
+    private struct DownloadFailure {
+        let skill: DirectorySkill
+        let message: String
+    }
+
+    private let topics = ["Design", "Frontend", "Testing", "Documentation", "Mobile", "Databases"]
+
+    private var installed: [String: Skill] {
+        var matches: [String: Skill] = [:]
+        for skill in model.skills {
+            for location in skill.locations where location.scope != .cache {
+                guard let id = location.directorySkill?.id.lowercased(), matches[id] == nil else { continue }
+                matches[id] = skill
+            }
+        }
+        return matches
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Discover")
+                        .font(AtlasFont.title)
+                        .tracking(-0.7)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("Find skills on Skills.sh and review them before installing.")
+                        .foregroundStyle(AtlasColor.muted)
+                }
+                searchBar
+                topicShortcuts
+                if let failure = downloadFailure {
+                    downloadError(failure)
+                }
+                results
+            }
+            .frame(maxWidth: 1050, alignment: .leading)
+            .padding(28)
+            .frame(maxWidth: .infinity)
+        }
+        .background(AtlasColor.canvas)
+        .onChange(of: search.query) { _, query in
+            if query.isEmpty {
+                search.reset()
+                downloadFailure = nil
+                downloading = nil
+            }
+        }
+        .task(id: search.request?.id) {
+            if let request = search.request, case .loading = search.status { await search.fetch(request) }
+        }
+        .task(id: downloading?.id) {
+            if let downloading { await download(downloading) }
+        }
+        .sheet(item: $review) { request in
+            ImportSheet(request: request, model: model)
+        }
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            AtlasSearchField(prompt: "Search by name or topic, or paste a Skills.sh link",
+                             accessibilityTitle: "Search Skills.sh", text: $search.query, focus: $searchFocused)
+                .onSubmit(submit)
+            Button("Search", action: submit)
+                .buttonStyle(AtlasButtonStyle(prominent: true))
+                .disabled(!search.canSubmit || downloading != nil)
+        }
+    }
+
+    private var topicShortcuts: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Browse by Topic").font(AtlasFont.label).accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 128), spacing: 8)], alignment: .leading, spacing: 8) {
+                ForEach(topics, id: \.self) { topic in
+                    Button {
+                        search.query = topic
+                        submit()
+                    } label: {
+                        Text(topic).lineLimit(1).frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(AtlasButtonStyle())
+                }
+            }
+            .disabled(downloading != nil)
+        }
+        .frame(maxWidth: 702, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var results: some View {
+        switch search.status {
+        case .idle:
+            EmptyView()
+        case .loading:
+            ProgressView("Searching Skills.sh…").controlSize(.small)
+        case .failed(let message):
+            Label(message, systemImage: "exclamationmark.triangle")
+                .foregroundStyle(AtlasColor.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        case .results(let skills) where skills.isEmpty:
+            Label("No matches. Try a shorter search or a different term.", systemImage: "magnifyingglass")
+                .foregroundStyle(AtlasColor.muted)
+        case .results(let skills):
+            let installed = installed
+            AtlasCard {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    Text(skills.count == 1 ? "1 Skill" : "\(skills.count) Skills")
+                        .font(AtlasFont.section)
+                        .accessibilityAddTraits(.isHeader)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                        .background(AtlasColor.inset)
+                    AtlasDivider()
+                    ForEach(skills) { skill in
+                        resultRow(skill, installedSkill: installed[skill.id.lowercased()])
+                        if skill.id != skills.last?.id { AtlasDivider().padding(.horizontal, 16) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func resultRow(_ skill: DirectorySkill, installedSkill: Skill?) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(skill.name).font(AtlasFont.rowTitle).lineLimit(1).help(skill.name)
+                let parts = skill.source.split(separator: "/", maxSplits: 1).map(String.init)
+                Group {
+                    if parts.count == 2 {
+                        Text("by \(parts[0]) · \(parts[1])")
+                    } else {
+                        Text(skill.source)
+                    }
+                }
+                .font(AtlasFont.caption)
+                .foregroundStyle(AtlasColor.muted)
+                .lineLimit(1)
+                .help("Published by \(parts.first ?? skill.source) in \(skill.source) on GitHub")
+            }
+            Spacer(minLength: 4)
+            if let installedSkill {
+                Label("Installed", systemImage: "checkmark.circle")
+                    .font(AtlasFont.caption)
+                    .foregroundStyle(AtlasColor.muted)
+                    .fixedSize()
+                Button("Open in Library") { openLibrarySkill(installedSkill.id) }
+                    .buttonStyle(AtlasButtonStyle())
+                    .accessibilityLabel("Open \(skill.name) in Library")
+            } else {
+                if let count = skill.installs {
+                    Text("\(count.formatted(.number.notation(.compactName))) \(count == 1 ? "install" : "installs")")
+                        .font(AtlasFont.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(AtlasColor.muted)
+                        .fixedSize()
+                        .help("\(count.formatted()) installs on Skills.sh")
+                }
+                if skill.canDownload {
+                    reviewButton(skill)
+                } else if let page = skill.page {
+                    Link("View on Skills.sh", destination: page).fixedSize()
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+    }
+
+    private func reviewButton(_ skill: DirectorySkill) -> some View {
+        let isDownloading = downloading?.id == skill.id
+        return ZStack {
+            Button("Review…") {
+                downloadFailure = nil
+                downloading = skill
+            }
+            .buttonStyle(AtlasButtonStyle())
+            .disabled(downloading != nil)
+            .opacity(isDownloading ? 0 : 1)
+            .accessibilityHidden(isDownloading)
+            .accessibilityLabel("Review \(skill.name)")
+            if isDownloading {
+                ProgressView().controlSize(.small).accessibilityLabel("Downloading \(skill.name)")
+            }
+        }
+        .fixedSize()
+    }
+
+    private func downloadError(_ failure: DownloadFailure) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(failure.message, systemImage: "exclamationmark.triangle")
+            if let page = failure.skill.page {
+                Link("View \(failure.skill.name) on Skills.sh", destination: page)
+            }
+        }
+        .font(AtlasFont.caption)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func submit() {
+        guard downloading == nil else { return }
+        downloadFailure = nil
+        search.submit()
+    }
+
+    private func download(_ skill: DirectorySkill) async {
+        defer { if downloading?.id == skill.id { downloading = nil } }
+        do {
+            let package = try await SkillsDirectory.download(skill)
+            guard !Task.isCancelled else { return }
+            review = ImportRequest(package: package)
+        } catch {
+            guard !Task.isCancelled else { return }
+            downloadFailure = DownloadFailure(skill: skill, message: error.localizedDescription)
+        }
+    }
+}

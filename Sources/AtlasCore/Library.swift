@@ -3,17 +3,44 @@ import Foundation
 
 public struct Catalog: Sendable {
     public let skills: [Skill]
-    public let issues: [String]
+    public let issues: [ScanIssue]
 }
 
-public struct PackageContents: Sendable {
-    public let files: [SkillFile]
-    public let truncated: Bool
+public struct ICloudSyncReport: Sendable {
+    public let count: Int
+    public let downloading: Int
+    public let issues: [String]
+    public let libraryChanged: Bool
+    public let removedCopies: [ICloudSkillCopy]
+}
+
+public struct ICloudSkillCopy: Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let agent: Agent
+}
+
+public struct InstallTarget: Hashable, Sendable {
+    /// Pass this agent to `install` and `destination(for:agent:project:)`.
+    public let agent: Agent
+    /// The skills folder the copy goes into.
+    public let folder: URL
+    /// Requested agents this copy makes the skill available to.
+    public let serves: [Agent]
+    /// Agents that weren't requested but read this folder too.
+    public let alsoReadBy: [Agent]
+}
+
+public struct SkillRemovalFailure: Identifiable, Sendable {
+    public var id: String { location.id }
+    public let location: SkillLocation
+    public let message: String
 }
 
 public actor Library {
-    private let discovery: Discovery
+    let discovery: Discovery
     private let historyFile: URL
+    private let fingerprints = FingerprintCache()
 
     public init(
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
@@ -24,33 +51,37 @@ public actor Library {
         historyFile = stateDirectory.appending(path: "catalog.json")
     }
 
-    public func scan(project: URL? = nil, includePluginCache: Bool = false) -> Catalog {
-        var issues: [String] = []
+    public func scan(project: URL? = nil, includePluginCache: Bool = false, iCloudEnabled: Bool = false) -> Catalog {
+        var issues: [ScanIssue] = []
         var history = History()
         var canSave = true
         do {
             history = try loadHistory()
         } catch {
             canSave = false
-            issues.append("Couldn’t read Skills Atlas history. \(error.localizedDescription)")
+            issues.append(ScanIssue(.history, path: historyFile.path,
+                                    "Atlas can’t read its install history, so removal is turned off until it can. \(error.localizedDescription)"))
         }
         var locations: [SkillLocation] = []
         var seenPaths = Set<String>()
         var historyChanged = false
         let now = Date()
+        let cloudPaths = Set((history.iCloud ?? [:]).values.filter { $0.removedLocally != true }.map(\.path))
+        let directoryOrigins = discovery.directoryOrigins(project: project)
 
         for root in discovery.roots(project: project, includePluginCache: includePluginCache) {
             if exists(root.url), !FileManager.default.isReadableFile(atPath: root.url.path) {
-                issues.append("Can’t read \(root.url.path).")
+                issues.append(ScanIssue(.unreadableFolder, path: root.url.path,
+                                        "Atlas doesn’t have permission to read this folder. Check its permissions in Finder."))
                 continue
             }
-            for folder in skillFolders(in: root) {
+            for folder in skillFolders(in: root, issues: &issues) {
                 let file = folder.appending(path: "SKILL.md")
                 let agents = discovery.agents(for: root, folder: folder)
                 guard !agents.isEmpty, seenPaths.insert(file.path).inserted else { continue }
                 do {
                     let manifest = try loadManifest(folder, file: file)
-                    let id = Identity(folder.resolvingSymlinksInPath())
+                    let id = FileIdentity(folder.resolvingSymlinksInPath())
                     let previous = history.locations[file.path]
                     let installed = id == nil || id != previous?.identity ? nil : previous?.installation
                     let firstSeen = previous?.identity == id ? previous?.firstSeen ?? now : now
@@ -60,18 +91,48 @@ public actor Library {
                         historyChanged = true
                     }
                     let resolved = file.resolvingSymlinksInPath().standardizedFileURL
-                    let modified = try? resolved.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                    let directoryOrigin = directoryOrigins[resolved.deletingLastPathComponent().path]
+                    let modified = try? resolved.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate?.plausibleFileDate
                     let linked = resolved.path != file.standardizedFileURL.path
                     let invocation = root.claudeNamespace.map { "\($0):\(folder.lastPathComponent)" } ?? folder.lastPathComponent
+                    let isICloudCopy = root.scope == .personal && cloudPaths.contains(folder.path)
+                    let removal = if canSave, [.personal, .project].contains(root.scope), folder.path != root.url.path {
+                        removableItem(at: folder)
+                    } else {
+                        nil as SkillRemoval?
+                    }
+                    let inventory: PackageInventory?
+                    do {
+                        inventory = try PackageScanner.inventory(of: folder, cache: fingerprints)
+                        if let limit = inventory?.limitMessage {
+                            issues.append(ScanIssue(.oversizedPackage, path: folder.path, limit + " Atlas can’t tell whether copies match."))
+                        }
+                    } catch {
+                        inventory = nil
+                        issues.append(ScanIssue(.unreadableFolder, path: folder.path, error.localizedDescription))
+                    }
+                    let origin = installed?.source ?? directoryOrigin ?? root.origin
+                    let availability: SkillAvailability = switch root.scope {
+                    case .cache: .cached
+                    case .plugin: root.availability ?? .unknown
+                    default: .available
+                    }
                     locations.append(SkillLocation(
-                        file: file, folder: folder, scope: root.scope, agents: agents,
-                        manifest: manifest, origin: installed?.source ?? root.origin,
+                        file: file, folder: folder, resolvedFolder: resolved.deletingLastPathComponent(),
+                        scope: root.scope, agents: agents, manifest: manifest, origin: origin,
+                        provenance: Provenance.key(origin: origin, scope: root.scope),
+                        namespace: root.claudeNamespace,
                         activityName: agents.contains(.claude) ? invocation : nil,
-                        linked: linked, firstSeen: firstSeen, installedAt: installed?.date, folderCreatedAt: id?.created, modifiedAt: modified,
-                        canRemove: installed != nil && !linked && canSave
+                        linked: linked, firstSeen: firstSeen, installedAt: installed?.date, folderCreatedAt: id?.created?.plausibleFileDate, modifiedAt: modified,
+                        isICloudManaged: iCloudEnabled && isICloudCopy,
+                        isICloudCopy: isICloudCopy,
+                        fingerprint: inventory?.fingerprint,
+                        installedFingerprint: installed?.fingerprint,
+                        availability: availability,
+                        removal: removal
                     ))
                 } catch {
-                    issues.append("\(file.path) · \(error.localizedDescription)")
+                    issues.append(ScanIssue(.invalidManifest, path: file.path, error.localizedDescription))
                 }
             }
         }
@@ -79,13 +140,10 @@ public actor Library {
         // Preserve receipts outside the current project and avoid rewriting on idle rescans.
         if canSave && historyChanged {
             do { try saveHistory(history) }
-            catch { issues.append("Couldn’t save Skills Atlas history. \(error.localizedDescription)") }
+            catch { issues.append(ScanIssue(.history, path: historyFile.path, "Atlas couldn’t save its history. \(error.localizedDescription)")) }
         }
 
-        let skills = Dictionary(grouping: locations, by: { $0.manifest.name.lowercased() })
-            .map { id, locations in Skill(id: id, locations: locations.sorted(by: locationOrder)) }
-            .sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
-        return Catalog(skills: skills, issues: issues)
+        return Catalog(skills: SkillGrouping.group(locations), issues: issues)
     }
 
     public func inspect(folder: URL) throws -> SkillManifest {
@@ -96,43 +154,68 @@ public actor Library {
         try SkillInstructions.read(Data(contentsOf: readableManifest(file)))
     }
 
-    public func contents(folder: URL) -> PackageContents {
-        let source = folder.resolvingSymlinksInPath().standardizedFileURL
-        let manager = FileManager.default
-        guard let enumerator = manager.enumerator(atPath: source.path) else {
-            return PackageContents(files: [], truncated: false)
-        }
+    /// Everything in a package, including hidden files, plus what Atlas leaves out.
+    public func inventory(folder: URL) throws -> PackageInventory {
+        try PackageScanner.inventory(of: folder, cache: fingerprints)
+    }
 
-        var files: [SkillFile] = []
-        for case let path as String in enumerator {
-            if path.split(separator: "/").last?.hasPrefix(".") == true {
-                enumerator.skipDescendants()
-                continue
-            }
-            let url = source.appending(path: path)
-            guard let type = (try? manager.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType
-            else { continue }
-            let isLink = type == .typeSymbolicLink
-            if type == .typeDirectory { continue }
-            if files.count == 500 {
-                return PackageContents(files: files.sorted { $0.path < $1.path }, truncated: true)
-            }
-            files.append(SkillFile(path: path, url: url, isLink: isLink))
+    /// The fewest install folders that make a skill available to `agents`. Each target names the
+    /// agent whose folder it is, the requested agents it serves, and any other agents that read the
+    /// same folder, so the person can see the side effect before installing.
+    public func installTargets(for agents: Set<Agent>, project: URL?) -> [InstallTarget] {
+        let candidates = Agent.allCases.filter(agents.contains).map { agent in
+            (agent: agent, readers: Set(discovery.readers(ofInstallRootFor: agent, project: project)))
         }
-        return PackageContents(files: files.sorted { $0.path < $1.path }, truncated: false)
+        var remaining = agents
+        var targets: [InstallTarget] = []
+        while !remaining.isEmpty {
+            // Most requested agents covered first, then fewest unrequested readers.
+            guard let best = candidates.filter({ remaining.contains($0.agent) }).max(by: { lhs, rhs in
+                let left = (lhs.readers.intersection(remaining).count, -lhs.readers.subtracting(agents).count)
+                let right = (rhs.readers.intersection(remaining).count, -rhs.readers.subtracting(agents).count)
+                return left < right
+            }) else { break }
+            let served = best.readers.intersection(remaining)
+            remaining.subtract(served)
+            targets.append(InstallTarget(
+                agent: best.agent,
+                folder: discovery.installRoot(agent: best.agent, project: project),
+                serves: Agent.allCases.filter(served.contains),
+                alsoReadBy: Agent.allCases.filter(best.readers.subtracting(agents).contains)
+            ))
+        }
+        return targets
     }
 
     public func destination(for name: String, agent: Agent, project: URL?) -> URL {
         discovery.installRoot(agent: agent, project: project).appending(path: name, directoryHint: .isDirectory)
     }
 
-    public func install(folder: URL, agent: Agent, project: URL?) throws -> String {
+    /// Copies a reviewed folder. Pass the fingerprint from the inventory the person reviewed: if the
+    /// folder changed since, Atlas refuses rather than install something they didn't see.
+    public func install(folder: URL, agent: Agent, project: URL?, reviewedFingerprint: String? = nil) throws -> String {
         let source = folder.resolvingSymlinksInPath().standardizedFileURL
         let manifest = try inspect(folder: source)
+        return try install(manifest: manifest, agent: agent, project: project, origin: folder.path, source: source,
+                           reviewedFingerprint: reviewedFingerprint) { staging in
+            try FileManager.default.copyItem(at: source, to: staging)
+            try PackageScanner.removeExcludedEntries(in: staging)
+        }
+    }
+
+    public func install(_ package: DirectoryPackage, agent: Agent, project: URL?) throws -> String {
+        try install(manifest: package.manifest, agent: agent, project: project, origin: package.page.absoluteString) { staging in
+            try package.write(to: staging)
+        }
+    }
+
+    private func install(
+        manifest: SkillManifest, agent: Agent, project: URL?, origin: String, source: URL? = nil,
+        reviewedFingerprint: String? = nil, stage: (URL) throws -> Void
+    ) throws -> String {
         let name = manifest.name
-        guard manifest.warning == nil, name.count <= 64,
-              name.wholeMatch(of: /[a-z0-9]+(-[a-z0-9]+)*/) != nil
-        else { throw AtlasError("Use a valid skill name and description before installing this folder.") }
+        guard manifest.warning == nil, isInstallableSkillName(name)
+        else { throw AtlasError("Check the name and description in SKILL.md. Use up to 64 lowercase letters, numbers, and hyphens for the name.") }
         if agent == .claude && ["synced", "anthropic-skills"].contains(name) {
             throw AtlasError("Claude Code reserves the name “\(name)”.")
         }
@@ -140,52 +223,115 @@ public actor Library {
         let manager = FileManager.default
         let target = destination(for: name, agent: agent, project: project).standardizedFileURL
         let parent = target.deletingLastPathComponent()
-        guard !exists(target) else { throw AtlasError("A folder already exists at \(target.path).") }
-        guard !parent.resolvingSymlinksInPath().path.hasPrefix(source.path + "/"),
-              parent.resolvingSymlinksInPath().path != source.path
-        else { throw AtlasError("Choose a destination outside the source skill folder.") }
+        guard !exists(target) else { throw AtlasError("A folder already exists at \(target.path). Choose another agent or project.") }
+        if let source {
+            let resolved = parent.resolvingSymlinksInPath().path
+            guard resolved != source.path, !resolved.hasPrefix(source.path + "/") else {
+                throw AtlasError("Choose a destination outside the source skill folder.")
+            }
+        }
         if let project, !manager.fileExists(atPath: project.path) {
-            throw AtlasError("The selected project folder is no longer available.")
+            throw AtlasError("Atlas can’t find this project folder. Choose the project again.")
         }
 
         var history = try loadHistory()
-        try validatePackage(source)
+        var installOrigin = origin
+        if let source, let identity = FileIdentity(source),
+           let receipt = history.locations[URL(fileURLWithPath: origin).standardizedFileURL.appending(path: "SKILL.md").path],
+           receipt.identity == identity, let original = receipt.installation?.source,
+           let url = URL(string: original), let page = DirectorySkill(page: url)?.page {
+            installOrigin = page.absoluteString
+        }
+        if let source { try validatePackage(source) }
         try manager.createDirectory(at: parent, withIntermediateDirectories: true)
         let staging = parent.appending(path: ".atlas-import-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? manager.removeItem(at: staging) }
-        try manager.copyItem(at: source, to: staging)
+        try stage(staging)
         try validatePackage(staging)
+        let staged = try PackageScanner.inventory(of: staging)
+        if let limit = staged.limitMessage { throw AtlasError(limit + " Atlas installs packages within these limits only.") }
+        if let reviewedFingerprint, staged.fingerprint != reviewedFingerprint {
+            throw AtlasError("The skill folder changed after you reviewed it. Review it again before installing.")
+        }
 
-        guard let identity = Identity(staging) else {
+        guard let identity = FileIdentity(staging) else {
             throw AtlasError("Couldn’t verify the identity of the new skill folder.")
         }
         let date = Date()
         let key = target.appending(path: "SKILL.md").path
         let previous = history.locations[key]
         history.locations[key] = Seen(
-            identity: identity, firstSeen: date, installation: Installation(date: date, source: folder.path)
+            identity: identity, firstSeen: date,
+            installation: Installation(date: date, source: installOrigin, fingerprint: staged.fingerprint)
         )
         try saveHistory(history)
         guard renamex_np(staging.path, target.path, UInt32(RENAME_EXCL)) == 0 else {
             let failure = errno
             history.locations[key] = previous
             try? saveHistory(history)
-            if failure == EEXIST { throw AtlasError("A folder already exists at \(target.path).") }
+            if failure == EEXIST { throw AtlasError("A folder already exists at \(target.path). Choose another agent or project.") }
             throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO)
         }
         return name
     }
 
-    public func moveToTrash(_ location: SkillLocation) throws {
+    @discardableResult
+    public func moveToTrash(_ location: SkillLocation) throws -> URL? {
         var history = try loadHistory()
         let folder = location.folder.standardizedFileURL
-        guard location.canRemove, folder.resolvingSymlinksInPath().path == folder.path,
-              let previous = history.locations[location.id], previous.installation != nil,
-              let identity = Identity(folder), previous.identity == identity
-        else { throw AtlasError("This folder no longer matches the copy installed by Skills Atlas.") }
-        try FileManager.default.trashItem(at: folder, resultingItemURL: nil)
-        history.locations[location.id] = nil
+        guard let expected = location.removal, removableItem(at: folder) == expected else {
+            throw AtlasError("This copy changed on disk. Refresh the library and try again.")
+        }
+        if expected.kind == .folder {
+            guard (try? inspect(folder: folder).digest) == location.manifest.digest else {
+                throw AtlasError("SKILL.md changed on disk. Refresh the library and try again.")
+            }
+        }
+
+        let previousICloud = history.iCloud
+        if let key = previousICloud?.first(where: { $0.value.path == folder.path && $0.value.removedLocally != true })?.key {
+            history.iCloud?[key]?.removedLocally = true
+            try saveHistory(history)
+        }
+        var trashURL: NSURL?
+        do {
+            // A directory URL can carry a trailing slash, which would follow a directory symlink.
+            let item = URL(fileURLWithPath: folder.path, isDirectory: false)
+            try FileManager.default.trashItem(at: item, resultingItemURL: &trashURL)
+        } catch {
+            history.iCloud = previousICloud
+            try? saveHistory(history)
+            throw error
+        }
+        history.locations.removeValue(forKey: location.id)
         try? saveHistory(history)
+        return trashURL as URL?
+    }
+
+    public func moveToTrash(_ locations: [SkillLocation]) -> [SkillRemovalFailure] {
+        // Move links first so a selected folder and its links can be removed together.
+        let ordered = locations.filter { $0.removalKind == .link } + locations.filter { $0.removalKind != .link }
+        return ordered.compactMap { location in
+            do {
+                try moveToTrash(location)
+                return nil
+            } catch {
+                return SkillRemovalFailure(location: location, message: error.localizedDescription)
+            }
+        }
+    }
+
+    private func removableItem(at folder: URL) -> SkillRemoval? {
+        let parent = folder.deletingLastPathComponent().standardizedFileURL
+        guard parent.path == parent.resolvingSymlinksInPath().path,
+              let identity = FileIdentity(folder),
+              let type = (try? FileManager.default.attributesOfItem(atPath: folder.path))?[.type] as? FileAttributeType
+        else { return nil }
+        switch type {
+        case .typeDirectory: return SkillRemoval(kind: .folder, identity: identity)
+        case .typeSymbolicLink: return SkillRemoval(kind: .link, identity: identity)
+        default: return nil
+        }
     }
 
     public func readActivity(source: Agent) throws -> ActivityReport {
@@ -205,7 +351,19 @@ public actor Library {
 
     private func readableManifest(_ file: URL) throws -> URL {
         let resolved = file.resolvingSymlinksInPath()
-        let attributes = try FileManager.default.attributesOfItem(atPath: resolved.path)
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: resolved.path) else {
+            if (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) != nil {
+                throw AtlasError("SKILL.md is a link to a file that no longer exists.")
+            }
+            if !FileManager.default.isReadableFile(atPath: file.deletingLastPathComponent().path) {
+                throw AtlasError("Atlas doesn’t have permission to read this folder.")
+            }
+            throw AtlasError("SKILL.md is missing.")
+        }
+        if attributes[.type] as? FileAttributeType == .typeSymbolicLink {
+            // resolvingSymlinksInPath leaves a dangling link unresolved.
+            throw AtlasError("SKILL.md is a link to a file that no longer exists.")
+        }
         guard attributes[.type] as? FileAttributeType == .typeRegular,
               let size = attributes[.size] as? NSNumber, size.intValue <= 2_000_000
         else { throw AtlasError("SKILL.md must be a regular text file under 2 MB.") }
@@ -213,7 +371,13 @@ public actor Library {
     }
 
     private func skillFolders(in root: SkillRoot) -> [URL] {
+        var ignored: [ScanIssue] = []
+        return skillFolders(in: root, issues: &ignored)
+    }
+
+    private func skillFolders(in root: SkillRoot, issues: inout [ScanIssue]) -> [URL] {
         var found: [URL] = []
+        var broken: [ScanIssue] = []
 
         func visit(_ folder: URL, depth: Int, ancestors: Set<String>) {
             let resolved = folder.resolvingSymlinksInPath().path
@@ -227,12 +391,20 @@ public actor Library {
             for child in children(folder) {
                 if depth == 0 && root.excludedFolders.contains(child.lastPathComponent.lowercased()) { continue }
                 guard (try? child.resolvingSymlinksInPath().resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-                else { continue }
+                else {
+                    if let target = try? FileManager.default.destinationOfSymbolicLink(atPath: child.path),
+                       !FileManager.default.fileExists(atPath: child.resolvingSymlinksInPath().path) {
+                        broken.append(ScanIssue(.brokenLink, path: child.path,
+                                                "This link points to \(abbreviate(target)), which no longer exists. Remove the link or restore its target."))
+                    }
+                    continue
+                }
                 visit(child, depth: depth + 1, ancestors: next)
             }
         }
 
         visit(root.url, depth: 0, ancestors: [])
+        issues += broken
         return found
     }
 
@@ -247,17 +419,10 @@ public actor Library {
         for case let url as URL in entries {
             let type = try FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType
             guard type == .typeRegular || type == .typeDirectory else {
-                throw AtlasError("The package contains a link or special file (\(url.lastPathComponent)). Copy its contents into the skill folder before installing.")
+                throw AtlasError("Replace \(url.lastPathComponent) with a regular file or folder before installing.")
             }
         }
         if let traversalError { throw traversalError }
-    }
-
-    private func locationOrder(_ first: SkillLocation, _ second: SkillLocation) -> Bool {
-        let order: [SkillScope] = [.personal, .project, .account, .plugin, .builtIn, .cache]
-        let left = order.firstIndex(of: first.scope) ?? order.count
-        let right = order.firstIndex(of: second.scope) ?? order.count
-        return left == right ? first.id < second.id : left < right
     }
 
     private func loadHistory() throws -> History {
@@ -276,10 +441,17 @@ public actor Library {
 
     private struct History: Codable {
         var locations: [String: Seen] = [:]
+        var iCloud: [String: CloudReceipt]?
+    }
+
+    private struct CloudReceipt: Codable, Equatable {
+        let path: String
+        let digest: String
+        var removedLocally: Bool?
     }
 
     private struct Seen: Codable, Equatable {
-        let identity: Identity?
+        let identity: FileIdentity?
         let firstSeen: Date
         let installation: Installation?
     }
@@ -287,21 +459,203 @@ public actor Library {
     private struct Installation: Codable, Equatable {
         let date: Date
         let source: String
+        /// Package fingerprint at install time. Older receipts don't have one.
+        var fingerprint: String?
     }
 
-    private struct Identity: Codable, Equatable {
-        let volume: UInt64
-        let inode: UInt64
-        let created: Date?
+}
 
-        init?(_ url: URL) {
-            guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
-                  let volume = attributes[.systemNumber] as? NSNumber,
-                  let inode = attributes[.systemFileNumber] as? NSNumber
-            else { return nil }
-            self.volume = volume.uint64Value
-            self.inode = inode.uint64Value
-            created = attributes[.creationDate] as? Date
+extension Library {
+    public func prepareICloudFolder(_ folder: URL) throws {
+        let manager = FileManager.default
+        let drive = folder.deletingLastPathComponent()
+        guard (try? drive.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
+            throw AtlasError("Turn on iCloud Drive in System Settings, then try again.")
         }
+        if !exists(folder) {
+            try manager.createDirectory(at: folder, withIntermediateDirectories: false)
+        }
+        _ = try CloudSkillStore(folder: folder).keys()
+    }
+
+    public func addToICloud(_ location: SkillLocation, agent: Agent, folder: URL) throws {
+        guard location.scope == .personal, location.agents.contains(agent), !location.linked,
+              isInstallableSkillName(location.manifest.name)
+        else { throw AtlasError("Choose a personal skill folder with a valid name to sync.") }
+        let key = CloudSkillKey(agent: agent, name: location.manifest.name)
+        let store = CloudSkillStore(folder: folder)
+        let local = try CloudSkill(folder: location.folder)
+        _ = try local.manifest(for: key)
+        var history = try loadHistory()
+        if let other = history.iCloud?.first(where: { $0.key != key.filename && $0.value.path == location.folder.path }),
+           let existingKey = CloudSkillKey(filename: other.key) {
+            throw AtlasError("This location already syncs for \(existingKey.agent.name).")
+        }
+        if try store.keys().contains(key) {
+            guard let remote = try store.read(key) else {
+                throw AtlasError("The existing iCloud copy is still downloading. Try again shortly.")
+            }
+            guard local.digest == remote.digest else {
+                throw AtlasError("iCloud already has a different copy for \(agent.name). To replace it, choose Stop Syncing on a Mac with that copy.")
+            }
+        } else {
+            try store.write(local, for: key, replacing: nil)
+        }
+        recordICloud(key, path: location.folder.path, digest: local.digest, in: &history)
+        try saveHistory(history)
+    }
+
+    public func stopSyncing(_ location: SkillLocation, folder: URL) throws {
+        var history = try loadHistory()
+        guard location.isICloudManaged,
+              let filename = history.iCloud?.first(where: { $0.value.path == location.folder.path })?.key,
+              let key = CloudSkillKey(filename: filename)
+        else { throw AtlasError("This location is no longer syncing.") }
+        try CloudSkillStore(folder: folder).remove(key)
+        history.iCloud?.removeValue(forKey: filename)
+        try saveHistory(history)
+    }
+
+    public func syncICloud(folder: URL) throws -> ICloudSyncReport {
+        let store = CloudSkillStore(folder: folder)
+        let keys = try store.keys()
+        var history = try loadHistory()
+        let previous = history.iCloud ?? [:]
+        let previousLocations = history.locations
+        var issues: [String] = []
+        var downloading = 0
+        var removedCopies: [ICloudSkillCopy] = []
+        for key in keys {
+            if previous[key.filename]?.removedLocally == true {
+                removedCopies.append(ICloudSkillCopy(id: key.filename, name: key.name, agent: key.agent))
+                continue
+            }
+            do {
+                guard let remote = try store.read(key) else {
+                    downloading += 1
+                    continue
+                }
+                _ = try remote.manifest(for: key)
+                try sync(remote, key: key, store: store, history: &history)
+            } catch {
+                issues.append("\(key.name) · \(key.agent.name): \(error.localizedDescription)")
+            }
+        }
+        let activeKeys = Set(keys.map(\.filename))
+        history.iCloud = history.iCloud?.filter { activeKeys.contains($0.key) || $0.value.removedLocally == true }
+        let changed = (history.iCloud ?? [:]) != previous || history.locations != previousLocations
+        if changed { try saveHistory(history) }
+        return ICloudSyncReport(
+            count: keys.count, downloading: downloading, issues: issues,
+            libraryChanged: changed, removedCopies: removedCopies
+        )
+    }
+
+    public func restoreICloudCopy(_ copy: ICloudSkillCopy, folder: URL) throws {
+        var history = try loadHistory()
+        guard history.iCloud?[copy.id]?.removedLocally == true,
+              try CloudSkillStore(folder: folder).keys().contains(where: { $0.filename == copy.id })
+        else { throw AtlasError("This skill is no longer available in iCloud Drive.") }
+        history.iCloud?[copy.id]?.removedLocally = nil
+        try saveHistory(history)
+    }
+
+    private func sync(_ remote: CloudSkill, key: CloudSkillKey, store: CloudSkillStore, history: inout History) throws {
+        let receipt = history.iCloud?[key.filename]
+        let target: URL
+        if let receipt {
+            target = URL(fileURLWithPath: receipt.path, isDirectory: true)
+        } else {
+            let candidates = personalCopies(of: key)
+            guard candidates.count <= 1 else {
+                throw AtlasError("Several personal copies share this name. Open the location menu for the copy you want to sync.")
+            }
+            target = candidates.first ?? destination(for: key.name, agent: key.agent, project: nil).standardizedFileURL
+        }
+        guard target.standardizedFileURL.path == target.resolvingSymlinksInPath().path else {
+            throw AtlasError("The local skill path points to a link. \(target.path)")
+        }
+        if let other = history.iCloud?.first(where: { $0.key != key.filename && $0.value.path == target.path }),
+           let otherKey = CloudSkillKey(filename: other.key) {
+            throw AtlasError("This location already syncs for \(otherKey.agent.name).")
+        }
+
+        let digest: String
+        if !exists(target) {
+            try apply(remote, to: target, replacing: nil, history: &history)
+            digest = remote.digest
+        } else {
+            let local = try CloudSkill(folder: target)
+            if local.digest == remote.digest {
+                digest = remote.digest
+            } else if local.digest == receipt?.digest {
+                try apply(remote, to: target, replacing: local.digest, history: &history)
+                digest = remote.digest
+            } else if remote.digest == receipt?.digest {
+                _ = try local.manifest(for: key)
+                try store.write(local, for: key, replacing: remote.digest)
+                digest = local.digest
+            } else {
+                throw AtlasError("These copies differ. Atlas kept both. The local copy is at \(target.path).")
+            }
+        }
+        recordICloud(key, path: target.path, digest: digest, in: &history)
+    }
+
+    private func personalCopies(of key: CloudSkillKey) -> [URL] {
+        let roots = discovery.roots(project: nil, includePluginCache: false)
+        var matches: [String: URL] = [:]
+        for root in roots where root.scope == .personal && root.agents.contains(key.agent) {
+            for folder in skillFolders(in: root) where discovery.agents(for: root, folder: folder).contains(key.agent) {
+                let manifest = try? inspect(folder: folder)
+                if manifest?.name.lowercased() == key.name || folder.lastPathComponent.lowercased() == key.name {
+                    let resolved = folder.resolvingSymlinksInPath().path
+                    if matches[resolved] == nil || resolved == folder.path {
+                        matches[resolved] = folder.standardizedFileURL
+                    }
+                }
+            }
+        }
+        return matches.values.sorted { $0.path < $1.path }
+    }
+
+    private func recordICloud(_ key: CloudSkillKey, path: String, digest: String, in history: inout History) {
+        var receipts = history.iCloud ?? [:]
+        receipts[key.filename] = CloudReceipt(path: path, digest: digest)
+        history.iCloud = receipts
+    }
+
+    private func apply(_ package: CloudSkill, to target: URL, replacing digest: String?, history: inout History) throws {
+        let manager = FileManager.default
+        let parent = target.deletingLastPathComponent()
+        try manager.createDirectory(at: parent, withIntermediateDirectories: true)
+        let staging = parent.appending(path: ".atlas-sync-\(UUID().uuidString)", directoryHint: .isDirectory)
+        var cleanUp = true
+        defer { if cleanUp { try? manager.removeItem(at: staging) } }
+        try package.write(to: staging)
+        let flags = digest == nil ? RENAME_EXCL : RENAME_SWAP
+        let oldIdentity = FileIdentity(target)
+        if let digest, try CloudSkill(folder: target).digest != digest {
+            throw AtlasError("The local skill changed during sync. Try again.")
+        }
+        guard renamex_np(staging.path, target.path, UInt32(flags)) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        if let digest, (try? CloudSkill(folder: staging).digest) != digest {
+            if renamex_np(staging.path, target.path, UInt32(RENAME_SWAP)) != 0 {
+                cleanUp = false
+                throw AtlasError("The local skill changed during sync. The previous folder is at \(staging.path).")
+            }
+            throw AtlasError("The local skill changed during sync. Try again.")
+        }
+        let file = target.appending(path: "SKILL.md").path
+        let previous = history.locations[file]
+        let now = Date()
+        let installation = digest == nil
+            ? Installation(date: now, source: "iCloud Drive", fingerprint: try? PackageScanner.inventory(of: target).fingerprint)
+            : (oldIdentity == previous?.identity ? previous?.installation : nil)
+        history.locations[file] = Seen(
+            identity: FileIdentity(target), firstSeen: previous?.firstSeen ?? now, installation: installation
+        )
     }
 }

@@ -1,0 +1,159 @@
+import SwiftUI
+
+/// Renders SKILL.md bodies as readable blocks. Not a full CommonMark engine: headings, lists,
+/// quotes, rules, fenced code and tables cover what skill instructions use in practice.
+struct MarkdownDocument: View {
+    let source: String
+
+    private enum Block: Hashable {
+        case heading(Int, String)
+        case paragraph(String)
+        case item(marker: String, text: String, depth: Int)
+        case quote(String)
+        case code(String)
+        case rule
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(Self.parse(source).enumerated()), id: \.offset) { _, block in
+                view(for: block)
+            }
+        }
+        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func view(for block: Block) -> some View {
+        switch block {
+        case .heading(let level, let text):
+            inline(text)
+                .font(level == 1 ? AtlasFont.heading : (level == 2 ? AtlasFont.section : AtlasFont.rowTitle))
+                .tracking(level == 1 ? -0.5 : 0)
+                .padding(.top, level <= 2 ? 10 : 4)
+                .accessibilityAddTraits(.isHeader)
+        case .paragraph(let text):
+            inline(text).font(AtlasFont.detail).lineSpacing(3)
+        case .item(let marker, let text, let depth):
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Text(marker)
+                    .font(AtlasFont.detail)
+                    .help(marker == "☐" ? "Unchecked task in the instructions" : (marker == "☑" ? "Checked task in the instructions" : ""))
+                    .foregroundStyle(AtlasColor.muted)
+                    .frame(minWidth: 14, alignment: .trailing)
+                inline(text).font(AtlasFont.detail).lineSpacing(3)
+            }
+            .padding(.leading, CGFloat(depth) * 18)
+        case .quote(let text):
+            inline(text)
+                .font(AtlasFont.detail)
+                .foregroundStyle(AtlasColor.muted)
+                .padding(.leading, 12)
+                .overlay(alignment: .leading) { Rectangle().fill(AtlasColor.border).frame(width: 3) }
+        case .code(let text):
+            ScrollView(.horizontal) {
+                Text(verbatim: text)
+                    .font(AtlasFont.code)
+                    .fixedSize(horizontal: true, vertical: true)
+                    .padding(12)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(AtlasColor.border))
+            .help("Code or a command from the instructions. Select it to copy.")
+        case .rule:
+            AtlasDivider().padding(.vertical, 4)
+        }
+    }
+
+    private func inline(_ text: String) -> Text {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        if let attributed = try? AttributedString(markdown: text, options: options) {
+            return Text(attributed)
+        }
+        return Text(verbatim: text)
+    }
+
+    private static func parse(_ source: String) -> [Block] {
+        var blocks: [Block] = []
+        var paragraph: [String] = []
+        var code: [String]?
+        var fence = ""
+
+        func flush() {
+            if !paragraph.isEmpty { blocks.append(.paragraph(paragraph.joined(separator: " "))) }
+            paragraph = []
+        }
+
+        for raw in source.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if var lines = code {
+                if line.hasPrefix(fence) {
+                    blocks.append(.code(lines.joined(separator: "\n")))
+                    code = nil
+                } else {
+                    lines.append(raw)
+                    code = lines
+                }
+                continue
+            }
+            if line.hasPrefix("```") || line.hasPrefix("~~~") {
+                flush()
+                fence = String(line.prefix(3))
+                code = []
+            } else if line.isEmpty {
+                flush()
+            } else if let level = heading(line) {
+                flush()
+                blocks.append(.heading(level, String(line.drop(while: { $0 == "#" })).trimmingCharacters(in: .whitespaces)))
+            } else if ["---", "***", "___"].contains(line) {
+                flush()
+                blocks.append(.rule)
+            } else if line.hasPrefix(">") {
+                flush()
+                blocks.append(.quote(String(line.dropFirst()).trimmingCharacters(in: .whitespaces)))
+            } else if line.hasPrefix("|") {
+                // Tables keep their columns aligned as monospaced text.
+                flush()
+                if case .code(let previous)? = blocks.last, previous.hasPrefix("|") {
+                    blocks[blocks.count - 1] = .code(previous + "\n" + line)
+                } else {
+                    blocks.append(.code(line))
+                }
+            } else if let item = listItem(raw) {
+                flush()
+                blocks.append(item)
+            } else {
+                paragraph.append(line)
+            }
+        }
+        flush()
+        if let code { blocks.append(.code(code.joined(separator: "\n"))) }
+        return blocks
+    }
+
+    private static func heading(_ line: String) -> Int? {
+        let hashes = line.prefix(while: { $0 == "#" }).count
+        guard (1...6).contains(hashes), line.dropFirst(hashes).first == " " else { return nil }
+        return hashes
+    }
+
+    private static func listItem(_ raw: String) -> Block? {
+        let indent = raw.prefix(while: { $0 == " " || $0 == "\t" }).count
+        let line = raw.trimmingCharacters(in: .whitespaces)
+        let depth = min(indent / 2, 4)
+        for bullet in ["- ", "* ", "+ "] where line.hasPrefix(bullet) {
+            var text = String(line.dropFirst(2))
+            var marker = "•"
+            if text.hasPrefix("[ ] ") { marker = "☐"; text.removeFirst(4) }
+            else if text.lowercased().hasPrefix("[x] ") { marker = "☑"; text.removeFirst(4) }
+            return .item(marker: marker, text: text, depth: depth)
+        }
+        let digits = line.prefix(while: \.isNumber)
+        if !digits.isEmpty, digits.count <= 3, line.dropFirst(digits.count).hasPrefix(". ") {
+            return .item(marker: "\(digits).", text: String(line.dropFirst(digits.count + 2)), depth: depth)
+        }
+        return nil
+    }
+}
