@@ -222,7 +222,7 @@ public actor Library {
         }
     }
 
-    private func install(
+    func install(
         manifest: SkillManifest, agent: Agent, project: URL?, origin: String, source: URL? = nil,
         reviewedFingerprint: String? = nil, stage: (URL) throws -> Void
     ) throws -> String {
@@ -334,7 +334,7 @@ public actor Library {
         }
     }
 
-    private func removableItem(at folder: URL) -> SkillRemoval? {
+    func removableItem(at folder: URL) -> SkillRemoval? {
         let parent = folder.deletingLastPathComponent().standardizedFileURL
         guard parent.path == parent.resolvingSymlinksInPath().path,
               let identity = FileIdentity(folder),
@@ -371,11 +371,11 @@ public actor Library {
         }
     }
 
-    private func loadManifest(_ folder: URL, file: URL) throws -> SkillManifest {
+    func loadManifest(_ folder: URL, file: URL) throws -> SkillManifest {
         try SkillManifest.read(readableManifest(file), fallback: folder.lastPathComponent)
     }
 
-    private func readableManifest(_ file: URL) throws -> URL {
+    func readableManifest(_ file: URL) throws -> URL {
         let resolved = file.resolvingSymlinksInPath()
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: resolved.path) else {
             if (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) != nil {
@@ -396,12 +396,12 @@ public actor Library {
         return resolved
     }
 
-    private func skillFolders(in root: SkillRoot) -> [URL] {
+    func skillFolders(in root: SkillRoot) -> [URL] {
         var ignored: [ScanIssue] = []
         return skillFolders(in: root, issues: &ignored)
     }
 
-    private func skillFolders(in root: SkillRoot, issues: inout [ScanIssue]) -> [URL] {
+    func skillFolders(in root: SkillRoot, issues: inout [ScanIssue]) -> [URL] {
         var found: [URL] = []
         var broken: [ScanIssue] = []
 
@@ -434,7 +434,7 @@ public actor Library {
         return found
     }
 
-    private func validatePackage(_ folder: URL) throws {
+    func validatePackage(_ folder: URL) throws {
         var traversalError: Error?
         guard let entries = FileManager.default.enumerator(
             at: folder, includingPropertiesForKeys: nil, errorHandler: { _, error in
@@ -451,12 +451,12 @@ public actor Library {
         if let traversalError { throw traversalError }
     }
 
-    private func loadHistory() throws -> History {
+    func loadHistory() throws -> History {
         guard exists(historyFile) else { return History() }
         return try JSONDecoder().decode(History.self, from: Data(contentsOf: historyFile))
     }
 
-    private func saveHistory(_ history: History) throws {
+    func saveHistory(_ history: History) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(history)
@@ -465,24 +465,24 @@ public actor Library {
         try data.write(to: historyFile, options: .atomic)
     }
 
-    private struct History: Codable {
+    struct History: Codable {
         var locations: [String: Seen] = [:]
         var iCloud: [String: CloudReceipt]?
     }
 
-    private struct CloudReceipt: Codable, Equatable {
+    struct CloudReceipt: Codable, Equatable {
         let path: String
         let digest: String
         var removedLocally: Bool?
     }
 
-    private struct Seen: Codable, Equatable {
+    struct Seen: Codable, Equatable {
         let identity: FileIdentity?
         let firstSeen: Date
         let installation: Installation?
     }
 
-    private struct Installation: Codable, Equatable {
+    struct Installation: Codable, Equatable {
         let date: Date
         let source: String
         /// Package fingerprint at install time. Older receipts don't have one.
