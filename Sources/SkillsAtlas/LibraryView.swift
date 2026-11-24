@@ -141,6 +141,9 @@ struct LibraryView: View {
         .sheet(item: $model.removing) { RemoveSkillSheet(request: $0, model: model) }
         .sheet(item: $model.editing) { SkillEditorView(request: $0, model: model) }
         .sheet(isPresented: $model.creatingSkill) { NewSkillSheet(model: model) }
+        .sheet(item: $model.planRequest) { PlanReviewSheet(request: $0, model: model) }
+        .sheet(isPresented: $model.showingCollections) { CollectionsView(model: model) }
+        .sheet(isPresented: $model.showingMatrix) { AvailabilityMatrixView(model: model) }
         .alert("Rename Project", isPresented: Binding(get: { renamingProject != nil }, set: { if !$0 { renamingProject = nil } })) {
             TextField("Name", text: $projectName)
             Button("Rename") {
@@ -472,6 +475,10 @@ struct LibraryView: View {
                     EmptyView()
                 }
             }
+            Divider()
+            Button("Compare Skills Across Projects…") { model.showingMatrix = true }
+            Button("Write Lockfile…") { model.writeLockfile(for: status.project) }.disabled(!available)
+            Button("Verify Lockfile") { model.verifyLockfile(for: status.project) }.disabled(!available)
             Divider()
             Button("Remove from Atlas", role: .destructive) { Task { await model.removeProject(status.id) } }
         }
@@ -833,6 +840,15 @@ extension LibraryView {
                 await shot("06-health", wait: 6)
                 filter = .updates
                 await shot("07-updates", wait: 1.5)
+                filter = .all
+                model.showingMatrix = true
+                await shot("08-matrix", wait: 3)
+                model.showingMatrix = false
+                await SnapshotCapture.settle(0.6)
+                model.showingCollections = true
+                await shot("09-collections", wait: 1.5)
+                model.showingCollections = false
+                await SnapshotCapture.settle(0.6)
             }
             if mode == "light" {
                 directorySearch.query = "design"

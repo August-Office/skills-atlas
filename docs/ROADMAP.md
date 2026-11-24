@@ -113,7 +113,7 @@ Sources and constraints are in [research/activity-and-discovery.md](research/act
 | Outdated skills | Hook only | `HealthContext.outdatedSkillIDs` waits for the updates subsystem. |
 | UI | Done | Health section with severity filter, Security tab per copy with line excerpts, and a security review in the install sheet (folders and downloads) that needs explicit confirmation for critical findings. Checked against the real library. |
 
-## Phase 6: Portability (core done, no UI yet)
+## Phase 6: Portability
 
 | Item | Status | Notes |
 |---|---|---|
@@ -124,7 +124,7 @@ Sources and constraints are in [research/activity-and-discovery.md](research/act
 | Project lockfile | Core done | `skills-atlas.lock.json` (format in [ARCHITECTURE.md](ARCHITECTURE.md)). Generate, write on request, verify drift. Reads the Skills CLI's `skills-lock.json` without writing it. |
 | Backups | Core done | `backupManagedSkills(to:)` zips every Atlas-installed copy with a manifest. `prepareRestore(from:)` plans the restore; copies that differ, including local edits, are replaced only when picked, after a backup. |
 | Sync | Investigated | [SYNC.md](SYNC.md): keep iCloud bundles; recommend a user-owned Git repository driven by collection export/import; shared folders as read-only sources. No networked code. |
-| UI | Not started | Export/import sheets, collection editor, plan review, backup settings. |
+| UI | Done | File menu: Collections, Import Collection, Compare Skills Across Projects, Export Library Inventory, Export Skill, Back Up and Restore. Plan review sheet with per-item Replace choices for conflicts. Project menu: Write and Verify Lockfile. |
 
 ## Phase 7: Release (packaging done; signing waits on credentials)
 
