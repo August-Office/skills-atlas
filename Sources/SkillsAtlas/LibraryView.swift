@@ -801,6 +801,47 @@ struct PackageIcon: View {
 #if DEBUG
 extension LibraryView {
     /// Walks every screen and writes PNGs when `ATLAS_SNAPSHOTS` is set. Quits when done.
+    /// Health, the Security tab and the install review, at the narrowest and a wide window, light and dark.
+    private func runHealthSnapshots() async {
+        // The Library actor runs reviews one at a time anyway.
+        var reviews: [(Skill, SecurityReview?)] = []
+        for skill in model.skills where !skill.isCacheOnly {
+            reviews.append((skill, try? await model.library.securityReview(folder: skill.locations[0].folder)))
+        }
+        let flagged = reviews.max { ($0.1?.highestSeverity?.rawValue ?? -1) < ($1.1?.highestSeverity?.rawValue ?? -1) }?.0
+        let clean = reviews.first { $0.1?.findings.isEmpty == true }?.0
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            NSApp.appearance = NSAppearance(named: appearance)
+            let mode = appearance == .aqua ? "light" : "dark"
+            for width in [920.0, 1180] {
+                SnapshotCapture.prepareWindow(width: width, height: 760)
+                filter = .health
+                await SnapshotCapture.settle(width == 920 && mode == "light" ? 8 : 1.5)
+                SnapshotCapture.capture("health-\(mode)-\(Int(width))")
+                filter = .all
+                for (name, skill) in [("flagged", flagged), ("clean", clean)] {
+                    guard let skill else { continue }
+                    model.selectedSkillID = skill.id
+                    model.inspectorTab = .security
+                    await SnapshotCapture.settle(1.5)
+                    SnapshotCapture.capture("security-\(name)-\(mode)-\(Int(width))")
+                }
+                model.inspectorTab = .overview
+            }
+            // ATLAS_SNAPSHOT_REVIEW points at a fixture package, to show critical findings in the sheet.
+            let reviewFolder = ProcessInfo.processInfo.environment["ATLAS_SNAPSHOT_REVIEW"]
+                .map { URL(fileURLWithPath: $0, isDirectory: true) } ?? flagged?.locations[0].folder
+            if let reviewFolder {
+                model.reviewImport(folder: reviewFolder)
+                await SnapshotCapture.settle(2)
+                SnapshotCapture.capture("install-review-\(mode)")
+                model.importing = nil
+                await SnapshotCapture.settle(0.6)
+            }
+        }
+        SnapshotCapture.prepareWindow()
+    }
+
     fileprivate func runSnapshots() async {
         guard SnapshotCapture.folder != nil else { return }
         let only = ProcessInfo.processInfo.environment["ATLAS_SNAPSHOT_ONLY"]
@@ -814,6 +855,11 @@ extension LibraryView {
         }
         SnapshotCapture.prepareWindow()
         while !model.hasLoaded { await SnapshotCapture.settle(0.2) }
+        if only == "health" {
+            await runHealthSnapshots()
+            NSApp.terminate(nil)
+            return
+        }
         if only == "narrow" {
             filter = .all
             model.selectedSkillID = model.skills.first?.id

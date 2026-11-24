@@ -7,13 +7,22 @@ struct HealthView: View {
     let model: LibraryModel
     let openSkill: (String) -> Void
     @State private var report: HealthReport?
+    @State private var checkedAt: Date?
     @State private var error: String?
     @State private var running = false
     @State private var minimum: FindingSeverity = .warning
+    @State private var refreshes = 0
 
-    private var visibleItems: [HealthItem] {
-        (report?.items ?? []).filter { $0.severity >= minimum }
-            .sorted { $0.severity == $1.severity ? $0.title < $1.title : $0.severity > $1.severity }
+    /// Changes whenever a scan produces different skills or different package contents.
+    private var libraryKey: Int {
+        var hasher = Hasher()
+        for skill in model.skills {
+            hasher.combine(skill.id)
+            for location in skill.locations { hasher.combine(location.id); hasher.combine(location.fingerprint) }
+        }
+        model.issues.forEach { hasher.combine($0.id) }
+        hasher.combine(refreshes)
+        return hasher.finalize()
     }
 
     var body: some View {
@@ -22,25 +31,13 @@ struct HealthView: View {
                 header
                 if let report {
                     summary(report)
-                    if visibleItems.isEmpty {
-                        NoFindingsView(subject: "your library")
-                    } else {
-                        ForEach(HealthItemKind.allCases, id: \.self) { kind in
-                            let items = visibleItems.filter { $0.kind == kind }
-                            if !items.isEmpty {
-                                DetailGroup(title: kind.title, icon: kind.icon) {
-                                    ForEach(items) { item in HealthItemRow(item: item, model: model, openSkill: openSkill) }
-                                }
-                            }
-                        }
-                    }
-                    Text(SecurityReview.limitations)
-                        .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-                        .fixedSize(horizontal: false, vertical: true)
+                    findings(report)
+                    DetailGroup(title: "What Atlas Checks", icon: "checklist") { checks }
                 } else if let error {
                     Label(error, systemImage: "exclamationmark.triangle")
                 } else {
-                    ProgressView("Checking \(model.skills.count) skills…")
+                    ProgressView("Checking \(model.skills.count) skills")
+                        .frame(maxWidth: .infinity, minHeight: 240)
                 }
             }
             .frame(maxWidth: 1050, alignment: .leading)
@@ -49,60 +46,135 @@ struct HealthView: View {
         }
         .background(AtlasColor.canvas)
         .foregroundStyle(AtlasColor.ink)
-        // Re-run whenever a scan produces a new catalog. Leaving the screen cancels the run.
-        .task(id: model.skills.map(\.id).joined(separator: "|") + "\(model.skills.flatMap(\.locations).compactMap(\.fingerprint).hashValue)") {
-            await run()
-        }
+        // Re-runs when the library changes. Leaving the screen cancels the task and the run.
+        .task(id: libraryKey) { await run() }
     }
 
     private var header: some View {
-        HStack(alignment: .firstTextBaseline) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Health").font(AtlasFont.title).tracking(-0.7).accessibilityAddTraits(.isHeader)
-                Text("Manifests, conflicts, broken links and security patterns across every copy on this Mac.")
-                    .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                heading
+                Spacer()
+                controls
             }
-            Spacer()
-            Picker("Show", selection: $minimum) {
-                Text("Critical").tag(FindingSeverity.critical)
-                Text("Warnings").tag(FindingSeverity.warning)
-                Text("Everything").tag(FindingSeverity.info)
+            VStack(alignment: .leading, spacing: 12) {
+                heading
+                HStack { controls }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            Button { Task { await run() } } label: {
-                Label(running ? "Checking…" : "Check Again", systemImage: "arrow.clockwise")
-            }
-            .buttonStyle(AtlasButtonStyle())
-            .disabled(running || model.catalog == nil)
         }
+    }
+
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Health").font(AtlasFont.title).tracking(-0.7).accessibilityAddTraits(.isHeader)
+            Text(subtitle).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+        }
+    }
+
+    private var subtitle: String {
+        if running, report != nil { return "Checking again" }
+        guard let report, let checkedAt else { return "Manifests, conflicts, broken links and security patterns in every copy on this Mac." }
+        return "\(report.packageCount) packages in \(model.skills.count) skills, checked \(checkedAt.formatted(date: .omitted, time: .shortened))"
+    }
+
+    @ViewBuilder
+    private var controls: some View {
+        Picker("Show", selection: $minimum) {
+            Text("Critical").tag(FindingSeverity.critical)
+            Text("Warnings").tag(FindingSeverity.warning)
+            Text("Everything").tag(FindingSeverity.info)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+        .help("Critical shows only critical findings. Warnings adds warnings. Everything adds info.")
+        Button { refreshes += 1 } label: {
+            Label(running ? "Checking" : "Check Again", systemImage: "arrow.clockwise")
+        }
+        .buttonStyle(AtlasButtonStyle())
+        .disabled(running || !model.hasLoaded)
+        .help("Read every package again. Unchanged packages come from the cache.")
     }
 
     private func summary(_ report: HealthReport) -> some View {
         let counts = report.countsBySeverity
         return HStack(spacing: 0) {
             ForEach(FindingSeverity.allCases.reversed(), id: \.self) { severity in
-                VStack(alignment: .leading, spacing: 4) {
-                    Label(severity.title, systemImage: severity.icon).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-                    Text(counts[severity] ?? 0, format: .number).font(AtlasFont.heading).monospacedDigit()
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
-                .accessibilityElement(children: .combine)
-                if severity != .info { Divider() }
+                metric(severity.pluralTitle, counts[severity] ?? 0, icon: severity.icon, color: severity.color)
+                Divider()
             }
-            Divider()
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Packages Checked").font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-                Text(report.packageCount, format: .number).font(AtlasFont.heading).monospacedDigit()
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
+            metric("Packages Checked", report.packageCount, icon: nil, color: AtlasColor.muted)
         }
         .fixedSize(horizontal: false, vertical: true)
         .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(AtlasColor.border))
+    }
+
+    private func metric(_ title: String, _ value: Int, icon: String?, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                if let icon { Image(systemName: icon).foregroundStyle(color).accessibilityHidden(true) }
+                Text(title)
+            }
+            .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+            Text(value, format: .number).font(AtlasFont.heading).monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private func findings(_ report: HealthReport) -> some View {
+        let names = Dictionary(model.skills.map { ($0.id, $0.displayName) }, uniquingKeysWith: { first, _ in first })
+        let levels = FindingSeverity.allCases.reversed().filter { $0 >= minimum }
+        let visible = report.items.filter { $0.severity >= minimum }
+        if report.items.isEmpty {
+            AtlasCard { NoFindingsView(subject: "your library", listsChecks: false).padding(16) }
+        } else if visible.isEmpty {
+            let hidden = report.items.count
+            AtlasCard {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Nothing at this level").font(AtlasFont.rowTitle)
+                    Text("\(hidden) lower-severity \(hidden == 1 ? "item is" : "items are") hidden. Choose Everything to see \(hidden == 1 ? "it" : "them").")
+                        .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+            }
+        }
+        ForEach(levels, id: \.self) { severity in
+            let items = visible.filter { $0.severity == severity }
+            if !items.isEmpty {
+                DetailGroup(title: "\(severity.pluralTitle) (\(items.count))", icon: severity.icon) {
+                    ForEach(HealthItemKind.allCases, id: \.self) { kind in
+                        let group = items.filter { $0.kind == kind }.sorted { $0.title < $1.title }
+                        if !group.isEmpty {
+                            HealthKindSection(kind: kind, items: group, names: names, openSkill: openSkill)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var checks: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Every copy is checked against these rules, plus version conflicts, duplicates, broken links, name collisions and scan problems.")
+                .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 16, alignment: .topLeading)], alignment: .leading, spacing: 10) {
+                ForEach(SecurityCheck.all) { check in
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(check.id.title).font(AtlasFont.label)
+                        Text(check.summary).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            Text(SecurityReview.limitations).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func run() async {
@@ -111,8 +183,9 @@ struct HealthView: View {
         defer { running = false }
         do {
             let result = try await model.library.health(for: catalog)
-            guard !Task.isCancelled else { return }
+            try Task.checkCancellation()
             report = result
+            checkedAt = .now
             error = nil
         } catch is CancellationError {
         } catch {
@@ -121,11 +194,51 @@ struct HealthView: View {
     }
 }
 
+/// Items of one kind, the first few shown and the rest behind Show All.
+private struct HealthKindSection: View {
+    let kind: HealthItemKind
+    let items: [HealthItem]
+    let names: [String: String]
+    let openSkill: (String) -> Void
+    @State private var showingAll = false
+    private static let limit = 12
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: kind.icon).frame(width: 16).accessibilityHidden(true)
+                Text(kind.title)
+                Text(items.count, format: .number).monospacedDigit()
+            }
+            .font(AtlasFont.label)
+            .foregroundStyle(AtlasColor.muted)
+            .padding(.top, 4)
+            ForEach(showingAll ? items : Array(items.prefix(Self.limit))) { item in
+                HealthItemRow(item: item, names: names, openSkill: openSkill)
+                if item.id != items.last?.id { AtlasDivider() }
+            }
+            if items.count > Self.limit {
+                Button(showingAll ? "Show Fewer" : "Show All \(items.count)") { showingAll.toggle() }
+                    .buttonStyle(AtlasButtonStyle())
+            }
+        }
+    }
+}
+
 private struct HealthItemRow: View {
     let item: HealthItem
-    let model: LibraryModel
+    let names: [String: String]
     let openSkill: (String) -> Void
-    @State private var expanded = false
+    @State private var expanded: Bool
+
+    init(item: HealthItem, names: [String: String], openSkill: @escaping (String) -> Void) {
+        self.item = item
+        self.names = names
+        self.openSkill = openSkill
+        _expanded = State(initialValue: item.severity == .critical)
+    }
+
+    private var folder: URL? { item.paths.first.map { URL(fileURLWithPath: $0) } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -133,46 +246,66 @@ private struct HealthItemRow: View {
                 SeverityBadge(severity: item.severity)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.title).font(AtlasFont.rowTitle).fixedSize(horizontal: false, vertical: true)
+                    if !item.skillIDs.isEmpty { skillLinks }
                     Text(item.explanation).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     if !item.suggestion.isEmpty {
                         Text(item.suggestion).font(AtlasFont.caption).fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                Spacer(minLength: 8)
-                ForEach(item.skillIDs.prefix(1), id: \.self) { id in
-                    Button("Show Skill") { openSkill(id) }.buttonStyle(AtlasButtonStyle())
-                }
-                if let path = item.paths.first {
-                    Button {
-                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-                    } label: { Label("Reveal in Finder", systemImage: "arrow.up.forward").labelStyle(.iconOnly) }
-                    .buttonStyle(.borderless)
-                    .help("Reveal \((path as NSString).abbreviatingWithTildeInPath) in Finder")
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let folder { RevealButton(url: folder) }
             }
-            if !item.findings.isEmpty || item.paths.count > 1 || item.skillIDs.count > 1 {
+            if hasDetails {
                 DisclosureGroup(isExpanded: $expanded) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(item.findings) { FindingRow(finding: $0, folder: item.paths.first.map(URL.init(fileURLWithPath:))) }
-                        ForEach(item.paths.dropFirst(), id: \.self) { path in
-                            Text((path as NSString).abbreviatingWithTildeInPath).font(AtlasFont.metadata).textSelection(.enabled)
-                        }
-                        if item.skillIDs.count > 1 {
-                            Text("Skills: " + item.skillIDs.joined(separator: ", ")).font(AtlasFont.caption)
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(item.findings) { FindingRow(finding: $0, folder: folder) }
+                        if item.paths.count > 1 {
+                            ForEach(item.paths, id: \.self) { path in
+                                HStack {
+                                    Text((path as NSString).abbreviatingWithTildeInPath)
+                                        .font(AtlasFont.metadata).textSelection(.enabled)
+                                        .lineLimit(1).truncationMode(.middle)
+                                    Spacer(minLength: 4)
+                                    RevealButton(url: URL(fileURLWithPath: path))
+                                }
+                            }
                         }
                     }
                     .padding(.top, 4)
                 } label: {
                     Text(detailLabel).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                 }
+                .padding(.leading, 24)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
     }
 
+    private var skillLinks: some View {
+        let shown = item.skillIDs.prefix(4)
+        return HStack(spacing: 10) {
+            ForEach(shown, id: \.self) { id in
+                Button { openSkill(id) } label: {
+                    Text(names[id] ?? id).underline().lineLimit(1)
+                }
+                    .buttonStyle(.plain)
+                    .font(AtlasFont.caption)
+                    .help("Open \(names[id] ?? id) in the library")
+            }
+            if item.skillIDs.count > shown.count {
+                Text("and \(item.skillIDs.count - shown.count) more").font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+            }
+        }
+    }
+
+    private var hasDetails: Bool { !item.findings.isEmpty || item.paths.count > 1 }
+
     private var detailLabel: String {
-        item.findings.isEmpty ? "Details" : "\(item.findings.count) \(item.findings.count == 1 ? "finding" : "findings")"
+        var parts: [String] = []
+        if !item.findings.isEmpty { parts.append("\(item.findings.count) \(item.findings.count == 1 ? "Finding" : "Findings")") }
+        if item.paths.count > 1 { parts.append("\(item.paths.count) Folders") }
+        return parts.joined(separator: ", ")
     }
 }
 
@@ -183,169 +316,26 @@ struct SkillSecurityView: View {
     @State private var review: Result<SecurityReview, Error>?
 
     var body: some View {
-        Group {
+        VStack(alignment: .leading, spacing: 14) {
+            Text((location.folder.path as NSString).abbreviatingWithTildeInPath)
+                .font(AtlasFont.metadata).foregroundStyle(AtlasColor.muted)
+                .lineLimit(1).truncationMode(.middle)
+                .help("The copy Atlas checked")
             switch review {
             case .success(let review):
-                SecurityReviewSummary(review: review)
+                SecurityReviewSummary(review: review, excerptFolder: location.folder)
             case .failure(let error):
                 Label(error.localizedDescription, systemImage: "exclamationmark.triangle").foregroundStyle(AtlasColor.muted)
             case nil:
-                ProgressView("Checking this copy…").controlSize(.small)
+                ProgressView("Checking this copy").controlSize(.small)
             }
         }
         .task(id: location.id + (location.fingerprint ?? "")) {
             review = nil
-            let folder = location.folder
             let result: Result<SecurityReview, Error>
-            do { result = .success(try await model.library.securityReview(folder: folder)) } catch { result = .failure(error) }
+            do { result = .success(try await model.library.securityReview(folder: location.folder)) } catch { result = .failure(error) }
             if !Task.isCancelled { review = result }
         }
-    }
-}
-
-/// Findings grouped by category, the checks that ran, and what static checks can't promise.
-struct SecurityReviewSummary: View {
-    let review: SecurityReview
-    var compact = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if !review.findings.isEmpty {
-                HStack(spacing: 8) {
-                    SeverityBadge(severity: review.highestSeverity)
-                    Text(review.summary).font(AtlasFont.rowTitle)
-                }
-            }
-            if review.findings.isEmpty {
-                NoFindingsView(subject: "this copy", compact: compact)
-            } else {
-                ForEach(FindingCategory.allCases, id: \.self) { category in
-                    let findings = review.findings(in: category).sorted { $0.severity > $1.severity }
-                    if !findings.isEmpty {
-                        DetailGroup(title: category.title) {
-                            ForEach(findings) { FindingRow(finding: $0, folder: review.folder) }
-                        }
-                    }
-                }
-            }
-            ForEach(review.notes, id: \.self) { note in
-                Label(note, systemImage: "info.circle").font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-            }
-            if !compact {
-                Text(SecurityReview.limitations).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-}
-
-struct FindingRow: View {
-    let finding: Finding
-    let folder: URL?
-    @State private var excerpt: String?
-    @State private var showingExcerpt = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                SeverityBadge(severity: finding.severity)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(finding.title).font(AtlasFont.label).fixedSize(horizontal: false, vertical: true)
-                    if let file = finding.file {
-                        Button {
-                            showingExcerpt.toggle()
-                            if showingExcerpt, excerpt == nil, let folder {
-                                excerpt = Self.excerpt(folder.appending(path: file), line: finding.line)
-                            }
-                        } label: {
-                            Text(finding.line.map { "\(file):\($0)" } ?? file).font(AtlasFont.metadata)
-                        }
-                        .buttonStyle(.link)
-                        .help("Show the lines around this finding")
-                    }
-                    Text(finding.explanation).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if !finding.suggestion.isEmpty {
-                        Text(finding.suggestion).font(AtlasFont.caption).fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-            if showingExcerpt, let excerpt {
-                Text(verbatim: excerpt)
-                    .font(AtlasFont.metadata)
-                    .textSelection(.enabled)
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 6))
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    /// Up to three lines either side of `line`, read from at most 256 KB of the file. Never executed.
-    static func excerpt(_ url: URL, line: Int?) -> String {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return "Atlas can’t read this file." }
-        defer { try? handle.close() }
-        let data = (try? handle.read(upToCount: 256 * 1024)) ?? Data()
-        guard let text = String(data: data, encoding: .utf8) else { return "This file isn’t text." }
-        let lines = text.components(separatedBy: "\n")
-        let center = max(1, line ?? 1)
-        let range = max(1, center - 3)...min(lines.count, center + 3)
-        guard !range.isEmpty, range.lowerBound <= lines.count else { return "" }
-        return range.map { number in
-            let marker = number == center ? "›" : " "
-            let content = lines[number - 1]
-            return "\(marker) \(String(format: "%4d", number))  \(content.prefix(240))"
-        }.joined(separator: "\n")
-    }
-}
-
-struct SeverityBadge: View {
-    let severity: FindingSeverity?
-
-    var body: some View {
-        Image(systemName: severity?.icon ?? "checkmark.circle")
-            .foregroundStyle(severity == .critical ? Color.red : (severity == .warning ? Color.orange : AtlasColor.muted))
-            .accessibilityLabel(severity?.title ?? "No findings")
-            .frame(width: 16)
-    }
-}
-
-/// Honest empty state: names the checks that ran instead of claiming anything is safe.
-struct NoFindingsView: View {
-    let subject: String
-    var compact = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("No issues found by these checks in \(subject).", systemImage: "checkmark.circle")
-                .font(AtlasFont.rowTitle)
-            if !compact {
-                ForEach(SecurityCheck.all) { check in
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(check.title).font(AtlasFont.label)
-                        Text(check.summary).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-        }
-    }
-}
-
-extension FindingSeverity {
-    var icon: String {
-        switch self {
-        case .info: "info.circle"
-        case .warning: "exclamationmark.triangle"
-        case .critical: "exclamationmark.octagon"
-        }
-    }
-}
-
-extension FindingCategory {
-    var title: String {
-        rawValue.replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression).capitalized
     }
 }
 
@@ -355,17 +345,17 @@ extension HealthItemKind {
         case .duplicatePackage: "Duplicate Packages"
         case .conflictingVersions: "Conflicting Versions"
         case .brokenLink: "Broken Links"
-        case .invalidManifest: "Invalid Manifests"
+        case .invalidManifest: "SKILL.md Problems"
         case .unreadableFolder: "Unreadable Folders"
         case .oversizedPackage: "Oversized Packages"
         case .historyProblem: "Atlas History"
         case .missingMetadata: "Missing Metadata"
         case .missingReferencedFile: "Missing Referenced Files"
-        case .manifestSuggestions: "Manifest Suggestions"
-        case .nameCollision: "Name Collisions"
+        case .manifestSuggestions: "SKILL.md Suggestions"
+        case .nameCollision: "Same Name"
         case .cacheOnly: "Only in Plugin Cache"
-        case .unsupportedConfiguration: "Unsupported Configurations"
-        case .outdated: "Outdated"
+        case .unsupportedConfiguration: "Unsupported Setup"
+        case .outdated: "Updates Available"
         case .securityFindings: "Security Findings"
         }
     }
@@ -376,6 +366,10 @@ extension HealthItemKind {
         case .conflictingVersions, .duplicatePackage, .nameCollision: "square.on.square"
         case .brokenLink: "link"
         case .outdated: "arrow.down.circle"
+        case .invalidManifest, .manifestSuggestions, .missingMetadata: "doc.text"
+        case .missingReferencedFile: "doc.questionmark"
+        case .oversizedPackage: "scalemass"
+        case .cacheOnly: "shippingbox"
         default: "exclamationmark.triangle"
         }
     }
