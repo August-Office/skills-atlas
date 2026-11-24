@@ -161,6 +161,17 @@ struct SkillInspector: View {
 
     private var skillActions: some View {
         HStack(spacing: 8) {
+            let favourite = model.favourites.contains(skill.id)
+            Button { model.toggleFavourite(skill.id) } label: {
+                Label(favourite ? "Remove from Favourites" : "Add to Favourites", systemImage: favourite ? "star.fill" : "star")
+                    .labelStyle(.iconOnly)
+            }
+            .help(favourite ? "Remove from Favourites" : "Add to Favourites")
+            Button { model.edit(location) } label: {
+                Label("Edit", systemImage: "pencil")
+            }
+            .help("Edit this copy’s SKILL.md")
+            .disabled(location.scope == .cache)
             Button { model.reviewImport(folder: location.folder) } label: {
                 Label("Install Copy", systemImage: "plus")
             }
@@ -458,10 +469,11 @@ private struct LocationRow: View {
                     AgentLogo(agent: .codex, size: 12)
                 }
             } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 14) { agents }
-                    VStack(alignment: .leading, spacing: 5) { agents }
+                HStack(spacing: 8) {
+                    AgentStrip(agents: location.agents, size: 12, limit: 8)
+                    Text(agentSummary).lineLimit(1)
                 }
+                .help(location.agents.map(\.name).joined(separator: ", "))
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("Agent directories: \(location.agents.map(\.name).joined(separator: ", "))")
             }
@@ -470,10 +482,12 @@ private struct LocationRow: View {
         .foregroundStyle(AtlasColor.muted)
     }
 
-    private var agents: some View {
-        ForEach(location.agents) { agent in
-            AgentLabel(agent: agent, logoSize: 12).fixedSize()
-        }
+    /// "Codex, Cursor and 15 more". Hover lists every agent.
+    private var agentSummary: String {
+        let names = location.agents.map(\.name)
+        if names.isEmpty { return "No agent reads this folder at this depth" }
+        if names.count <= 3 { return names.formatted(.list(type: .and)) }
+        return "\(names.prefix(2).joined(separator: ", ")) and \(names.count - 2) more"
     }
 }
 
@@ -627,7 +641,7 @@ struct InstructionView: View {
                 copied = false
             }
             Button {
-                NSWorkspace.shared.open(location.file)
+                ExternalEditor.open(location.file)
             } label: {
                 Label("Open", systemImage: "arrow.up.forward.app")
             }

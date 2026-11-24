@@ -14,6 +14,10 @@ struct SkillsAtlasApp: App {
         }
         .defaultSize(width: 1180, height: 770)
         .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("New Skill…") { library.creatingSkill = true }
+                    .keyboardShortcut("n")
+            }
             CommandGroup(after: .newItem) {
                 Button("Install Skill…") { library.chooseImport() }
                     .keyboardShortcut("i", modifiers: [.command, .shift])
@@ -21,6 +25,10 @@ struct SkillsAtlasApp: App {
                     .keyboardShortcut("r")
                     .disabled(library.loading)
             }
+        }
+
+        Settings {
+            SettingsView(model: library)
         }
     }
 }
@@ -50,6 +58,32 @@ final class LibraryModel {
     var selectedSkillID: String?
     var inspectorTab: InspectorTab = .overview
     var installedSkillID: String?
+    var creatingSkill = false
+    var editing: EditorRequest?
+    private(set) var agentStatuses: [AgentStatus] = []
+    private(set) var favourites = Set(UserDefaults.standard.stringArray(forKey: "favouriteSkills") ?? [])
+
+    /// Agents worth showing by default: the ones installed on this Mac. Most agents read the shared
+    /// ~/.agents/skills folder, so "has skills" would list nearly all of them.
+    var relevantAgents: [Agent] {
+        agentStatuses.filter(\.isDetected).map(\.definition.agent)
+    }
+
+    func toggleFavourite(_ id: String) {
+        if favourites.contains(id) { favourites.remove(id) } else { favourites.insert(id) }
+        UserDefaults.standard.set(favourites.sorted(), forKey: "favouriteSkills")
+    }
+
+    func edit(_ location: SkillLocation) {
+        Task {
+            do { editing = EditorRequest(location: location, document: try await library.edit(location.file)) }
+            catch { notification = error.localizedDescription }
+        }
+    }
+
+    func refreshAgentStatuses() async {
+        agentStatuses = await library.agentStatuses()
+    }
     private var reloadRequested = false
     private var settingsLoaded = false
     private var includesPluginCache = false
@@ -87,6 +121,7 @@ final class LibraryModel {
             }
             skills = catalog.skills
             issues = catalog.issues
+            agentStatuses = await library.agentStatuses()
             hasLoaded = true
             hasLoadedPluginCache = includePluginCache
         } while reloadRequested
@@ -267,6 +302,12 @@ final class LibraryModel {
         panel.showsHiddenFiles = true
         return panel
     }
+}
+
+struct EditorRequest: Identifiable {
+    var id: String { location.id }
+    let location: SkillLocation
+    let document: EditableSkill
 }
 
 enum ICloudSkillAction {

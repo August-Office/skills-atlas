@@ -1,0 +1,246 @@
+import AppKit
+import AtlasCore
+import SwiftUI
+
+struct SettingsView: View {
+    let model: LibraryModel
+
+    var body: some View {
+        TabView {
+            GeneralSettings()
+                .tabItem { Label("General", systemImage: "gearshape") }
+            AgentSettingsView(model: model)
+                .tabItem { Label("Agents", systemImage: "person.2") }
+        }
+        .frame(width: 640, height: 520)
+        .font(AtlasFont.body)
+    }
+}
+
+/// Opens files in the editor chosen in Settings, or the system default.
+enum ExternalEditor {
+    static let key = "externalEditorPath"
+
+    static func open(_ url: URL) {
+        if let path = UserDefaults.standard.string(forKey: key), FileManager.default.fileExists(atPath: path) {
+            NSWorkspace.shared.open([url], withApplicationAt: URL(fileURLWithPath: path), configuration: NSWorkspace.OpenConfiguration())
+        } else {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    static var name: String? {
+        UserDefaults.standard.string(forKey: key).map { FileManager.default.displayName(atPath: $0) }
+    }
+}
+
+private struct GeneralSettings: View {
+    @AppStorage(ExternalEditor.key) private var editorPath = ""
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Open SKILL.md With") {
+                    HStack {
+                        Text(editorPath.isEmpty ? "Default App" : FileManager.default.displayName(atPath: editorPath))
+                            .foregroundStyle(AtlasColor.muted)
+                        Button("Choose…", action: chooseEditor)
+                        if !editorPath.isEmpty { Button("Use Default") { editorPath = "" } }
+                    }
+                }
+            } footer: {
+                Text("Atlas edits SKILL.md itself too. Choose Edit in a skill’s instructions.")
+                    .foregroundStyle(AtlasColor.muted)
+            }
+            Section("Privacy") {
+                Text("""
+                    Atlas works on this Mac. It has no account and sends no analytics. It goes online only \
+                    when you search or install from Discover, and it reads agent history only when you scan Activity.
+                    """)
+                .foregroundStyle(AtlasColor.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func chooseEditor() {
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowedContentTypes = [.application]
+        panel.prompt = "Choose Editor"
+        if panel.runModal() == .OK, let url = panel.url { editorPath = url.path }
+    }
+}
+
+private struct AgentSettingsView: View {
+    let model: LibraryModel
+    @State private var settings = AgentSettings()
+    @State private var error: String?
+    @State private var newAgentName = ""
+    @State private var newAgentFolder = ""
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(model.agentStatuses) { status in
+                    AgentStatusRow(status: status)
+                }
+            } header: {
+                Text("Supported Agents")
+            } footer: {
+                Text("Installed means Atlas found the agent’s settings folder or app. Agent settings and project trust still decide which skills an agent loads.")
+                    .foregroundStyle(AtlasColor.muted)
+            }
+
+            Section("Custom Skill Folders") {
+                if settings.customDirectories.isEmpty {
+                    Text("Add a folder, such as a shared Dropbox or Git checkout, and choose which agents read it.")
+                        .foregroundStyle(AtlasColor.muted)
+                }
+                ForEach(settings.customDirectories) { directory in
+                    customDirectoryRow(directory)
+                }
+                Button("Add Folder…", action: addFolder)
+            }
+
+            Section("Custom Agents") {
+                ForEach(settings.customAgents) { agent in
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(agent.name)
+                            Text(agent.globalDirectories.joined(separator: ", "))
+                                .font(AtlasFont.metadata).foregroundStyle(AtlasColor.muted)
+                        }
+                        Spacer()
+                        Button("Remove") {
+                            settings.customAgents.removeAll { $0.id == agent.id }
+                            save()
+                        }
+                    }
+                }
+                HStack {
+                    TextField("Name", text: $newAgentName)
+                    TextField("Skills folder, such as ~/.myagent/skills", text: $newAgentFolder)
+                    Button("Add") {
+                        settings.customAgents.append(CustomAgent(
+                            name: newAgentName.trimmingCharacters(in: .whitespaces),
+                            globalDirectories: [newAgentFolder.trimmingCharacters(in: .whitespaces)], projectDirectories: []
+                        ))
+                        newAgentName = ""
+                        newAgentFolder = ""
+                        save()
+                    }
+                    .disabled(newAgentName.trimmingCharacters(in: .whitespaces).isEmpty
+                              || !(newAgentFolder.hasPrefix("/") || newAgentFolder.hasPrefix("~/")))
+                }
+            }
+
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(AtlasColor.muted)
+            }
+        }
+        .formStyle(.grouped)
+        .task {
+            settings = await model.library.agentSettings()
+            await model.refreshAgentStatuses()
+        }
+    }
+
+    private func customDirectoryRow(_ directory: CustomDirectory) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text((directory.path as NSString).abbreviatingWithTildeInPath).font(AtlasFont.metadata)
+                Text(directory.agents.compactMap { Agent(rawValue: $0)?.name }.joined(separator: ", "))
+                    .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+            }
+            Spacer()
+            Menu("Agents") {
+                ForEach(Agent.allCases) { agent in
+                    Toggle(agent.name, isOn: Binding(
+                        get: { directory.agents.contains(agent.rawValue) },
+                        set: { on in update(directory) { $0.agents = on ? $0.agents + [agent.rawValue] : $0.agents.filter { $0 != agent.rawValue } } }
+                    ))
+                }
+            }
+            .fixedSize()
+            Stepper("Depth \(directory.depth)", value: Binding(
+                get: { directory.depth },
+                set: { value in update(directory) { $0.depth = max(1, min(value, 8)) } }
+            ), in: 1...8)
+            .fixedSize()
+            .help("How many folder levels below this folder to look for SKILL.md")
+            Button("Remove") {
+                settings.customDirectories.removeAll { $0.id == directory.id }
+                save()
+            }
+        }
+    }
+
+    private func update(_ directory: CustomDirectory, _ change: (inout CustomDirectory) -> Void) {
+        guard let index = settings.customDirectories.firstIndex(of: directory) else { return }
+        change(&settings.customDirectories[index])
+        save()
+    }
+
+    private func addFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.showsHiddenFiles = true
+        panel.prompt = "Add Folder"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard !settings.customDirectories.contains(where: { $0.path == url.path }) else { return }
+        settings.customDirectories.append(CustomDirectory(path: url.path, agents: [.claude]))
+        save()
+    }
+
+    private func save() {
+        let snapshot = settings
+        Task {
+            do {
+                try await model.library.updateAgentSettings(snapshot)
+                error = nil
+                await model.reload()
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+}
+
+private struct AgentStatusRow: View {
+    let status: AgentStatus
+
+    var body: some View {
+        HStack(spacing: 10) {
+            AgentLogo(agent: status.definition.agent, size: 16)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(status.definition.name)
+                    if status.definition.support != .verified {
+                        Text(status.definition.support == .custom ? "Custom" : "Experimental")
+                            .font(AtlasFont.caption)
+                            .padding(.horizontal, 5)
+                            .background(AtlasColor.fill, in: RoundedRectangle(cornerRadius: 4))
+                    }
+                }
+                Text((status.personalInstall.path as NSString).abbreviatingWithTildeInPath)
+                    .font(AtlasFont.metadata).foregroundStyle(AtlasColor.muted)
+                    .textSelection(.enabled)
+            }
+            Spacer()
+            Text(state).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+            if let url = status.definition.documentation {
+                Link(destination: url) { Image(systemName: "book") }
+                    .help("Open \(status.definition.name)’s skills documentation")
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var state: String {
+        if status.isDetected { return status.hasSkillFolder ? "Installed · has skills folder" : "Installed" }
+        return status.hasSkillFolder ? "Skills folder only" : "Not detected"
+    }
+}

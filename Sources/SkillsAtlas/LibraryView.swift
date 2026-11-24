@@ -3,7 +3,7 @@ import AtlasCore
 import SwiftUI
 
 private enum LibraryFilter: Hashable {
-    case home, discover, all, variants, cache, agent(Agent)
+    case home, discover, all, favourites, recent, variants, cache, agent(Agent)
 
     var showsSkills: Bool { self != .home && self != .discover }
 
@@ -16,6 +16,8 @@ private enum LibraryFilter: Hashable {
         case .home: "Home"
         case .discover: "Discover"
         case .all: "All skills"
+        case .favourites: "Favourites"
+        case .recent: "Recently added"
         case .variants: "Multiple versions"
         case .cache: "Plugin cache"
         case .agent(let agent): agent.name
@@ -27,16 +29,20 @@ private enum LibraryFilter: Hashable {
         case .home: "house"
         case .discover: "globe"
         case .all: "square.grid.2x2"
+        case .favourites: "star"
+        case .recent: "clock"
         case .variants: "square.on.square"
         case .cache: "shippingbox"
         case .agent(let agent): agent.icon
         }
     }
 
-    func contains(_ skill: Skill) -> Bool {
+    func contains(_ skill: Skill, favourites: Set<String> = []) -> Bool {
         switch self {
         case .home, .discover: false
         case .all: !skill.isCacheOnly
+        case .favourites: favourites.contains(skill.id)
+        case .recent: !skill.isCacheOnly && (skill.addedDate ?? .distantPast) > Date().addingTimeInterval(-14 * 86_400)
         case .variants: skill.hasDifferentPackages && !skill.isCacheOnly
         case .cache: skill.locations.contains { $0.scope == .cache }
         case .agent(let agent): skill.locations.contains { $0.scope != .cache && $0.agents.contains(agent) }
@@ -56,6 +62,7 @@ struct LibraryView: View {
     @State private var showIssues = false
     @State private var showICloud = false
     @State private var directorySearch = DirectorySearch()
+    @AppStorage("librarySort") private var sortOrder = LibrarySort.name.rawValue
 
     private var currentFilter: LibraryFilter { filter ?? .home }
 
@@ -63,7 +70,7 @@ struct LibraryView: View {
         guard currentFilter.showsSkills else { return [] }
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         return model.skills.filter { skill in
-            currentFilter.contains(skill) && (query.isEmpty || skill.locations.contains { location in
+            currentFilter.contains(skill, favourites: model.favourites) && (query.isEmpty || skill.locations.contains { location in
                 [location.manifest.name, location.manifest.description, location.id, location.origin ?? "",
                  location.author?.name ?? ""]
                     .contains { $0.localizedStandardContains(query) }
@@ -73,7 +80,7 @@ struct LibraryView: View {
 
     var body: some View {
         @Bindable var model = model
-        let skills = visibleSkills
+        let skills = LibrarySort(rawValue: sortOrder)?.sorted(visibleSkills) ?? visibleSkills
         let selection = skills.first { $0.id == model.selectedSkillID }
 
         navigation(skills, selection: selection)
@@ -121,6 +128,8 @@ struct LibraryView: View {
         }
         .sheet(item: $model.importing) { ImportSheet(request: $0, model: model) }
         .sheet(item: $model.removing) { RemoveSkillSheet(request: $0, model: model) }
+        .sheet(item: $model.editing) { SkillEditorView(request: $0, model: model) }
+        .sheet(isPresented: $model.creatingSkill) { NewSkillSheet(model: model) }
         .task(id: model.removalSummary) {
             guard model.removalSummary != nil else { return }
             do { try await Task.sleep(for: .seconds(6)) }
@@ -327,8 +336,14 @@ struct LibraryView: View {
         .background(AtlasColor.canvas)
     }
 
-    private static let sidebarFilters: [LibraryFilter] =
-        [.home, .discover, .all, .variants, .cache] + Agent.allCases.map { .agent($0) }
+    private static let libraryFilters: [LibraryFilter] = [.home, .discover, .all, .favourites, .recent, .variants, .cache]
+
+    /// Library entries, then agents that are installed or hold skills. Settings lists the rest.
+    private var sidebarFilters: [LibraryFilter] {
+        var agents = model.relevantAgents
+        if case .agent(let selected) = currentFilter, !agents.contains(selected) { agents.append(selected) }
+        return Self.libraryFilters + agents.map { .agent($0) }
+    }
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -336,9 +351,9 @@ struct LibraryView: View {
             // activation (accent, graphite, black) and our ink text can't follow it in every state.
             VStack(alignment: .leading, spacing: 2) {
                 sidebarHeading("Library").padding(.top, 6)
-                ForEach(Self.sidebarFilters.prefix(5), id: \.self) { filterRow($0) }
+                ForEach(sidebarFilters.prefix(Self.libraryFilters.count), id: \.self) { filterRow($0) }
                 sidebarHeading("Agents").padding(.top, 14)
-                ForEach(Self.sidebarFilters.dropFirst(5), id: \.self) { filterRow($0) }
+                ForEach(sidebarFilters.dropFirst(Self.libraryFilters.count), id: \.self) { filterRow($0) }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
@@ -347,10 +362,10 @@ struct LibraryView: View {
             .focused($sidebarFocused)
             .focusEffectDisabled()
             .onMoveCommand { direction in
-                guard let index = Self.sidebarFilters.firstIndex(of: currentFilter) else { return }
+                guard let index = sidebarFilters.firstIndex(of: currentFilter) else { return }
                 switch direction {
-                case .up: filter = Self.sidebarFilters[max(0, index - 1)]
-                case .down: filter = Self.sidebarFilters[min(Self.sidebarFilters.count - 1, index + 1)]
+                case .up: filter = sidebarFilters[max(0, index - 1)]
+                case .down: filter = sidebarFilters[min(sidebarFilters.count - 1, index + 1)]
                 default: break
                 }
             }
@@ -395,7 +410,7 @@ struct LibraryView: View {
                 icon: value.icon,
                 agent: { if case .agent(let agent) = value { agent } else { nil } }(),
                 count: value.showsSkills && model.hasLoaded && (value != .cache || model.hasLoadedPluginCache)
-                    ? model.skills.count(where: value.contains) : nil,
+                    ? model.skills.count { value.contains($0, favourites: model.favourites) } : nil,
                 selected: selected
             )
         }
@@ -411,8 +426,22 @@ struct LibraryView: View {
                 Text(currentFilter.title).font(AtlasFont.heading)
                     .tracking(-0.55)
                     .accessibilityAddTraits(.isHeader)
-                AtlasSearchField(prompt: "Search skills", accessibilityTitle: "Search skills",
-                                 text: $search, focus: $searchFocused)
+                HStack(spacing: 8) {
+                    AtlasSearchField(prompt: "Search skills", accessibilityTitle: "Search skills",
+                                     text: $search, focus: $searchFocused)
+                    Menu {
+                        Picker("Sort By", selection: $sortOrder) {
+                            ForEach(LibrarySort.allCases) { Text($0.title).tag($0.rawValue) }
+                        }
+                        .pickerStyle(.inline)
+                    } label: {
+                        Label("Sort", systemImage: "arrow.up.arrow.down")
+                            .labelStyle(.iconOnly)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("Sort skills")
+                }
                     .onAppear {
                         if focusSearchOnOpen {
                             searchFocused = true
@@ -479,6 +508,11 @@ struct LibraryView: View {
                             .tag(skill.id)
                             .id(skill.id)
                             .contextMenu {
+                                Button(model.favourites.contains(skill.id) ? "Remove from Favourites" : "Add to Favourites") {
+                                    model.toggleFavourite(skill.id)
+                                }
+                                Button("Edit Instructions…") { model.edit(skill.locations[0]) }
+                                Divider()
                                 Button("Install Copy…") { model.reviewImport(folder: skill.locations[0].folder) }
                                 Button("Reveal in Finder") {
                                     NSWorkspace.shared.activateFileViewerSelecting(skill.locations.map(\.file))
@@ -563,6 +597,8 @@ struct LibraryView: View {
 
     private var emptyLibraryDetail: String {
         switch currentFilter {
+        case .favourites: "Choose Add to Favourites on a skill to keep it here."
+        case .recent: "Skills installed or first seen in the last two weeks appear here."
         case .variants: "Every skill’s copies have the same instructions."
         case .cache: "Codex hasn’t cached any plugin skills on this Mac."
         case .agent(let agent): "Install a skill for \(agent.name) or choose a project in the sidebar."
@@ -574,6 +610,8 @@ struct LibraryView: View {
         switch currentFilter {
         case .home, .discover: "No Skills Yet"
         case .all: "No Skills Yet"
+        case .favourites: "No Favourites"
+        case .recent: "Nothing New"
         case .variants: "No Different Versions"
         case .cache: "No Cached Skills"
         case .agent(let agent): "No Skills for \(agent.name)"
@@ -632,13 +670,20 @@ private struct SkillRow: View {
 struct AgentStrip: View {
     let agents: [Agent]
     var size: CGFloat = 12
+    /// Logos before the rest collapse into "+N". The full list is in the row's help and accessibility value.
+    var limit = 4
 
     var body: some View {
         HStack(spacing: 5) {
             if agents.isEmpty {
                 Image(systemName: "shippingbox").font(.system(size: size - 1)).foregroundStyle(AtlasColor.muted)
             }
-            ForEach(agents) { AgentLogo(agent: $0, size: size) }
+            ForEach(agents.prefix(limit)) { AgentLogo(agent: $0, size: size) }
+            if agents.count > limit {
+                Text("+\(agents.count - limit)")
+                    .font(AtlasFont.metadata)
+                    .monospacedDigit()
+            }
         }
         .fixedSize()
         .accessibilityHidden(true)
@@ -830,5 +875,37 @@ private struct SidebarButtonStyle: ButtonStyle {
             if selected || configuration.isPressed { return AtlasColor.selected }
             return hovered ? AtlasColor.fill : .clear
         }
+    }
+}
+
+enum LibrarySort: String, CaseIterable, Identifiable {
+    case name, recentlyAdded, lastModified
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .name: "Name"
+        case .recentlyAdded: "Recently Added"
+        case .lastModified: "Last Modified"
+        }
+    }
+
+    func sorted(_ skills: [Skill]) -> [Skill] {
+        switch self {
+        case .name: skills
+        case .recentlyAdded:
+            skills.sorted { ($0.addedDate ?? .distantPast) > ($1.addedDate ?? .distantPast) }
+        case .lastModified:
+            skills.sorted { ($0.lastModified ?? .distantPast) > ($1.lastModified ?? .distantPast) }
+        }
+    }
+}
+
+extension Skill {
+    /// When the skill arrived on this Mac: Atlas's install date, else the folder's creation date.
+    /// "First seen" isn't used because it's today for everything on a fresh history.
+    var addedDate: Date? {
+        latestInstall ?? activeLocations.compactMap { $0.installedAt ?? $0.folderCreatedAt }.max()
     }
 }

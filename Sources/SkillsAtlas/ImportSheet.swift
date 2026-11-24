@@ -151,10 +151,19 @@ struct ImportSheet: View {
         }
     }
 
+    @State private var showAllAgents = false
+
+    /// Installed agents and agents already selected, unless the person asks for all of them.
+    private var listedAgents: [Agent] {
+        if showAllAgents || model.relevantAgents.isEmpty { return Agent.allCases }
+        let relevant = Set(model.relevantAgents).union(agents)
+        return Agent.allCases.filter(relevant.contains)
+    }
+
     private var installationLocation: some View {
         DetailGroup(title: "Install For", icon: "person.2") {
             HStack {
-                Text(agents.count == Agent.allCases.count ? "All agents" : "\(agents.count) of \(Agent.allCases.count) agents")
+                Text("\(agents.count) of \(Agent.allCases.count) agents")
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
                 Spacer()
@@ -163,10 +172,13 @@ struct ImportSheet: View {
                     set: { agents = $0 ? Set(Agent.allCases) : [.codex] }
                 ))
                 .toggleStyle(.checkbox)
-                .help("Install for Codex, Claude Code, Cursor, Gemini CLI and OpenCode")
+                .help("Install for every agent Atlas supports")
+                Toggle("Show All", isOn: $showAllAgents)
+                    .toggleStyle(.checkbox)
+                    .help("Show agents that aren’t installed on this Mac")
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 8, alignment: .leading)], alignment: .leading, spacing: 8) {
-                ForEach(Agent.allCases) { agent in
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8, alignment: .leading)], alignment: .leading, spacing: 8) {
+                ForEach(listedAgents) { agent in
                     Toggle(isOn: Binding(
                         get: { agents.contains(agent) },
                         set: { on in
