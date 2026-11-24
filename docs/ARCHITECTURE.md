@@ -20,6 +20,11 @@ Dependencies: [Yams](https://github.com/jpsim/Yams) for YAML frontmatter, plus A
 | `Activity.swift` | Reads local Claude Code and Gemini CLI transcripts for skill calls. |
 | `SkillsDirectory.swift` | skills.sh search and download. |
 | `CloudSkill.swift` | iCloud Drive sync bundles. |
+| `Projects/ProjectStore.swift` | Saved projects (`projects.json`), availability of their folders, migration of the old single-project setting. |
+| `Projects/ProjectScan.swift` | Monorepo scopes and `scan(projects:)`, which tags each copy with its project and scope. |
+| `Projects/AvailabilityMatrix.swift` | Skill × agent × scope presence, fingerprints and differences. |
+| `Projects/SkillPlacement.swift` | `copySkill`, `InstallPlan` and `execute`: every multi-install goes through the install pipeline with conflict detection and backups. |
+| `Portability/` | `BackupStore`, collections, collection export/import, inventory and skill export, project lockfiles, library backups, and the `ditto`/`zipinfo` archive helpers. |
 
 ## Skill identity
 
@@ -88,3 +93,75 @@ Measured on 2026-11-24 with `ATLAS_BENCHMARK=1 ./scripts/test.sh -c release --fi
 | Warm | 0.45 s |
 
 Warm scans reuse cached content hashes, so the remaining 0.45 s is file walking, `SKILL.md` reads, YAML parsing and grouping. The split between them hasn't been profiled yet.
+
+## Projects
+
+Projects are saved in `<state>/projects.json` (`version`, `projects`, `legacyMigrated`). The core never reads `UserDefaults`; the app passes its old `projectFolder` value to `migrateLegacyProjectFolder(_:)` once.
+
+A project folder may contain nested scopes: folders up to four levels down that have their own agent skill folders, such as `packages/web/.claude/skills`. The walk skips hidden folders, links, skill packages, and dependency or build folders (`node_modules`, `build`, `dist`, `target`, `Pods`, …).
+
+`scan(projects:)` scans the personal library once and each scope of each available project with `scan(project:)`, de-duplicates copies by path, and regroups them. The only change to the model is `SkillLocation.projectID` (a `UUID?`, nil for personal copies and single-project scans); the finer scope (`LibraryScope.project(id, subpath:)`) lives in `ProjectCatalog`.
+
+## Plans, copies and backups
+
+Collections, collection imports and restores produce an `InstallPlan`. Each item names the source folder and fingerprint (previewable with `inventory(folder:)`), the agent, the destination, and one action:
+
+- `install`: nothing at the destination.
+- `alreadyPresent`: an identical copy is there. Skipped.
+- `conflict`: a different copy is there. `existingIsModified` says whether it changed since Atlas installed it. Replaced only when the person passes the item's id in `replacing`.
+- `unavailable`: with the reason.
+
+Planning writes nothing. `execute` installs each item through the normal pipeline (stage, validate, fingerprint check, receipt, `RENAME_EXCL`). To replace, Atlas checks the existing copy still has the fingerprint from the plan, copies it into `<state>/backups/<timestamp> <name> <id>/` with a `backup.json`, moves it aside, installs, and puts it back if the install fails.
+
+## File formats
+
+All JSON is UTF-8, pretty-printed with sorted keys, dates in ISO 8601. Each file carries a format name and version; Atlas refuses versions it doesn't know.
+
+### `skills-atlas.lock.json` (in a project folder)
+
+```json
+{
+  "generator" : "Skills Atlas",
+  "lockfileVersion" : 1,
+  "skills" : [
+    {
+      "agents" : ["claude", "cursor", "copilot"],
+      "fingerprint" : "sha256:…",
+      "name" : "review",
+      "path" : ".claude/skills/review",
+      "source" : "github.com/owner/repo",
+      "version" : "1.2"
+    }
+  ]
+}
+```
+
+`path` is relative to the project and must stay inside it. `source`, `fingerprint` and `version` may be null. There are no timestamps, so the file changes only when skills change. `verifyLockfile` reports each entry as `matches`, `missing`, `modified`, `unexpected` (present but not listed) or `unverified` (no fingerprint). Atlas writes this file only through `writeLockfile`.
+
+The Skills CLI's `skills-lock.json` is read, never written. Its hashes are git tree hashes, which can't be compared with package fingerprints, so Atlas only checks that each listed skill exists in `.agents/skills`.
+
+### `.atlascollection` and `.atlascollection.zip`
+
+```json
+{
+  "exportedAt" : "2026-11-24T10:00:00Z",
+  "format" : "skills-atlas.collection",
+  "items" : [
+    { "fingerprint" : "sha256:…", "name" : "review", "package" : "packages/01-review",
+      "provenance" : "github.com/owner/repo", "version" : "1.2" }
+  ],
+  "name" : "Web starter",
+  "summary" : "…",
+  "version" : 1
+}
+```
+
+A bare `.atlascollection` has no `package` fields; import resolves items to copies on the Mac by fingerprint, then source. The zip holds one folder with `collection.atlascollection` and `packages/<nn>-<name>/`. Import rejects archive entries with absolute paths, `..` or links, archives over 512 MB (1 GB expanded), package paths outside `packages/`, and any package whose fingerprint or `SKILL.md` name differs from the manifest. Local folder paths are never exported.
+
+### Library backup (`Skills Atlas Backup <date>.zip`)
+
+One folder with `manifest.json` (`format: "skills-atlas.backup"`, `version`, `createdAt`, `entries`, `skipped`) and `packages/<nnn>-<name>/`. Each entry records the original path, agent and project (so the restore goes back through the install pipeline), the receipt's source and fingerprint, the backed-up fingerprint and whether the copy had local edits. Only copies with an Atlas install receipt whose folder identity still matches are included.
+
+### Inventory export
+
+`<name>.json` (`format: "skills-atlas.inventory"`) and `<name>.md`: agents, projects with their scopes, and every skill with its copies (path, scope, project, agents, version, fingerprints, local edits, link, source). Never file contents.
