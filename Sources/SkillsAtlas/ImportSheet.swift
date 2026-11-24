@@ -11,7 +11,7 @@ struct ImportSheet: View {
     @State private var showingInstructions = false
     @State private var showingFiles = false
     @State private var error: String?
-    @State private var securityReview: SecurityReview?
+    @State private var security = SecurityState.checking
     @State private var showingSecurity = false
     @State private var confirmCritical = false
     @State private var plan: [InstallTarget] = []
@@ -70,12 +70,14 @@ struct ImportSheet: View {
                 .keyboardShortcut(.cancelAction)
                 .disabled(installing)
                 Button(pending.count > 1 ? "Install in \(pending.count) Folders" : "Install") {
-                    if securityReview?.count(.critical) ?? 0 > 0 { confirmCritical = true } else { Task { await install() } }
+                    if criticalCount > 0 { confirmCritical = true } else { Task { await install() } }
                 }
                     .buttonStyle(AtlasButtonStyle(prominent: true))
                     .keyboardShortcut(.defaultAction)
-                    .disabled(installing || pending.isEmpty || request.manifest.warning != nil || request.blocker != nil)
-                    .help(pending.isEmpty ? "Choose at least one agent that doesn’t have this skill yet"
+                    .disabled(installing || pending.isEmpty || request.manifest.warning != nil || request.blocker != nil
+                              || security == .checking)
+                    .help(security == .checking ? "Atlas is reviewing the package. Install is available when it finishes."
+                          : pending.isEmpty ? "Choose at least one agent that doesn’t have this skill yet"
                           : "Copy the skill into \(pending.count == 1 ? "1 folder" : "\(pending.count) folders")")
             }
         }
@@ -91,21 +93,13 @@ struct ImportSheet: View {
             if case .staged(let staged) = request.source { staged.discard() }
         }
         .task {
-            switch request.source {
-            case .folder(let folder):
-                securityReview = try? await model.library.securityReview(folder: folder, checkFolderName: false)
-            case .directory(let package):
-                securityReview = try? await model.library.securityReview(package: package)
-            case .staged(let staged):
-                securityReview = try? await model.library.securityReview(folder: staged.folder, checkFolderName: false)
-            }
-            if (securityReview?.findings.contains { $0.severity >= .warning }) == true { showingSecurity = true }
+            await reviewSecurity()
         }
         .alert("Install Despite Critical Findings?", isPresented: $confirmCritical) {
             Button("Cancel", role: .cancel) {}
             Button("Install Anyway", role: .destructive) { Task { await install() } }
         } message: {
-            Text("Atlas found \(securityReview?.count(.critical) ?? 0) critical patterns in this skill. Read the findings and the scripts they point to before an agent uses it.")
+            Text("Atlas found \(criticalCount) critical \(criticalCount == 1 ? "pattern" : "patterns") in this skill. Read the findings and the files they point to before an agent uses it.")
         }
         .task(id: destinationKey) {
             error = nil
@@ -149,8 +143,8 @@ struct ImportSheet: View {
             if let warning = request.manifest.warning {
                 Label(warning, systemImage: "exclamationmark.triangle")
             }
-            installationLocation.disabled(installing)
             securitySection
+            installationLocation.disabled(installing)
             if let blocker = request.blocker {
                 Label(blocker, systemImage: "exclamationmark.triangle")
                     .fixedSize(horizontal: false, vertical: true)
@@ -317,20 +311,77 @@ struct ImportSheet: View {
         if failures.isEmpty { dismiss() }
     }
 
-    @ViewBuilder
+    // MARK: Security review
+
+    enum SecurityState: Equatable {
+        case checking
+        case reviewed(SecurityReview)
+        case failed(String)
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            switch (lhs, rhs) {
+            case (.checking, .checking): true
+            case let (.reviewed(a), .reviewed(b)): a.fingerprint == b.fingerprint && a.findings == b.findings
+            case let (.failed(a), .failed(b)): a == b
+            default: false
+            }
+        }
+    }
+
+    private var criticalCount: Int {
+        if case .reviewed(let review) = security { review.count(.critical) } else { 0 }
+    }
+
+    /// The reviewed files stay readable while the sheet is open, except a download reviewed in memory.
+    private var excerptFolder: URL? {
+        switch request.source {
+        case .folder(let folder): folder
+        case .staged(let staged): staged.folder
+        case .directory: nil
+        }
+    }
+
+    private func reviewSecurity() async {
+        do {
+            let review: SecurityReview = switch request.source {
+            case .folder(let folder): try await model.library.securityReview(folder: folder, checkFolderName: false)
+            case .directory(let package): try await model.library.securityReview(package: package)
+            case .staged(let staged): try await model.library.securityReview(folder: staged.folder, checkFolderName: false)
+            }
+            guard !Task.isCancelled else { return }
+            security = .reviewed(review)
+            showingSecurity = review.findings.contains { $0.severity >= .warning }
+        } catch {
+            security = .failed(error.localizedDescription)
+            showingSecurity = true
+        }
+    }
+
     private var securitySection: some View {
-        Group {
-            if let review = securityReview {
+        DetailGroup(title: "Security Review", icon: "lock.shield") {
+            switch security {
+            case .checking:
+                ProgressView("Reading the package files").controlSize(.small)
+            case .failed(let message):
+                Label("Atlas couldn’t review this package: \(message)", systemImage: "exclamationmark.triangle")
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("You can still install it. Read its files first.")
+                    .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+            case .reviewed(let review):
                 DisclosureGroup(isExpanded: $showingSecurity) {
-                    SecurityReviewSummary(review: review, compact: true).padding(.vertical, 6)
+                    SecurityReviewSummary(review: review, excerptFolder: excerptFolder, compact: true)
+                        .padding(.top, 8)
                 } label: {
                     HStack(spacing: 6) {
                         SeverityBadge(severity: review.highestSeverity)
-                        Text("Security Review · \(review.summary)")
+                        Text(review.findings.isEmpty ? "No issues found by these checks" : review.summary)
+                            .font(AtlasFont.label)
                     }
                 }
-            } else {
-                ProgressView("Checking the package…").controlSize(.small)
+                if review.count(.critical) > 0 {
+                    Text("Install asks you to confirm because of the critical findings.")
+                        .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                }
             }
         }
     }
