@@ -1,0 +1,184 @@
+import AtlasCore
+import Foundation
+
+/// Where output goes. Tests pass collectors; the tool passes stdout and stderr.
+public struct Streams: Sendable {
+    public var out: @Sendable (String) -> Void
+    public var err: @Sendable (String) -> Void
+
+    public init(out: @escaping @Sendable (String) -> Void, err: @escaping @Sendable (String) -> Void) {
+        self.out = out
+        self.err = err
+    }
+
+    public static let standard = Streams(
+        out: { fputs($0 + "\n", stdout) },
+        err: { fputs($0 + "\n", stderr) }
+    )
+}
+
+/// How the tool gets its `Library`. Tests supply a fixture home.
+public struct Environment: Sendable {
+    public var home: URL
+    public var libraryState: URL
+    public var variables: [String: String]
+
+    public init(home: URL, libraryState: URL, variables: [String: String]) {
+        self.home = home
+        self.libraryState = libraryState
+        self.variables = variables
+    }
+
+    public static var current: Environment {
+        Environment(
+            home: FileManager.default.homeDirectoryForCurrentUser,
+            libraryState: URL.applicationSupportDirectory.appending(path: "Skills Atlas"),
+            variables: ProcessInfo.processInfo.environment
+        )
+    }
+}
+
+struct RuntimeFailure: Error { let message: String }
+
+public enum AtlasCommandLine {
+    /// Runs the tool and returns its exit code.
+    public static func run(_ arguments: [String], streams: Streams = .standard, environment: Environment = .current) async -> Int32 {
+        switch ArgumentParser.parse(arguments) {
+        case .failure(let error):
+            streams.err("atlas: \(error.message)\n")
+            streams.err(Usage.text(for: error.topic).trimmingTrailingNewlines())
+            return ExitCode.usage
+        case .success(.help(let topic)):
+            streams.out(Usage.text(for: topic).trimmingTrailingNewlines())
+            return ExitCode.success
+        case .success(.version):
+            streams.out("atlas \(Usage.version)")
+            return ExitCode.success
+        case .success(let invocation):
+            do {
+                return try await execute(invocation, streams: streams, environment: environment)
+            } catch let failure as RuntimeFailure {
+                streams.err("atlas: \(failure.message)")
+            } catch {
+                streams.err("atlas: \(error.localizedDescription)")
+            }
+            return ExitCode.runtime
+        }
+    }
+
+    private static func execute(_ invocation: Invocation, streams: Streams, environment: Environment) async throws -> Int32 {
+        switch invocation {
+        case .help, .version:
+            return ExitCode.success
+
+        case .list(let project, let json):
+            let session = ReadOnlySession(environment)
+            defer { session.finish() }
+            let catalog = await session.library.scan(project: try projectURL(project))
+            // Scan problems go to stderr so stdout stays one document.
+            for issue in catalog.issues { streams.err("atlas: warning: \(issue.message)") }
+            let rows = Reports.rows(catalog.skills)
+            streams.out(json ? Format.listJSON(rows) : Format.listText(rows))
+            return ExitCode.success
+
+        case .health(let project, let json, let failOn):
+            let session = ReadOnlySession(environment)
+            defer { session.finish() }
+            let catalog = await session.library.scan(project: try projectURL(project))
+            let report = try await session.library.health(for: catalog)
+            let summary = Reports.summary(report)
+            streams.out(json ? Format.json(summary) : Format.healthText(summary))
+            if let failOn {
+                let count = summary.count(atLeast: failOn)
+                if count > 0 {
+                    streams.err("atlas: \(count) finding\(count == 1 ? "" : "s") at \(failOn.name) or worse.")
+                    return ExitCode.checkFailed
+                }
+            }
+            return ExitCode.success
+
+        case .lockVerify(let project, let json):
+            let root = try projectURL(project, required: true)!
+            let session = ReadOnlySession(environment)
+            defer { session.finish() }
+            let present = try await session.library.readLockfile(project: root) != nil
+            let report = present ? try await session.library.verifyLockfile(project: root) : nil
+            let summary = Reports.lock(project: root, lockfilePresent: present, report: report)
+            streams.out(json ? Format.json(summary) : Format.lockText(summary))
+            return summary.drift ? ExitCode.checkFailed : ExitCode.success
+
+        case .lockWrite(let project):
+            let root = try projectURL(project, required: true)!
+            let session = ReadOnlySession(environment)
+            defer { session.finish() }
+            let lockfile = await session.library.generateLockfile(project: root)
+            let url = try await session.library.writeLockfile(lockfile, project: root)
+            streams.out("Wrote \(url.path) (\(lockfile.skills.count) skill\(lockfile.skills.count == 1 ? "" : "s")).")
+            return ExitCode.success
+
+        case .exportInventory(let output, let format):
+            let target = resolve(output)
+            var isDirectory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: target.path, isDirectory: &isDirectory) {
+                throw RuntimeFailure(message: isDirectory.boolValue
+                    ? "\(target.path) is a folder. Give --output a file path."
+                    : "\(target.path) already exists. atlas won’t replace it.")
+            }
+            let parent = target.deletingLastPathComponent()
+            guard FileManager.default.fileExists(atPath: parent.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+                throw RuntimeFailure(message: "The folder \(parent.path) doesn’t exist.")
+            }
+            let session = ReadOnlySession(environment)
+            defer { session.finish() }
+            let catalog = await session.library.scan(projects: [])
+            let inventory = LibraryInventory(catalog)
+            let data = format == .json ? try inventory.json() : Data(inventory.markdown().utf8)
+            do { try data.write(to: target, options: .withoutOverwriting) }
+            catch { throw RuntimeFailure(message: "Couldn’t write \(target.path). \(error.localizedDescription)") }
+            streams.out("Wrote \(target.path) (\(catalog.skills.count) skills).")
+            return ExitCode.success
+        }
+    }
+
+    static func resolve(_ path: String) -> URL {
+        URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: false).standardizedFileURL
+    }
+
+    static func projectURL(_ path: String?, required: Bool = false) throws -> URL? {
+        guard let path else { return nil }
+        let url = resolve(path)
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw RuntimeFailure(message: "\(url.path) isn’t a folder.")
+        }
+        return URL(fileURLWithPath: url.path, isDirectory: true)
+    }
+}
+
+/// A `Library` whose state folder is a throwaway copy of the real one. Scanning updates the
+/// install history (when a skill was first seen), and the tool must not change the app's files,
+/// so those writes land in the copy and are deleted afterwards. Receipts still read from the copy.
+final class ReadOnlySession: Sendable {
+    let library: Library
+    private let folder: URL
+
+    init(_ environment: Environment) {
+        folder = FileManager.default.temporaryDirectory.appending(path: "atlas-cli-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let history = environment.libraryState.appending(path: "catalog.json")
+        if FileManager.default.fileExists(atPath: history.path) {
+            try? FileManager.default.copyItem(at: history, to: folder.appending(path: "catalog.json"))
+        }
+        library = Library(home: environment.home, stateDirectory: folder, environment: environment.variables)
+    }
+
+    func finish() { try? FileManager.default.removeItem(at: folder) }
+}
+
+extension String {
+    func trimmingTrailingNewlines() -> String {
+        var text = self
+        while text.hasSuffix("\n") { text.removeLast() }
+        return text
+    }
+}

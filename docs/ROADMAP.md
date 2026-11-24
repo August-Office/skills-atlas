@@ -10,7 +10,7 @@ Status as of 2026-11-24. "Done" means implemented, covered by tests, and checked
 | Full-package fingerprint | Done | Covers every file, folder, link target and execute bit. `.git`, `.DS_Store` and `__MACOSX` are excluded. Tested. |
 | Identical, modified and different copies | Done | `hasDifferentPackages` / `hasDifferentInstructions` / `versionCount`. Install receipts record a fingerprint, so `hasLocalModifications` works for copies Atlas installs from now on. |
 | Installation transparency | Done | Review lists every file, including hidden ones, flags executables and links, and names excluded entries. Install refuses if the folder changed after review. |
-| Availability states | Partial | `available` / `enabled` / `disabled` / `cached` / `unknown`. Only Claude plugins can be confirmed enabled so far. Codex `config.toml` and Gemini `extension-enablement.json` come in Phase 2. |
+| Availability states | Done | `available` / `enabled` / `disabled` / `cached` / `unknown`. Confirmed from Claude `enabledPlugins`, Codex `config.toml` (plugin tables, `_default`, `features.plugins` and `[[skills.config]]`, for the cached version Codex loads) and Gemini CLI `extension-enablement.json` (path overrides, plus `settings.json` switches). Skills inside Gemini extensions are now discovered. Anything Atlas can't settle stays `unknown`, such as `openai-curated` plugins while the remote catalog may replace them. Built from Codex and Gemini CLI source; tested with fixtures and checked against a real Codex config. |
 | Plugin caches kept separate | Done | Cache copies never split or merge identity, and never count toward version conflicts. |
 | Filesystem monitoring | Done | Uses FSEvents with file-level events, relevance filtering and coalescing. A live FSEvents test covers it. Verified in the running app against a temporary home folder: a new skill, a newly created root and an edited supporting file each trigger a rescan, while transcript writes don't. |
 | Actionable errors | Done | `ScanIssue` gives a kind, a path and a next step. Covers broken links, dangling `SKILL.md` links, unreadable folders, oversized packages and history failures. |
@@ -110,7 +110,7 @@ Sources and constraints are in [research/activity-and-discovery.md](research/act
 | Security review | Done | `Library.securityReview(folder:)` runs on installed and staged packages. It checks package contents, script patterns, prompt injection, invisible characters, `allowed-tools`, `model`, `hooks` and size. Findings have stable IDs and point at a file and line. Tested with true-positive and false-positive fixtures. See [SECURITY.md](SECURITY.md). |
 | Library health | Done | `Library.health(for:context:)` reports version conflicts, duplicates, scan issues, missing metadata and references, oversized packages, name collisions, cache-only skills, unsupported configurations, updates and security findings. Runs off the main thread, can be cancelled, and caches per package by fingerprint. Tested. |
 | Real-library check | Done | 2026-11-24, on 295 skills and 317 packages, including the Codex plugin cache. Cold run 3.4 s, warm 0.01 s. Rules were tuned to cut noise: quoted attack examples, negated phrases, `__pycache__`, cross-skill links and emoji joiners. |
-| Outdated skills | Hook only | `HealthContext.outdatedSkillIDs` waits for the updates subsystem. |
+| Outdated skills | Done | Health lists skills with a newer version found by the last update check in the Updates tab. Health never checks GitHub itself, so the list stays empty until a check runs in the session. |
 | UI | Done | Health section with severity filter, Security tab per copy with line excerpts, and a security review in the install sheet (folders and downloads) that needs explicit confirmation for critical findings. Checked against the real library. |
 
 ## Phase 6: Portability
@@ -146,8 +146,7 @@ Sources and constraints are in [research/activity-and-discovery.md](research/act
 - Opening **Plugin cache** logs one AppKit warning: "reentrant operation in its NSTableView delegate". It predates this branch and doesn't crash today, but Apple says it will become an assertion. It reproduces only when switching to that list, even with the cache preloaded and with selection changes delayed; selection timing, loading and duplicate IDs are ruled out. Next step: profile it with Xcode's debugger (lldb crashes with the Command Line Tools on the development Mac).
 
 - Archive extraction uses `/usr/bin/zipinfo` to reject absolute paths, `..` components, links and oversized archives before `ditto` extracts anything.
-- Replacing an existing copy keeps a backup in `<state>/backups`, but nothing prunes old backups yet.
 
 - On Command Line Tools without Xcode, `import Testing` needs the workaround in `scripts/test.sh`.
 - Copies installed before this change have no recorded fingerprint, so Atlas can't flag their local modifications.
-- Codex plugin enabled state (`config.toml`) isn't read yet.
+- Enabled state reads only user-level settings. Codex managed, system and project config layers, `-c` overrides and profiles, and Gemini system settings and `-e` flags aren't read, and Codex's remote plugin installs show as `unknown`.

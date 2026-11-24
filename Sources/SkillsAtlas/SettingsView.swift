@@ -40,7 +40,7 @@ private struct GeneralSettings: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent("Open SKILL.md With") {
+                LabeledContent("External Editor") {
                     HStack {
                         Text(editorPath.isEmpty ? "Default App" : FileManager.default.displayName(atPath: editorPath))
                             .foregroundStyle(AtlasColor.muted)
@@ -49,13 +49,13 @@ private struct GeneralSettings: View {
                     }
                 }
             } footer: {
-                Text("Atlas edits SKILL.md itself too. Choose Edit in a skill’s instructions.")
+                Text("To edit SKILL.md in Atlas, open the skill’s instructions and choose Edit.")
                     .foregroundStyle(AtlasColor.muted)
             }
             Section("Privacy") {
                 Text("""
-                    Atlas works on this Mac. It has no account and sends no analytics. It goes online only \
-                    when you search or install from Discover, and it reads agent history only when you scan Activity.
+                    Your library stays on this Mac unless you choose to sync personal skills through iCloud. \
+                    Atlas reads agent history when you ask for a scan. No account is required, and Atlas sends no analytics.
                     """)
                 .foregroundStyle(AtlasColor.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -89,7 +89,7 @@ private struct AgentSettingsView: View {
             } header: {
                 Text("Supported Agents")
             } footer: {
-                Text("Installed means Atlas found the agent’s settings folder or app. Agent settings and project trust still decide which skills an agent loads.")
+                Text("Atlas marks an agent as installed when it finds the app or its settings folder. Which skills it loads depends on its settings and whether it trusts the project.")
                     .foregroundStyle(AtlasColor.muted)
             }
 
@@ -110,7 +110,7 @@ private struct AgentSettingsView: View {
                         VStack(alignment: .leading) {
                             Text(agent.name)
                             Text(agent.globalDirectories.joined(separator: ", "))
-                                .font(AtlasFont.metadata).foregroundStyle(AtlasColor.muted)
+                                .font(AtlasFont.mono).foregroundStyle(AtlasColor.muted)
                         }
                         Spacer()
                         Button("Remove") {
@@ -150,7 +150,7 @@ private struct AgentSettingsView: View {
     private func customDirectoryRow(_ directory: CustomDirectory) -> some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
-                Text((directory.path as NSString).abbreviatingWithTildeInPath).font(AtlasFont.metadata)
+                Text((directory.path as NSString).abbreviatingWithTildeInPath).font(AtlasFont.mono)
                 Text(directory.agents.compactMap { Agent(rawValue: $0)?.name }.joined(separator: ", "))
                     .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
             }
@@ -214,7 +214,7 @@ private struct AgentStatusRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            AgentLogo(agent: status.definition.agent, size: 16)
+            AgentLogo(agent: status.definition.agent)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(status.definition.name)
@@ -226,7 +226,7 @@ private struct AgentStatusRow: View {
                     }
                 }
                 Text((status.personalInstall.path as NSString).abbreviatingWithTildeInPath)
-                    .font(AtlasFont.metadata).foregroundStyle(AtlasColor.muted)
+                    .font(AtlasFont.mono).foregroundStyle(AtlasColor.muted)
                     .textSelection(.enabled)
             }
             Spacer()

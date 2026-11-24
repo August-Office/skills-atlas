@@ -77,24 +77,30 @@ public struct UpdateChecker: Sendable {
 
     public init(client: GitHubClient) { self.client = client }
 
-    public func check(_ candidates: [UpdateCandidate]) async -> [UpdateStatus] {
+    public func check(
+        _ candidates: [UpdateCandidate],
+        didCheck: @Sendable ([UpdateStatus]) async -> Void = { _ in }
+    ) async -> [UpdateStatus] {
         let groups = Dictionary(grouping: candidates) { "\($0.reference.owner)/\($0.reference.repo)@\($0.reference.ref ?? "")".lowercased() }
         var results: [String: UpdateStatus] = [:]
         var stop: String?
         for key in groups.keys.sorted() {
             let members = groups[key]!
+            let batch: [UpdateStatus]
             if let stop {
-                for member in members { results[member.id] = failed(member, stop) }
-                continue
+                batch = members.map { failed($0, stop) }
+            } else {
+                do {
+                    let tree = try await client.tree(members[0].reference)
+                    batch = members.map { status($0, tree: tree) }
+                } catch {
+                    let message = error.localizedDescription
+                    if error is GitHubRateLimitError { stop = message }
+                    batch = members.map { failed($0, message) }
+                }
             }
-            do {
-                let tree = try await client.tree(members[0].reference)
-                for member in members { results[member.id] = status(member, tree: tree) }
-            } catch {
-                let message = error.localizedDescription
-                if error is GitHubRateLimitError { stop = message }
-                for member in members { results[member.id] = failed(member, message) }
-            }
+            for result in batch { results[result.id] = result }
+            await didCheck(batch)
         }
         return candidates.compactMap { results[$0.id] }
     }
@@ -165,6 +171,7 @@ extension Library {
     /// Copies Atlas can check for updates: those with a GitHub provenance in their receipt, legacy
     /// receipts from skills.sh or GitHub links, and copies the `skills` CLI installed from GitHub.
     public func updateCandidates(in skills: [Skill], project: URL? = nil) -> [UpdateCandidate] {
+        let history = try? loadHistory()
         let locks = skillsCLIEntries(project: project)
         let locksByFolder = Dictionary(locks.map { ($0.folder.resolvingSymlinksInPath().standardizedFileURL.path, $0) },
                                        uniquingKeysWith: { _, project in project })
@@ -173,7 +180,7 @@ extension Library {
         for location in skills.flatMap(\.locations) where [.personal, .project].contains(location.scope) {
             let resolved = location.resolvedFolder.standardizedFileURL.path
             guard !location.linked, seenFolders.insert(resolved).inserted else { continue }
-            let receipt = receipt(for: location)
+            let receipt = receipt(for: location, history: history)
             if let reference = receipt?.provenance?.github {
                 candidates.append(UpdateCandidate(location: location, reference: reference, pathKnown: receipt?.provenance?.path != nil,
                                                   recordedTree: receipt?.provenance?.tree, installedFingerprint: receipt?.fingerprint,

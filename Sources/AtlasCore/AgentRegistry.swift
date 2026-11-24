@@ -144,6 +144,7 @@ public final class AgentRegistry: @unchecked Sendable {
     private let lock = NSLock()
     private var custom: [AgentDefinition] = []
     private var directories: [CustomDirectory] = []
+    private var positions = Dictionary(uniqueKeysWithValues: builtIn.enumerated().map { ($1.id, $0) })
 
     /// Use `.shared` in the app. Tests make their own so settings don't leak between them.
     public init() {}
@@ -153,17 +154,27 @@ public final class AgentRegistry: @unchecked Sendable {
 
     public var all: [AgentDefinition] { lock.withLock { Self.builtIn + custom } }
     var order: [String: Int] {
-        Dictionary(uniqueKeysWithValues: all.enumerated().map { ($1.id, $0) })
+        lock.withLock { positions }
     }
 
-    public func definition(_ id: String) -> AgentDefinition? { all.first { $0.id == id } }
+    public func definition(_ id: String) -> AgentDefinition? {
+        lock.withLock {
+            guard let index = positions[id] else { return nil }
+            let count = Self.builtIn.count
+            return index < count ? Self.builtIn[index] : custom[index - count]
+        }
+    }
 
     /// Replaces the custom agents. Identifiers that clash with built-in agents are ignored.
     public func setCustomAgents(_ definitions: [AgentDefinition]) {
         let reserved = Set(Self.builtIn.map(\.id))
         var seen = Set<String>()
         let accepted = definitions.filter { !reserved.contains($0.id) && seen.insert($0.id).inserted }
-        lock.withLock { custom = accepted }
+        let positions = Dictionary(uniqueKeysWithValues: (Self.builtIn + accepted).enumerated().map { ($1.id, $0) })
+        lock.withLock {
+            custom = accepted
+            self.positions = positions
+        }
     }
 
     public var customAgents: [AgentDefinition] { lock.withLock { custom } }

@@ -4,6 +4,7 @@ import SwiftUI
 
 struct HomeDashboard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("showHomeActivity") private var showActivity = false
     let model: LibraryModel
     let browseLibrary: () -> Void
     let discover: () -> Void
@@ -19,7 +20,8 @@ struct HomeDashboard: View {
     private struct SkillEntry: Identifiable {
         let skill: Skill
         let date: Date
-        let detail: String
+        /// Nil when the group title already says what happened ("Recently Opened").
+        let detail: String?
         var id: String { skill.id }
     }
 
@@ -27,116 +29,83 @@ struct HomeDashboard: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("Home")
-                        .font(AtlasFont.title)
-                        .tracking(-0.7)
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    Button(action: browseLibrary) {
-                        HStack(spacing: 6) {
-                            Text("Browse Library")
-                            Image(systemName: "arrow.right").accessibilityHidden(true)
-                        }
+            VStack(alignment: .leading, spacing: AtlasSpace.xl) {
+                Text("Your skill library")
+                    .atlasTitle()
+                    .accessibilityAddTraits(.isHeader)
+
+                if !model.hasLoaded {
+                    ProgressView("Looking for skills on this Mac…")
+                        .controlSize(.small)
+                } else if skills.isEmpty {
+                    ContentUnavailableView {
+                        Label("Find your first skill", systemImage: "square.grid.2x2")
+                    } description: {
+                        Text("Skills give your coding agents instructions for specific tasks. Browse the directory or install a skill you already have.")
+                    } actions: {
+                        Button("Discover Skills", action: discover)
+                            .buttonStyle(AtlasButtonStyle(prominent: true))
+                        Button("Install from Folder…", action: model.chooseImport)
+                            .buttonStyle(AtlasButtonStyle())
                     }
-                    .buttonStyle(AtlasButtonStyle())
-                    Button(action: discover) {
-                        Label("Discover Skills", systemImage: "globe")
+                    .frame(maxWidth: .infinity, minHeight: 260)
+                } else {
+                    librarySummary
+                    recents
+                    DisclosureGroup("Skill activity", isExpanded: $showActivity) {
+                        usage.padding(.top, AtlasSpace.m)
+                    }
+                    .font(AtlasFont.label)
+                }
+                if model.iCloudEnabled {
+                    Button(action: openICloud) {
+                        Label(iCloudStatus, systemImage: "icloud")
                     }
                     .buttonStyle(AtlasButtonStyle())
                 }
-                metrics
-                usage
-                recents
             }
-            .frame(maxWidth: 1050)
-            .padding(28)
+            .frame(maxWidth: 1050, alignment: .leading)
+            .padding(AtlasSpace.page)
             .frame(maxWidth: .infinity)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: model.reports.isEmpty)
         }
         .background(AtlasColor.canvas)
     }
 
-    private var metrics: some View {
-        let callCount = model.reports.values.reduce(0) { $0 + $1.totalCalls }
-        return AtlasCard(fill: AtlasColor.inset) {
-            HStack(spacing: 0) {
-                metric("Skills on This Mac", icon: "square.grid.2x2", count: model.hasLoaded ? skills.count : nil,
-                       detail: model.hasLoaded ? "In your library" : "Scanning library…", action: browseLibrary)
-                metricDivider
-                metric("Skill Calls", icon: "chart.bar", count: model.reports.isEmpty ? nil : callCount,
-                       detail: model.reports.isEmpty ? "Awaiting scan" : "In scanned history")
-                metricDivider
-                metric("Shared in iCloud", icon: "icloud", count: model.iCloudError == nil ? model.iCloudReport?.count : nil,
-                       detail: iCloudStatus, action: openICloud)
+    private var librarySummary: some View {
+        AtlasCard(fill: AtlasColor.inset) {
+            // Heading and sentence read as one unit; the actions sit apart from them.
+            VStack(alignment: .leading, spacing: AtlasSpace.l + AtlasSpace.xs) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(skills.count.formatted()) \(skills.count == 1 ? "skill" : "skills") on this Mac")
+                        .atlasHeading()
+                        .contentTransition(.numericText())
+                        .accessibilityAddTraits(.isHeader)
+                    Text("Open a skill to read its instructions and see which agents can use it.")
+                        .foregroundStyle(AtlasColor.muted)
+                }
+                HStack(spacing: AtlasSpace.s) {
+                    Button("Browse Library", action: browseLibrary)
+                        .buttonStyle(AtlasButtonStyle(prominent: true))
+                    Button("Discover Skills", action: discover)
+                        .buttonStyle(AtlasButtonStyle())
+                }
             }
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityElement(children: .contain)
+            .padding(AtlasSpace.xl)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-    }
-
-    private var metricDivider: some View {
-        Rectangle().fill(AtlasColor.border).frame(width: 1).accessibilityHidden(true)
     }
 
     private var iCloudStatus: String {
-        if !model.iCloudEnabled { return "Sync is off" }
-        if model.iCloudError != nil || model.iCloudReport?.issues.isEmpty == false { return "Check iCloud Sync" }
-        if model.iCloudReport == nil { return "Checking iCloud Drive…" }
-        return "Across your Macs"
-    }
-
-    @ViewBuilder
-    private func metric(_ title: String, icon: String, count: Int?, detail: String, action: (() -> Void)? = nil) -> some View {
-        let content = metricContent(title, icon: icon, count: count, detail: detail, showsChevron: action != nil)
-        if let action {
-            Button(action: action) { content }
-                .buttonStyle(MetricButtonStyle())
-        } else {
-            content
-        }
-    }
-
-    private func metricContent(_ title: String, icon: String, count: Int?, detail: String, showsChevron: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label {
-                Text(title)
-            } icon: {
-                Image(systemName: icon)
-                    .frame(width: 16)
-                    .foregroundStyle(AtlasColor.muted)
-                    .accessibilityHidden(true)
-            }
-            .font(AtlasFont.label)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .trailing) {
-                if showsChevron {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(AtlasColor.muted)
-                        .accessibilityHidden(true)
-                }
-            }
-            Text(count.map { $0.formatted() } ?? "—")
-                .font(AtlasFont.title)
-                .monospacedDigit()
-                .contentTransition(reduceMotion ? .opacity : .numericText())
-                .animation(.easeOut(duration: 0.15), value: count)
-                .accessibilityHidden(count == nil)
-            Text(detail)
-                .font(AtlasFont.caption)
-                .foregroundStyle(AtlasColor.muted)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .padding(16)
-        .accessibilityElement(children: .combine)
+        if model.iCloudError != nil || model.iCloudReport?.issues.isEmpty == false { return "Review iCloud Sync" }
+        guard let report = model.iCloudReport else { return "Checking iCloud Drive…" }
+        return "\(report.count) \(report.count == 1 ? "copy" : "copies") shared in iCloud"
     }
 
     private var usage: some View {
         DetailGroup(title: "Skill Usage", icon: "chart.bar.xaxis") {
             if model.reports.isEmpty {
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: AtlasSpace.xs) {
                     Text("Last 14 Days").font(AtlasFont.label).accessibilityAddTraits(.isHeader)
                     emptyText("Scan local agent history to see daily skill calls and your most-used skills.")
                 }
@@ -144,7 +113,7 @@ struct HomeDashboard: View {
             } else {
                 HStack(spacing: 12) {
                     ForEach(ActivityScanControls.sources.filter { model.reports[$0] != nil }) { agent in
-                        AgentLabel(agent: agent, logoSize: 12)
+                        AgentLabel(agent: agent)
                     }
                 }
                 .font(AtlasFont.caption)
@@ -237,7 +206,7 @@ struct HomeDashboard: View {
 
     private var recents: some View {
         let opened = skills.compactMap { skill in
-            model.recentlyOpened[skill.id].map { SkillEntry(skill: skill, date: $0, detail: "Opened") }
+            model.recentlyOpened[skill.id].map { SkillEntry(skill: skill, date: $0, detail: nil) }
         }
         let changed = skills.compactMap { skill -> SkillEntry? in
             let locations = skill.locations.filter { $0.scope != .cache }
@@ -248,28 +217,19 @@ struct HomeDashboard: View {
             }
             return edited.map { SkillEntry(skill: skill, date: $0, detail: "Instructions changed") }
         }
-        let openedGroup = recentGroup("Recently Opened", icon: "clock", entries: opened, empty: "Skills you open will appear here.")
-        let changedGroup = recentGroup("Recent Changes", icon: "clock.arrow.circlepath", entries: changed, empty: "New installs and instruction changes will appear here.")
-
-        return ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 12) {
-                openedGroup.frame(minWidth: 260)
-                changedGroup.frame(minWidth: 260)
+        return VStack(alignment: .leading, spacing: AtlasSpace.xl) {
+            if !opened.isEmpty {
+                recentGroup("Recently Opened", icon: "clock", entries: opened)
             }
-            VStack(spacing: 12) {
-                openedGroup
-                changedGroup
+            if !changed.isEmpty {
+                recentGroup("Recent Changes", icon: "clock.arrow.circlepath", entries: changed)
             }
         }
     }
 
-    private func recentGroup(_ title: String, icon: String, entries: [SkillEntry], empty: String) -> some View {
+    private func recentGroup(_ title: String, icon: String, entries: [SkillEntry]) -> some View {
         DetailGroup(title: title, icon: icon) {
-            if entries.isEmpty {
-                emptyText(model.hasLoaded ? empty : "Scanning library…")
-            } else {
-                entryRows(Array(entries.sorted(by: newestFirst).prefix(5)))
-            }
+            entryRows(Array(entries.sorted(by: newestFirst).prefix(4)))
         }
     }
 
@@ -285,12 +245,15 @@ struct HomeDashboard: View {
                     openSkill(entry.id)
                 } label: {
                     HStack(spacing: 8) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(entry.skill.manifest.name).font(AtlasFont.rowTitle).lineLimit(1)
-                            Text(entry.detail)
-                                .font(AtlasFont.caption)
-                                .foregroundStyle(AtlasColor.muted)
-                                .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(entry.skill.displayName).font(AtlasFont.rowTitle).lineLimit(1)
+                            let detail = [entry.skill.author?.byline, entry.detail].compactMap { $0 }
+                            if !detail.isEmpty {
+                                Text(detail.joined(separator: " · "))
+                                    .font(AtlasFont.caption)
+                                    .foregroundStyle(AtlasColor.muted)
+                                    .lineLimit(1)
+                            }
                         }
                         Spacer(minLength: 2)
                         Text(entry.date, format: .relative(presentation: .named))
@@ -299,15 +262,15 @@ struct HomeDashboard: View {
                             .fixedSize()
                             .help(entry.date.formatted(date: .abbreviated, time: .shortened))
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .semibold))
+                            .font(AtlasIcon.chevron)
                             .foregroundStyle(AtlasColor.muted)
                             .accessibilityHidden(true)
                     }
-                    .padding(.vertical, 7)
+                    .padding(.vertical, AtlasSpace.s)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(AtlasRowButtonStyle())
-                .help("Open \(entry.skill.manifest.name)")
+                .help("Open \(entry.skill.displayName)")
             }
         }
     }
@@ -316,26 +279,5 @@ struct HomeDashboard: View {
         Text(text)
             .foregroundStyle(AtlasColor.muted)
             .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-/// Whole-card hit target for dashboard metrics. Hover tints the card; no motion, it's a click target.
-private struct MetricButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        MetricCard(configuration: configuration)
-    }
-
-    private struct MetricCard: View {
-        @Environment(\.isFocused) private var focused
-        @State private var hovered = false
-        let configuration: Configuration
-
-        var body: some View {
-            configuration.label
-                .contentShape(Rectangle())
-                .background(configuration.isPressed ? AtlasColor.selected : (hovered ? AtlasColor.fill : .clear))
-                .overlay(Rectangle().strokeBorder(focused ? AtlasColor.focus : .clear))
-                .onHover { hovered = $0 }
-        }
     }
 }

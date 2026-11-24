@@ -2,27 +2,21 @@
 
 # Skills Atlas
 
-Skills Atlas is a native Mac app for the skills your coding agents read. It finds every `SKILL.md`
-on your Mac, shows which agents load each copy, and tells you when copies have drifted apart.
+Skills Atlas shows which coding agents can read a skill on your Mac. Search for a skill, open its
+`SKILL.md`, and compare the copies in your agent and project folders.
 
-It's free and open source under the [MIT License](LICENSE). It runs locally, has no account and no
-telemetry.
+Atlas runs locally on macOS. It's free under the [MIT License](LICENSE) and has no accounts or telemetry.
 
 ## Features
 
-- **One library for every agent.** Atlas reads the skill folders of 21 agents, including Claude Code,
-  Codex, Cursor, Gemini CLI, GitHub Copilot and OpenCode. See [supported agents](docs/AGENTS.md).
-- **Copies and versions.** Open a skill to see each folder it's in, which agents read that folder, and
-  whether the copies differ. **Multiple versions** lists skills whose packages differ anywhere,
-  including supporting files.
-- **Transparent installs.** Install from a folder or from [Skills.sh](https://skills.sh). The review
-  lists every file, flags hidden and executable files, and Atlas refuses to install if the folder
-  changed after you reviewed it.
-- **Safe removal.** Removed copies go to the Trash. Removing a linked copy moves the link, not its target.
-- **iCloud sync.** Keep personal skills in step across your Macs through iCloud Drive.
-- **Activity.** Count which models called a skill, from local Claude Code and Gemini CLI history,
-  only when you ask.
-- **Live.** Atlas watches skill folders and rescans when they change.
+- Browse the skill folders of 21 [supported agents](docs/AGENTS.md), including Claude Code, Codex,
+  Cursor, Gemini CLI, GitHub Copilot and OpenCode. The library refreshes when those folders change.
+- Open **Multiple versions** to find copies that differ, even if only a supporting file changed.
+- Review the files before installing a skill from a folder or [Skills.sh](https://skills.sh).
+  Atlas flags hidden and executable files and asks for another review if the folder changes.
+- Send individual copies to the Trash. For a symlink, Atlas moves the link and leaves its target in place.
+- Sync personal skills between Macs through iCloud Drive.
+- Scan local agent history to see which skills and models appear in your sessions.
 
 ## Install
 
@@ -47,10 +41,10 @@ updates automatically, and **Skills Atlas → Check for Updates…** checks on d
 
 ## Privacy
 
-Atlas reads skill folders and agent settings on your Mac and keeps its own state in
-`~/Library/Application Support/Skills Atlas`. It connects to the network only when you search or
-download in Discover (Skills.sh), and to check for updates if you allow it. Activity scans read local
-transcripts on request and never leave your Mac. Nothing is uploaded. See [docs/PRIVACY.md](docs/PRIVACY.md).
+Atlas reads skill folders and agent settings on your Mac. Activity scans run locally when you ask.
+You can keep the results between launches. Discover sends searches to Skills.sh, remote installs
+contact the source you choose, and iCloud sync uses your Apple Account. See [Privacy](docs/PRIVACY.md)
+for storage and update settings.
 
 ## Documentation
 

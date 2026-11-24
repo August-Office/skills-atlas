@@ -29,16 +29,12 @@ struct SkillEditorView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Edit \(request.location.manifest.name)").font(AtlasFont.section)
                     Text((document.file.path as NSString).abbreviatingWithTildeInPath)
-                        .font(AtlasFont.metadata).foregroundStyle(AtlasColor.muted)
+                        .font(AtlasFont.mono).foregroundStyle(AtlasColor.muted)
                 }
                 Spacer()
-                Picker("View", selection: $showPreview) {
-                    Text("Source").tag(false)
-                    Text("Preview").tag(true)
+                AtlasSegmentedControl(title: "View", options: [false, true], selection: $showPreview) {
+                    $0 ? "Preview" : "Source"
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
             }
             .padding(16)
             AtlasDivider()
@@ -147,7 +143,7 @@ struct NewSkillSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("New Skill").font(AtlasFont.heading).accessibilityAddTraits(.isHeader)
+            Text("New Skill").atlasHeading().accessibilityAddTraits(.isHeader)
             Form {
                 TextField("Name", text: $name, prompt: Text("lowercase-with-hyphens"))
                 TextField("Description", text: $summary, prompt: Text("What it does and when to use it"), axis: .vertical)
@@ -181,7 +177,7 @@ struct NewSkillSheet: View {
             .buttonStyle(AtlasButtonStyle())
         }
         .font(AtlasFont.body)
-        .padding(22)
+        .padding(AtlasSpace.sheet)
         .frame(width: 480)
         .background(AtlasColor.canvas)
     }

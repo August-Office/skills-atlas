@@ -111,7 +111,15 @@ struct UpdateTests {
     func status(_ client: GitHubClient) async throws -> UpdateStatus {
         let candidates = await home.library.updateCandidates(in: home.library.scan().skills)
         #expect(candidates.count == 1)
-        return try #require(await UpdateChecker(client: client).check(candidates).first)
+        let results = await confirmation("Reports each checked copy", expectedCount: candidates.count) { reported in
+            await UpdateChecker(client: client).check(candidates) { batch in
+                for entry in batch {
+                    #expect(candidates.contains { $0.id == entry.id })
+                    reported()
+                }
+            }
+        }
+        return try #require(results.first)
     }
 
     @Test func updatesAnUnmodifiedCopyAfterReviewAndKeepsABackup() async throws {

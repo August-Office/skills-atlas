@@ -67,7 +67,7 @@ public enum ActivityInsights {
         let active = skill.locations.filter { $0.scope != .cache }
         if !active.isEmpty, active.allSatisfy({ [.unknown, .disabled].contains($0.availability) }) {
             let message = active.allSatisfy { $0.availability == .disabled }
-                ? "Installed, but every copy is in a plugin that is turned off."
+                ? "Installed, but every copy is turned off in its agent’s settings."
                 : "Installed, but Atlas can’t confirm that any agent loads it."
             result.append(ActivityInsight(.availabilityUnconfirmed, id, message))
         }

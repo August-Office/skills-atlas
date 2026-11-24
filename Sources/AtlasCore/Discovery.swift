@@ -123,6 +123,7 @@ struct Discovery {
             )
         }
         roots += claudePlugins(project: project)
+        roots += geminiExtensions(project: project)
         if includePluginCache { roots += codexCache() }
         return roots
     }
@@ -132,16 +133,21 @@ struct Discovery {
         urls += [
             claudeHome.appending(path: "plugins/installed_plugins.json"),
             claudeHome.appending(path: "settings.json"),
+            geminiHome.appending(path: "extensions"),
+            geminiHome.appending(path: "settings.json"),
             globalSkillLock
         ]
         if let project {
             urls += [
                 project.appending(path: ".claude/settings.json"),
                 project.appending(path: ".claude/settings.local.json"),
+                project.appending(path: ".gemini/settings.json"),
                 project.appending(path: "skills-lock.json")
             ]
         }
-        if includePluginCache { urls.append(codexHome.appending(path: "plugins/cache")) }
+        if includePluginCache {
+            urls += [codexHome.appending(path: "plugins/cache"), codexHome.appending(path: "config.toml")]
+        }
         return urls
     }
 
@@ -245,15 +251,82 @@ struct Discovery {
     }
 
     private func codexCache() -> [SkillRoot] {
-        children(codexHome.appending(path: "plugins/cache")).flatMap { market in
+        let config = CodexConfig(file: codexHome.appending(path: "config.toml"))
+        let rules = config?.skillRules()
+        return children(codexHome.appending(path: "plugins/cache")).flatMap { market in
             children(market).flatMap { plugin in
-                children(plugin).map { version in
-                    SkillRoot(
+                let identifier = "\(plugin.lastPathComponent)@\(market.lastPathComponent)"
+                let active = CodexConfig.activeVersion(in: plugin)
+                return children(plugin).map { version in
+                    var root = SkillRoot(
                         url: version.appending(path: "skills"), agents: [.codex], scope: .cache, depth: 4,
-                        origin: "\(plugin.lastPathComponent)@\(market.lastPathComponent) · \(version.lastPathComponent)"
+                        origin: "\(identifier) · \(version.lastPathComponent)"
                     )
+                    // Only the version Codex loads is enabled or disabled; the rest stay cached.
+                    if version.lastPathComponent == active, let state = config?.pluginState(identifier) {
+                        root.availability = state
+                        root.skillSwitches = rules.map { .codex(namespace: codexPluginName(version), rules: $0) } ?? .unreadable
+                    }
+                    return root
                 }
             }
+        }
+    }
+
+    /// The plugin manifest name Codex puts before a plugin's skill names.
+    private func codexPluginName(_ version: URL) -> String? {
+        struct Manifest: Decodable { let name: String }
+        guard let data = readSmallFile(version.appending(path: ".codex-plugin/plugin.json"), limit: 1 << 20),
+              let name = (try? JSONDecoder().decode(Manifest.self, from: data))?.name, !name.isEmpty
+        else { return nil }
+        return name
+    }
+
+    /// Skills inside Gemini CLI extensions, with each extension's enabled state for the folder Gemini
+    /// would run in: the project, or the home folder (Gemini's user scope) without one.
+    private func geminiExtensions(project: URL?) -> [SkillRoot] {
+        let folder = geminiHome.appending(path: "extensions")
+        let enablement = GeminiEnablement(file: folder.appending(path: "extension-enablement.json"))
+        var settingsFiles = [geminiHome.appending(path: "settings.json")]
+        if let project { settingsFiles.append(project.appending(path: ".gemini/settings.json")) }
+        let settings = GeminiSettings.verdict(files: settingsFiles)
+        let scopes = project.map { [$0.path, $0.resolvingSymlinksInPath().path] } ?? [geminiHome.deletingLastPathComponent().path]
+
+        return children(folder).compactMap { directory -> SkillRoot? in
+            guard !directory.lastPathComponent.hasSuffix(".lock"),
+                  (try? directory.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            else { return nil }
+            var location = directory
+            if let data = readSmallFile(directory.appending(path: ".gemini-extension-install.json"), limit: 1 << 20),
+               let metadata = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+               metadata["type"] as? String == "link" {
+                guard let source = metadata["source"] as? String, source.hasPrefix("/") else { return nil }
+                location = URL(fileURLWithPath: source, isDirectory: true)
+            }
+            guard let data = readSmallFile(location.appending(path: "gemini-extension.json"), limit: 1 << 20),
+                  let config = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let name = config["name"] as? String, !name.isEmpty
+            else { return nil }
+
+            var availability: SkillAvailability = .unknown
+            var switches: SkillSwitches?
+            let states = Set(scopes.map { enablement?.isEnabled(name, in: $0) })
+            if states == [false] {
+                availability = .disabled
+            } else if states == [true] {
+                switch settings {
+                case .disabled: availability = .disabled
+                case .unknown: availability = .unknown
+                case .allowed(let disabled):
+                    availability = .enabled
+                    if !disabled.isEmpty { switches = .gemini(disabled: disabled) }
+                }
+            }
+            return SkillRoot(
+                url: location.appending(path: "skills", directoryHint: .isDirectory).standardizedFileURL,
+                agents: [.gemini], reach: [.gemini: AgentReach(depth: 1, readsRootManifest: true)],
+                scope: .plugin, depth: 1, origin: name, availability: availability, skillSwitches: switches
+            )
         }
     }
 

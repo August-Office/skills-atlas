@@ -83,6 +83,23 @@ struct LibraryTests {
         #expect(rescanned.skills.first?.firstSeen == skill.firstSeen)
     }
 
+    @Test(arguments: [
+        ("author: Ada", "**By Another Name**", "Ada"),
+        ("metadata:\n  author: { name: Ada }", "", "Ada"),
+        ("authors: [Ada, {name: Grace}]", "", "Ada, Grace"),
+        ("", "# Example\n\n**By Josh Puckett**\n\nInstructions.", "Josh Puckett"),
+        ("", "By [Studio](https://example.org)", "Studio"),
+        ("", "# Example\n\nAuthor: @studio", "@studio"),
+        ("", "**By default, use the current folder.**", nil),
+        ("", "Read the example.\n\nAuthor: Example User", nil),
+        ("author: { url: https://example.org }", "", nil),
+    ] as [(String, String, String?)])
+    func readsExplicitAuthorCredits(_ fields: String, _ body: String, _ expected: String?) throws {
+        let text = "---\nname: example\ndescription: Example skill\n\(fields)\n---\n\(body)"
+        let manifest = try SkillManifest.read(Data(text.utf8), fallback: "example")
+        #expect(manifest.author == expected)
+    }
+
     @Test func copiesPackageAndKeepsReceiptWithoutReplacingDestination() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }

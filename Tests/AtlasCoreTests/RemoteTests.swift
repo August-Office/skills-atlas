@@ -59,7 +59,9 @@ struct GitHubSourceTests {
         #expect(pdf.provenanceKey == "github.com/octo/skills")
         #expect(pdf.provenance.path == "skills/pdf")
         #expect(pdf.provenance.tree?.count == 40)
-        #expect(listing.skills.first { $0.name == "docx" }?.compatibility == nil)
+        let docx = try #require(listing.skills.first { $0.name == "docx" })
+        #expect(docx.compatibility == nil)
+        #expect(docx.author == nil)
         let rateLimit = await client.rateLimit
         #expect(rateLimit?.limit == 60)
         #expect(rateLimit?.remaining == 59)

@@ -7,12 +7,18 @@ enum AtlasFont {
     static let detail = sans(14)
     static let caption = sans(12, relativeTo: .caption)
     static let label = sans(13, weight: .medium)
-    static let rowTitle = sans(13, weight: .semibold)
+    /// Medium, not semibold: lists stack dozens of titles, and ink against muted captions already
+    /// carries the hierarchy. Semibold is kept for section and page headings.
+    static let rowTitle = sans(13, weight: .medium)
     static let section = sans(14, weight: .semibold, relativeTo: .headline)
     static let heading = sans(22, weight: .semibold, relativeTo: .title2)
     static let title = sans(27, weight: .semibold, relativeTo: .title)
-    static let code = mono(13, relativeTo: .body)
-    static let metadata = mono(11, relativeTo: .caption)
+    /// Source, Markdown and diffs: the only places where a fixed-width face earns its keep.
+    static let code = monoFace(13, relativeTo: .body)
+    /// File paths, identifiers, hashes and `file:line` references.
+    static let mono = monoFace(12, relativeTo: .caption)
+    /// Counts, dates, sizes and badges: plain Geist reads faster than mono at this size.
+    static let metadata = sans(12, relativeTo: .caption)
 
     private enum Weight: String {
         case regular = "Regular"
@@ -36,10 +42,48 @@ enum AtlasFont {
         return .custom("Geist-\(weight.rawValue)", size: size, relativeTo: style)
     }
 
-    private static func mono(_ size: CGFloat, relativeTo style: Font.TextStyle) -> Font {
+    private static func monoFace(_ size: CGFloat, relativeTo style: Font.TextStyle) -> Font {
         _ = registered
         return .custom("GeistMono-Regular", size: size, relativeTo: style)
     }
+}
+
+/// Display text needs tighter tracking than Geist's text-size default to read as one shape.
+extension View {
+    func atlasTitle() -> some View { font(AtlasFont.title).tracking(-0.5) }
+    func atlasHeading() -> some View { font(AtlasFont.heading).tracking(-0.3) }
+}
+
+/// The 4 pt grid every padding and stack gap snaps to.
+enum AtlasSpace {
+    static let hairline: CGFloat = 2
+    static let xs: CGFloat = 4
+    static let s: CGFloat = 8
+    static let m: CGFloat = 12
+    static let l: CGFloat = 16
+    static let xl: CGFloat = 24
+    /// Outer gutter of full-width pages (Home, Activity, Health, Updates, Discover).
+    static let page: CGFloat = 32
+    /// Outer gutter of sheets.
+    static let sheet: CGFloat = 24
+}
+
+/// SF Symbol sizes that aren't tied to a text style. One chevron weight across the app.
+enum AtlasIcon {
+    /// Disclosure and section chevrons.
+    static let disclosure = Font.system(size: 10, weight: .semibold)
+    /// Trailing "go to" chevrons on navigable rows.
+    static let chevron = Font.system(size: 11, weight: .semibold)
+}
+
+/// Hover fades in quickly and out slowly, like the system's own list highlight.
+/// Color-only, so it stays on with Reduce Motion.
+enum AtlasMotion {
+    static func hover(_ hovered: Bool) -> Animation { .easeOut(duration: hovered ? 0.08 : 0.2) }
+    static let press = Animation.easeOut(duration: 0.12)
+    /// Moving selection indicators: fast, no overshoot. Fires on every click, so it stays short.
+    static let selection = Animation.spring(duration: 0.2, bounce: 0)
+    static let reducedSelection = Animation.easeOut(duration: 0.12)
 }
 
 enum AtlasColor {
@@ -58,6 +102,18 @@ enum AtlasColor {
             let white = CGFloat(value) / 255
             return NSColor(srgbRed: white, green: white, blue: white, alpha: 1)
         })
+    }
+}
+
+extension View {
+    /// Keeps the arrow pointer over a region of non-editable chrome. `pointerStyle` needs macOS 15;
+    /// on macOS 14 the system default applies.
+    @ViewBuilder func arrowPointer() -> some View {
+        if #available(macOS 15, *) {
+            self.pointerStyle(.default)
+        } else {
+            self
+        }
     }
 }
 
@@ -116,6 +172,7 @@ struct AtlasSearchField: View {
         .frame(minHeight: 34)
         .background(AtlasColor.canvas, in: shape)
         .overlay(shape.strokeBorder(focus.wrappedValue ? AtlasColor.focus : AtlasColor.border).allowsHitTesting(false))
+        .animation(AtlasMotion.press, value: focus.wrappedValue)
     }
 }
 
@@ -143,10 +200,12 @@ struct AtlasButtonStyle: ButtonStyle {
                 .foregroundStyle(prominent ? AtlasColor.canvas : AtlasColor.ink)
                 .padding(.horizontal, 11)
                 .frame(minHeight: 32)
-                .background(fill, in: shape)
+                .background {
+                    shape.fill(fill).animation(AtlasMotion.hover(hovered), value: hovered)
+                }
                 .overlay(shape.strokeBorder(focused ? AtlasColor.focus : (prominent ? .clear : AtlasColor.border)))
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.15)) { button in
-                    button.scaleEffect(isPressed ? 0.96 : 1)
+                .animation(reduceMotion ? nil : AtlasMotion.press) { button in
+                    button.scaleEffect(isPressed ? 0.97 : 1)
                 }
                 .opacity(enabled ? 1 : 0.48)
                 .contentShape(shape)
@@ -162,24 +221,87 @@ struct AtlasButtonStyle: ButtonStyle {
 }
 
 struct AtlasRowButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var enabled
-    @Environment(\.isFocused) private var focused
-    @State private var hovered = false
-
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 6)
-        configuration.label
-            .padding(.horizontal, 8)
-            .frame(minHeight: 34)
-            .background(rowFill(pressed: configuration.isPressed), in: shape)
-            .overlay(shape.strokeBorder(focused ? AtlasColor.focus : .clear).allowsHitTesting(false))
-            .contentShape(shape)
-            .onHover { hovered = $0 }
+        Row(label: configuration.label, pressed: configuration.isPressed)
     }
 
-    private func rowFill(pressed: Bool) -> Color {
-        if enabled && pressed { return AtlasColor.selected }
-        if enabled && hovered { return AtlasColor.fill }
-        return .clear
+    // A view, not state on the style: hover state belongs to each row, not the shared style value.
+    private struct Row: View {
+        @Environment(\.isEnabled) private var enabled
+        @Environment(\.isFocused) private var focused
+        @State private var hovered = false
+        let label: ButtonStyle.Configuration.Label
+        let pressed: Bool
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: 6)
+            label
+                .padding(.horizontal, AtlasSpace.s)
+                .frame(minHeight: 34)
+                .background {
+                    shape.fill(fill).animation(AtlasMotion.hover(hovered), value: hovered)
+                }
+                .overlay(shape.strokeBorder(focused ? AtlasColor.focus : .clear).allowsHitTesting(false))
+                .contentShape(shape)
+                .onHover { hovered = $0 }
+        }
+
+        private var fill: Color {
+            if enabled && pressed { return AtlasColor.selected }
+            if enabled && hovered { return AtlasColor.fill }
+            return .clear
+        }
+    }
+}
+
+/// Atlas's segmented control: a neutral selected pill that slides between options. The system
+/// segmented picker takes the window tint and draws the selection as a heavy dark block.
+struct AtlasSegmentedControl<Value: Hashable>: View {
+    let title: String
+    let options: [Value]
+    @Binding var selection: Value
+    let label: (Value) -> String
+    var help: (Value) -> String? = { _ in nil }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var indicator
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 9)
+        HStack(spacing: 2) {
+            ForEach(options, id: \.self) { option in
+                let selected = selection == option
+                Button { selection = option } label: {
+                    Text(label(option))
+                        .font(AtlasFont.label)
+                        .foregroundStyle(selected ? AtlasColor.ink : AtlasColor.muted)
+                        .lineLimit(1)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 26)
+                        .contentShape(Rectangle())
+                        .background {
+                            if selected {
+                                let pill = RoundedRectangle(cornerRadius: 6)
+                                let fill = pill.fill(AtlasColor.canvas).overlay(pill.strokeBorder(AtlasColor.border))
+                                if reduceMotion {
+                                    fill.transition(.opacity)
+                                } else {
+                                    fill.matchedGeometryEffect(id: "selection", in: indicator)
+                                }
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+                .help(help(option) ?? label(option))
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(AtlasColor.fill, in: shape)
+        .overlay(shape.strokeBorder(AtlasColor.border).allowsHitTesting(false))
+        .animation(reduceMotion ? AtlasMotion.reducedSelection : AtlasMotion.selection, value: selection)
+        .fixedSize()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
     }
 }

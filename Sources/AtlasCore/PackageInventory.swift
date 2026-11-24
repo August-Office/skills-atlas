@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 /// One entry in a skill package. Preview, hashing and installation all read the same inventory,
@@ -74,14 +75,14 @@ enum PackageScanner {
             for name in names.sorted() {
                 let path = relative.isEmpty ? name : relative + "/" + name
                 let url = root.appending(path: path, directoryHint: .notDirectory)
-                guard let attributes = try? manager.attributesOfItem(atPath: url.path) else { continue }
-                let type = attributes[.type] as? FileAttributeType
-                let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
-                let mode = (attributes[.posixPermissions] as? NSNumber)?.intValue ?? 0
-                let kind: PackageEntry.Kind = switch type {
-                case .typeDirectory: .directory
-                case .typeRegular: .file
-                case .typeSymbolicLink: .symlink
+                var info = stat()
+                guard lstat(url.path, &info) == 0 else { continue }
+                let size = info.st_size
+                let mode = info.st_mode
+                let kind: PackageEntry.Kind = switch mode & S_IFMT {
+                case S_IFDIR: .directory
+                case S_IFREG: .file
+                case S_IFLNK: .symlink
                 default: .special
                 }
                 let entry = PackageEntry(
@@ -94,9 +95,9 @@ enum PackageScanner {
                     continue
                 }
                 entries.append(entry)
-                let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-                let inode = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
-                signature.append("\(path)|\(kind.rawValue)|\(size)|\(mode)|\(modified)|\(inode)|\(entry.linkTarget ?? "")")
+                if cache != nil && hashing {
+                    signature.append("\(path)|\(kind.rawValue)|\(size)|\(mode)|\(info.st_mtimespec.tv_sec).\(info.st_mtimespec.tv_nsec)|\(info.st_ctimespec.tv_sec).\(info.st_ctimespec.tv_nsec)|\(info.st_ino)|\(entry.linkTarget ?? "")")
+                }
                 totalBytes += entry.size
                 if entries.count > PackageLimits.maxEntries {
                     limitMessage = "This package has more than \(PackageLimits.maxEntries.formatted()) files and folders."
@@ -155,11 +156,24 @@ enum PackageScanner {
     }
 
     static func contentDigest(_ url: URL) throws -> String {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
+        let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+            throw AtlasError("Atlas couldn’t read the file at \(abbreviate(url.path)).")
+        }
         var hasher = SHA256()
-        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
-            hasher.update(data: chunk)
+        try withUnsafeTemporaryAllocation(byteCount: max(4096, Int(min(info.st_size, 65536))), alignment: 1) { buffer in
+            while true {
+                let count = Darwin.read(fd, buffer.baseAddress, buffer.count)
+                if count == 0 { break }
+                if count < 0 {
+                    if errno == EINTR { continue }
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+                hasher.update(bufferPointer: UnsafeRawBufferPointer(rebasing: buffer[..<count]))
+            }
         }
         return hasher.finalize().hex
     }
@@ -195,8 +209,18 @@ final class FingerprintCache: @unchecked Sendable {
     }
 }
 
+private let hexDigits = Array("0123456789abcdef".utf8)
+
 extension Digest {
-    var hex: String { map { String(format: "%02x", $0) }.joined() }
+    var hex: String {
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(Self.byteCount * 2)
+        for byte in self {
+            bytes.append(hexDigits[Int(byte >> 4)])
+            bytes.append(hexDigits[Int(byte & 15)])
+        }
+        return String(decoding: bytes, as: UTF8.self)
+    }
 }
 
 func abbreviate(_ path: String) -> String {

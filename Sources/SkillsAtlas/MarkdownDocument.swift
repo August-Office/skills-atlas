@@ -30,13 +30,12 @@ struct MarkdownDocument: View {
         case .heading(let level, let text):
             inline(text)
                 .font(level == 1 ? AtlasFont.heading : (level == 2 ? AtlasFont.section : AtlasFont.rowTitle))
-                .tracking(level == 1 ? -0.5 : 0)
                 .padding(.top, level <= 2 ? 10 : 4)
                 .accessibilityAddTraits(.isHeader)
         case .paragraph(let text):
             inline(text).font(AtlasFont.detail).lineSpacing(3)
         case .item(let marker, let text, let depth):
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: AtlasSpace.s) {
                 Text(marker)
                     .font(AtlasFont.detail)
                     .help(marker == "☐" ? "Unchecked task in the instructions" : (marker == "☑" ? "Checked task in the instructions" : ""))

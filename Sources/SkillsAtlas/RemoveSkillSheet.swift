@@ -26,8 +26,7 @@ struct RemoveSkillSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Move Skill Copies to Trash")
-                    .font(AtlasFont.heading)
-                    .tracking(-0.5)
+                    .atlasHeading()
                     .accessibilityAddTraits(.isHeader)
                 Text(request.skill.manifest.name)
                     .foregroundStyle(AtlasColor.muted)
@@ -59,7 +58,7 @@ struct RemoveSkillSheet: View {
             }
             .disabled(removing)
 
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: AtlasSpace.xs) {
                 if chosenCopies.contains(where: \.isICloudCopy) {
                     Label("Shared copies stay in iCloud and on your other Macs.", systemImage: "icloud")
                 }
@@ -93,7 +92,7 @@ struct RemoveSkillSheet: View {
         .font(AtlasFont.body)
         .foregroundStyle(AtlasColor.ink)
         .tint(AtlasColor.ink)
-        .padding(24)
+        .padding(AtlasSpace.sheet)
         .frame(width: 530)
         .background(AtlasColor.canvas)
         .interactiveDismissDisabled(removing)
@@ -113,7 +112,7 @@ struct RemoveSkillSheet: View {
                         Text(copyTitle(copy)).font(AtlasFont.label)
                         let path = (copy.folder.path as NSString).abbreviatingWithTildeInPath
                         Text(path)
-                            .font(AtlasFont.metadata)
+                            .font(AtlasFont.mono)
                             .foregroundStyle(AtlasColor.muted)
                             .lineLimit(1)
                             .truncationMode(.middle)

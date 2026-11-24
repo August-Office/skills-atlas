@@ -167,7 +167,11 @@ extension Library {
 
     /// The Atlas receipt for a copy, when Atlas installed it and the folder is still the same one.
     public func receipt(for location: SkillLocation) -> InstallReceipt? {
-        guard let seen = try? loadHistory().locations[location.id], let installation = seen.installation,
+        receipt(for: location, history: try? loadHistory())
+    }
+
+    func receipt(for location: SkillLocation, history: History?) -> InstallReceipt? {
+        guard let seen = history?.locations[location.id], let installation = seen.installation,
               seen.identity == FileIdentity(location.folder.resolvingSymlinksInPath()) else { return nil }
         return InstallReceipt(installation)
     }

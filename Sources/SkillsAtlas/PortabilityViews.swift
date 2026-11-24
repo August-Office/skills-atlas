@@ -174,7 +174,7 @@ struct PlanReviewSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(plan?.title ?? title).font(AtlasFont.heading)
+            Text(plan?.title ?? title).atlasHeading()
             if choosesDestination && report == nil {
                 HStack {
                     Menu("\(agents.count) \(agents.count == 1 ? "Agent" : "Agents")") {
@@ -217,7 +217,7 @@ struct PlanReviewSheet: View {
             .buttonStyle(AtlasButtonStyle())
         }
         .font(AtlasFont.body)
-        .padding(22)
+        .padding(AtlasSpace.sheet)
         .frame(width: 660, height: 540)
         .background(AtlasColor.canvas)
         .task(id: "\(agents.map(\.rawValue).sorted())\(inProject)") { await makePlan() }
@@ -326,7 +326,7 @@ struct CollectionsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Collections").font(AtlasFont.heading)
+            Text("Collections").atlasHeading()
             HSplitView {
                 VStack(alignment: .leading) {
                     List(collections, selection: $selection) { collection in
@@ -350,7 +350,7 @@ struct CollectionsView: View {
         }
         .buttonStyle(AtlasButtonStyle())
         .font(AtlasFont.body)
-        .padding(22)
+        .padding(AtlasSpace.sheet)
         .frame(width: 760, height: 520)
         .background(AtlasColor.canvas)
         .task { await load() }
@@ -461,7 +461,7 @@ struct AvailabilityMatrixView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Skills Across Projects").font(AtlasFont.heading)
+                Text("Skills Across Projects").atlasHeading()
                 Spacer()
                 Toggle("Only Skills That Differ", isOn: $onlyDifferences).toggleStyle(.checkbox)
             }
@@ -497,7 +497,7 @@ struct AvailabilityMatrixView: View {
         }
         .buttonStyle(AtlasButtonStyle())
         .font(AtlasFont.body)
-        .padding(22)
+        .padding(AtlasSpace.sheet)
         .frame(minWidth: 760, minHeight: 520)
         .background(AtlasColor.canvas)
         .task { matrix = await model.scanAllProjects().availabilityMatrix }
@@ -519,7 +519,7 @@ struct AvailabilityMatrixView: View {
             if present.isEmpty {
                 Text("–").foregroundStyle(AtlasColor.muted)
             } else {
-                AgentStrip(agents: present, size: 11, limit: 3)
+                AgentStrip(agents: present, limit: 3)
                 if outlier { Text("≠").font(AtlasFont.label).help("This copy differs from the others") }
             }
         }

@@ -10,6 +10,13 @@ First public release candidate (0.1.0).
 
 ### Added
 
+- Select several skills (⌘A, ⇧-click, ⌘-click) and press Delete to remove them. In an agent view only that agent’s copies are removed; shared folders stay unless you opt in.
+- Skill dates in Overview, progress during updates, and a review of cached plugin versions before moving them to Trash.
+- Enabled and disabled states for Codex plugins and skills (`config.toml`) and Gemini CLI extensions
+  (`extension-enablement.json` and `settings.json`). Skills inside Gemini extensions now appear in the library.
+- Health lists skills with an update available after you check for updates.
+- `atlas` command-line tool: `list`, `health`, `lock verify`, `lock write` and `export inventory`. See [docs/USAGE.md](docs/USAGE.md#command-line).
+
 - Native macOS 14+ SwiftUI app with a core library (`AtlasCore`) that has no UI.
 - Library of every skill on the Mac, with search, a Home dashboard, a skill inspector and a
   **Multiple versions** view of skills whose copies differ, including supporting files.
@@ -31,6 +38,13 @@ First public release candidate (0.1.0).
 - Documentation: install, usage, privacy, supported agents, contributing, releasing, third-party notices.
 
 ### Changed
+
+- Calmer, more consistent interface: spacing on a 4 pt grid with roomier page margins, medium-weight list titles, tighter display headings, a sidebar selection that slides between rows, hover fades, and one chevron size throughout.
+- Large skill libraries open and refresh faster. Updates reads install history once when listing skills to check.
+
+- Home opens with your library and recent skills. Library Tools groups the activity, update and health views.
+- Skill listings show credited authors when available and label repository owners separately.
+- Clarified the activity, install and update instructions in the app and its guides.
 
 - The bundle identifier is now `io.github.teodorik.SkillsAtlas` (was `com.skillsatlas.local` in
   development builds). Preferences from development builds, such as the chosen project and iCloud

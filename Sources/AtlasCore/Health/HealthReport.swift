@@ -210,7 +210,7 @@ struct HealthAnalyzer: Sendable {
             return ("Missing name or description", first.explanation, first.suggestion)
         case .invalidManifest:
             return count == 1 ? (first.title, first.explanation, first.suggestion)
-                : ("SKILL.md has \(count) problems", "SKILL.md doesn’t follow the Agent Skills specification in \(count) places, so some agents may skip or misread it.", "Open the details and fix each one.")
+                : ("SKILL.md has \(count) problems", "SKILL.md doesn’t follow the Agent Skills format in \(count) places, so some agents may skip or misread it.", "Open the details and fix each one.")
         case .manifestSuggestions:
             return ("SKILL.md suggestions", "\(count) small thing\(count == 1 ? "" : "s") in SKILL.md could be tidied up. Agents still load the skill.", "Open the details if you maintain this skill.")
         case .missingReferencedFile:
@@ -222,7 +222,7 @@ struct HealthAnalyzer: Sendable {
             let critical = findings.count { $0.severity == .critical }
             let warnings = findings.count { $0.severity == .warning }
             let counts = [critical > 0 ? "\(critical) critical" : nil, warnings > 0 ? "\(warnings) warning\(warnings == 1 ? "" : "s")" : nil].compactMap { $0 }.joined(separator: ", ")
-            return ("Review this skill’s files", "Security checks matched patterns that need a careful read (\(counts)). First: \(first.title.lowercased()).", "Open the Security tab and read each finding before you use the skill.")
+            return ("Check this skill before using it", "Some files match patterns that need a careful read (\(counts)). First: \(first.title.lowercased()).", "Open the Security tab and read each finding before you use the skill.")
         default:
             return (first.title, first.explanation, first.suggestion)
         }
@@ -242,24 +242,24 @@ struct HealthAnalyzer: Sendable {
             let confused = seenBy.filter { $0.value.count > 1 }.keys.sorted()
             let scopes = Set(active.map(\.scope.rawValue)).sorted().joined(separator: ", ")
             let explanation = confused.isEmpty
-                ? "\(skill.versionCount) different versions are installed (\(scopes)). No single agent reads more than one of them, so each agent gets a consistent copy."
-                : "\(skill.versionCount) different versions are installed (\(scopes)). \(confused.map(\.name).prefix(4).joined(separator: ", ")) \(confused.count == 1 ? "reads" : "read") more than one, and which copy wins depends on the agent."
+                ? "\(skill.versionCount) versions are installed (\(scopes)). No agent reads more than one, so each agent gets one consistent copy."
+                : "\(skill.versionCount) different versions are installed (\(scopes)). \(confused.map(\.name).prefix(4).joined(separator: ", ")) \(confused.count == 1 ? "reads" : "read") more than one, so the agent decides which version it uses."
             items.append(HealthItem(id: "conflictingVersions|\(skill.id)", kind: .conflictingVersions,
-                                    severity: confused.isEmpty ? .info : .warning, title: "Different versions installed",
+                                    severity: confused.isEmpty ? .info : .warning, title: "Different versions of this skill",
                                     explanation: explanation, suggestion: "Compare the versions and keep the one you want, or remove the others.",
                                     skillIDs: [skill.id], paths: active.map(\.folder.path), findings: []))
         }
         if skill.isCacheOnly {
             items.append(HealthItem(id: "cacheOnly|\(skill.id)", kind: .cacheOnly, severity: .info, title: "Only in a plugin cache",
-                                    explanation: "This skill exists only in a plugin cache. Cached copies may be old or belong to a plugin that’s no longer installed, so no agent may be using it.",
-                                    suggestion: "Install the plugin or a copy of the skill if you want to use it.",
+                                    explanation: "This skill is only in a plugin’s cache. Cached copies may be old, or belong to a plugin you no longer have, so agents may not use it.",
+                                    suggestion: "Install the plugin, or copy the skill into a skills folder, if you want to use it.",
                                     skillIDs: [skill.id], paths: skill.locations.map(\.folder.path), findings: []))
         }
         let unattributed = skill.locations.filter(\.agents.isEmpty)
         if !unattributed.isEmpty {
             items.append(HealthItem(id: "unsupportedConfiguration|unread|\(skill.id)", kind: .unsupportedConfiguration, severity: .warning,
-                                    title: "No agent reads this folder",
-                                    explanation: "This copy is deeper in a skills folder than any agent looks, so no agent will load it.",
+                                    title: "No agent can find this skill",
+                                    explanation: "This copy is nested deeper than agents search, so no agent will load it.",
                                     suggestion: "Move the folder directly into a skills folder.",
                                     skillIDs: [skill.id], paths: unattributed.map(\.folder.path), findings: []))
         }
@@ -269,14 +269,14 @@ struct HealthAnalyzer: Sendable {
         }
         if !reserved.isEmpty {
             items.append(HealthItem(id: "unsupportedConfiguration|reserved|\(skill.id)", kind: .unsupportedConfiguration, severity: .info,
-                                    title: "Name uses a word Claude reserves",
-                                    explanation: "Anthropic’s skill rules reserve “anthropic” and “claude” in skill names. Claude apps and the Claude API reject uploads with these names; Claude Code may still load this copy.",
+                                    title: "Name can’t be uploaded to Claude",
+                                    explanation: "Claude doesn’t allow “anthropic” or “claude” in skill names. Claude apps and the API reject uploads with these names, but Claude Code can still load this copy.",
                                     suggestion: "Rename the skill if you plan to upload it to Claude.",
                                     skillIDs: [skill.id], paths: reserved.map(\.folder.path), findings: []))
         }
         if context.outdatedSkillIDs.contains(skill.id) {
             items.append(HealthItem(id: "outdated|\(skill.id)", kind: .outdated, severity: .info, title: "Update available",
-                                    explanation: "A newer version of this skill is available from its source.",
+                                    explanation: "A newer version of this skill is available from where you got it.",
                                     suggestion: "Review the changes and update.", skillIDs: [skill.id],
                                     paths: active.map(\.folder.path), findings: []))
         }
@@ -295,9 +295,9 @@ struct HealthAnalyzer: Sendable {
             guard folders.count > 1 else { return nil }
             let skillIDs = Array(Set(copies.map(\.skill))).sorted()
             return HealthItem(id: "duplicatePackage|\(fingerprint.suffix(16))", kind: .duplicatePackage, severity: .info,
-                              title: "Identical copies in \(folders.count) places",
-                              explanation: "The same package is stored in \(folders.count) folders. That’s fine when different agents need it, but edits to one copy won’t reach the others.",
-                              suggestion: "Keep one copy in a shared folder, or link the others to it.",
+                              title: "Same skill saved in \(folders.count) folders",
+                              explanation: "Each agent keeps its own copy in \(folders.count) folders. Editing one copy won’t change the others.",
+                              suggestion: "Keep one copy and link the rest to it. If each agent needs its own, you can leave them.",
                               skillIDs: skillIDs, paths: copies.map(\.location.folder.path).sorted(), findings: [])
         }
     }
@@ -307,8 +307,8 @@ struct HealthAnalyzer: Sendable {
         return Dictionary(grouping: split) { $0.manifest.name.lowercased() }.compactMap { name, skills in
             guard skills.count > 1 else { return nil }
             return HealthItem(id: "nameCollision|\(name)", kind: .nameCollision, severity: .info,
-                              title: "\(skills.count) different skills named “\(skills[0].manifest.name)”",
-                              explanation: "Skills from different sources share this name. An agent that reads more than one of them may pick either, and you invoke both the same way.",
+                              title: "\(skills.count) skills share the name “\(skills[0].manifest.name)”",
+                              explanation: "These skills come from different sources but have the same name. An agent that reads more than one may use either, and you can’t tell which from the name.",
                               suggestion: "Remove the one you don’t use, or rename one of them.",
                               skillIDs: skills.map(\.id).sorted(), paths: skills.flatMap { $0.locations.map(\.folder.path) }, findings: [])
         }
@@ -323,7 +323,7 @@ struct HealthAnalyzer: Sendable {
         case .history: .historyProblem
         }
         return HealthItem(id: "scan|\(issue.id)", kind: kind, severity: .warning, title: issue.title, explanation: issue.message,
-                          suggestion: kind == .brokenLink ? "Remove the link or restore its target." : "Follow the steps in the message, then rescan.",
+                          suggestion: kind == .brokenLink ? "Remove the broken link, or put back the file it points to." : "Follow the steps above, then scan again.",
                           skillIDs: [], paths: issue.path.map { [$0] } ?? [], findings: [])
     }
 }

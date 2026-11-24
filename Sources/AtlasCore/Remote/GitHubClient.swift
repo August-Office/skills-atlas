@@ -114,6 +114,7 @@ public actor GitHubClient {
         let etag: String
         let body: Data
         var fetchedAt: Date
+        var lastPage: Int?
     }
 
     public init(
@@ -155,6 +156,10 @@ public actor GitHubClient {
         if !path.isEmpty { items.append(URLQueryItem(name: "path", value: path)) }
         let url = apiBase.appending(path: "repos/\(reference.owner)/\(reference.repo)/commits").appending(queryItems: items)
         let data = try await api(url, limit: 2 * 1024 * 1024, notFound: "GitHub can’t find this repository or ref.")
+        return try Self.decodeCommit(data)
+    }
+
+    private static func decodeCommit(_ data: Data) throws -> Commit? {
         struct Item: Decodable {
             struct Details: Decodable {
                 struct Person: Decodable { let date: String? }
@@ -166,6 +171,19 @@ public actor GitHubClient {
         guard let item = try JSONDecoder().decode([Item].self, from: data).first else { return nil }
         let date = item.commit?.committer?.date.flatMap { try? Date($0, strategy: .iso8601) }
         return Commit(sha: item.sha, date: date)
+    }
+
+    /// The oldest commit for the current instruction path. GitHub history can start again after a rename.
+    public func firstInstructionCommit(_ reference: GitHubReference) async throws -> Commit? {
+        let file = reference.path.isEmpty ? "SKILL.md" : reference.path + "/SKILL.md"
+        var items = [URLQueryItem(name: "per_page", value: "1"), URLQueryItem(name: "path", value: file)]
+        if let ref = reference.ref { items.append(URLQueryItem(name: "sha", value: ref)) }
+        let base = apiBase.appending(path: "repos/\(reference.owner)/\(reference.repo)/commits")
+        func page(_ number: Int) -> URL { base.appending(queryItems: items + [URLQueryItem(name: "page", value: String(number))]) }
+        let first = try await apiResponse(page(1), limit: 2 * 1024 * 1024, notFound: "GitHub couldn’t find the skill’s history.", requirePageInfo: true)
+        guard let lastPage = first.lastPage else { return nil }
+        let body = lastPage == 1 ? first.body : try await api(page(lastPage), limit: 2 * 1024 * 1024, notFound: "GitHub couldn’t find the skill’s history.")
+        return try Self.decodeCommit(body)
     }
 
     /// One file from raw.githubusercontent.com. Pass a commit SHA as `ref` so the content is immutable.
@@ -186,10 +204,15 @@ public actor GitHubClient {
     // MARK: - REST
 
     func api(_ url: URL, limit: Int, notFound: String) async throws -> Data {
+        try await apiResponse(url, limit: limit, notFound: notFound).body
+    }
+
+    private func apiResponse(_ url: URL, limit: Int, notFound: String, requirePageInfo: Bool = false) async throws -> CachedResponse {
         let key = url.absoluteString
         if cache[key] == nil, let stored = loadCached(key) { cache[key] = stored }
-        if let cached = cache[key], Date().timeIntervalSince(cached.fetchedAt) < freshness {
-            return cached.body
+        let reusable = cache[key].flatMap { !requirePageInfo || $0.lastPage != nil ? $0 : nil }
+        if let cached = reusable, Date().timeIntervalSince(cached.fetchedAt) < freshness {
+            return cached
         }
 
         var request = URLRequest(url: url)
@@ -198,23 +221,25 @@ public actor GitHubClient {
         request.setValue(atlasUserAgent, forHTTPHeaderField: "User-Agent")
         let token = tokens.token()
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
-        if let etag = cache[key]?.etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
+        if let etag = reusable?.etag, !etag.isEmpty { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
 
         let (data, response) = try await transport.send(request, limit: limit)
         if let limit = GitHubRateLimit(response) { rateLimit = limit }
         switch response.statusCode {
         case 200:
-            if let etag = response.value(forHTTPHeaderField: "ETag") {
-                let entry = CachedResponse(etag: etag, body: data, fetchedAt: Date())
+            let etag = response.value(forHTTPHeaderField: "ETag") ?? ""
+            let link = response.value(forHTTPHeaderField: "Link")
+            let entry = CachedResponse(etag: etag, body: data, fetchedAt: Date(), lastPage: Self.lastPage(in: link))
+            if !etag.isEmpty {
                 cache[key] = entry
                 storeCached(entry, key: key)
             }
-            return data
+            return entry
         case 304:
-            guard var cached = cache[key] else { throw AtlasError("GitHub returned an unexpected reply. Try again.") }
+            guard var cached = reusable else { throw AtlasError("GitHub returned an unexpected reply. Try again.") }
             cached.fetchedAt = Date()
             cache[key] = cached
-            return cached.body
+            return cached
         case 403, 429:
             let limited = rateLimit?.remaining == 0 || response.statusCode == 429 || retryAfter(response) != nil
             if limited {
@@ -229,6 +254,18 @@ public actor GitHubClient {
         default:
             throw AtlasError("GitHub is unavailable right now (HTTP \(response.statusCode)).")
         }
+    }
+
+    private static func lastPage(in header: String?) -> Int? {
+        guard let header else { return 1 }
+        for part in header.split(separator: ",") where part.contains("rel=\"last\"") {
+            guard let start = part.firstIndex(of: "<"), let end = part.firstIndex(of: ">"), start < end,
+                  let url = URLComponents(string: String(part[part.index(after: start)..<end])),
+                  let value = url.queryItems?.first(where: { $0.name == "page" })?.value,
+                  let number = Int(value), number > 0 else { return nil }
+            return number
+        }
+        return nil
     }
 
     private func retryAfter(_ response: HTTPURLResponse) -> TimeInterval? {

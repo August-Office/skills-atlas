@@ -13,17 +13,26 @@ struct HealthView: View {
 
     private var visibleItems: [HealthItem] {
         (report?.items ?? []).filter { $0.severity >= minimum }
-            .sorted { $0.severity == $1.severity ? $0.title < $1.title : $0.severity > $1.severity }
+            .sorted {
+                guard $0.severity == $1.severity else { return $0.severity > $1.severity }
+                return $0.title == $1.title ? ($0.skillIDs.first ?? "") < ($1.skillIDs.first ?? "") : $0.title < $1.title
+            }
     }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: AtlasSpace.xl) {
                 header
                 if let report {
                     summary(report)
-                    if visibleItems.isEmpty {
+                    if report.items.isEmpty {
                         NoFindingsView(subject: "your library")
+                    } else if visibleItems.isEmpty {
+                        ContentUnavailableView {
+                            Label("No issues at this level", systemImage: "line.3.horizontal.decrease.circle")
+                        } actions: {
+                            Button("Show All Results") { minimum = .info }
+                        }
                     } else {
                         ForEach(HealthItemKind.allCases, id: \.self) { kind in
                             let items = visibleItems.filter { $0.kind == kind }
@@ -44,13 +53,13 @@ struct HealthView: View {
                 }
             }
             .frame(maxWidth: 1050, alignment: .leading)
-            .padding(28)
+            .padding(AtlasSpace.page)
             .frame(maxWidth: .infinity)
         }
         .background(AtlasColor.canvas)
         .foregroundStyle(AtlasColor.ink)
         // Re-run whenever a scan produces a new catalog. Leaving the screen cancels the run.
-        .task(id: model.skills.map(\.id).joined(separator: "|") + "\(model.skills.flatMap(\.locations).compactMap(\.fingerprint).hashValue)") {
+        .task(id: model.skills.map(\.id).joined(separator: "|") + "\(model.skills.flatMap(\.locations).compactMap(\.fingerprint).hashValue)" + model.outdatedSkillIDs.sorted().joined(separator: ",")) {
             await run()
         }
     }
@@ -58,19 +67,22 @@ struct HealthView: View {
     private var header: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Health").font(AtlasFont.title).tracking(-0.7).accessibilityAddTraits(.isHeader)
-                Text("Manifests, conflicts, broken links and security patterns across every copy on this Mac.")
+                Text("Health").atlasTitle().accessibilityAddTraits(.isHeader)
+                Text("Find skills with missing files, conflicting copies or security warnings.")
                     .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
             }
             Spacer()
-            Picker("Show", selection: $minimum) {
-                Text("Critical").tag(FindingSeverity.critical)
-                Text("Warnings").tag(FindingSeverity.warning)
-                Text("Everything").tag(FindingSeverity.info)
+            AtlasSegmentedControl(
+                title: "Show",
+                options: [FindingSeverity.critical, .warning, .info],
+                selection: $minimum
+            ) { severity in
+                switch severity {
+                case .critical: "Critical"
+                case .warning: "Warnings & Critical"
+                default: "Everything"
+                }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
             Button { Task { await run() } } label: {
                 Label(running ? "Checking…" : "Check Again", systemImage: "arrow.clockwise")
             }
@@ -85,20 +97,20 @@ struct HealthView: View {
             ForEach(FindingSeverity.allCases.reversed(), id: \.self) { severity in
                 VStack(alignment: .leading, spacing: 4) {
                     Label(severity.title, systemImage: severity.icon).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-                    Text(counts[severity] ?? 0, format: .number).font(AtlasFont.heading).monospacedDigit()
+                    Text(counts[severity] ?? 0, format: .number).atlasHeading().monospacedDigit()
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
+                .padding(AtlasSpace.l)
                 .accessibilityElement(children: .combine)
                 if severity != .info { Divider() }
             }
             Divider()
             VStack(alignment: .leading, spacing: 4) {
-                Text("Packages Checked").font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-                Text(report.packageCount, format: .number).font(AtlasFont.heading).monospacedDigit()
+                Text("Copies Checked").font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                Text(report.packageCount, format: .number).atlasHeading().monospacedDigit()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
+            .padding(AtlasSpace.l)
         }
         .fixedSize(horizontal: false, vertical: true)
         .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 10))
@@ -110,7 +122,7 @@ struct HealthView: View {
         running = true
         defer { running = false }
         do {
-            let result = try await model.library.health(for: catalog)
+            let result = try await model.library.health(for: catalog, context: HealthContext(outdatedSkillIDs: model.outdatedSkillIDs))
             guard !Task.isCancelled else { return }
             report = result
             error = nil
@@ -132,7 +144,28 @@ private struct HealthItemRow: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 SeverityBadge(severity: item.severity)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(item.title).font(AtlasFont.rowTitle).fixedSize(horizontal: false, vertical: true)
+                    // Lead with the skill: several rows of the same kind share a title, so the
+                    // title alone doesn't say which skill needs attention.
+                    if let subject, let id = item.skillIDs.first {
+                        // The name is the way in: one action per row instead of a button and an icon.
+                        Button { openSkill(id) } label: {
+                            HStack(spacing: 4) {
+                                Text(subject)
+                                Image(systemName: "chevron.right")
+                                    .font(AtlasIcon.disclosure)
+                                    .foregroundStyle(AtlasColor.muted)
+                                    .accessibilityHidden(true)
+                            }
+                            .font(AtlasFont.rowTitle)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Show \(subject) in the library")
+                        // Regular, under the medium skill name: two stacked medium lines read as one blur.
+                        Text(item.title).font(AtlasFont.body).fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text(item.title).font(AtlasFont.rowTitle).fixedSize(horizontal: false, vertical: true)
+                    }
                     Text(item.explanation).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     if !item.suggestion.isEmpty {
@@ -140,7 +173,7 @@ private struct HealthItemRow: View {
                     }
                 }
                 Spacer(minLength: 8)
-                ForEach(item.skillIDs.prefix(1), id: \.self) { id in
+                if subject == nil, let id = item.skillIDs.first {
                     Button("Show Skill") { openSkill(id) }.buttonStyle(AtlasButtonStyle())
                 }
                 if let path = item.paths.first {
@@ -156,7 +189,7 @@ private struct HealthItemRow: View {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(item.findings) { FindingRow(finding: $0, folder: item.paths.first.map(URL.init(fileURLWithPath:))) }
                         ForEach(item.paths.dropFirst(), id: \.self) { path in
-                            Text((path as NSString).abbreviatingWithTildeInPath).font(AtlasFont.metadata).textSelection(.enabled)
+                            Text((path as NSString).abbreviatingWithTildeInPath).font(AtlasFont.mono).textSelection(.enabled)
                         }
                         if item.skillIDs.count > 1 {
                             Text("Skills: " + item.skillIDs.joined(separator: ", ")).font(AtlasFont.caption)
@@ -169,6 +202,12 @@ private struct HealthItemRow: View {
             }
         }
         .padding(.vertical, 4)
+    }
+
+    private var subject: String? {
+        let names = item.skillIDs.compactMap { id in model.skills.first { $0.id == id }?.displayName }
+        guard let first = names.first else { return nil }
+        return names.count == 1 ? first : "\(first) and \(names.count - 1) more"
     }
 
     private var detailLabel: String {
@@ -258,7 +297,7 @@ struct FindingRow: View {
                                 excerpt = Self.excerpt(folder.appending(path: file), line: finding.line)
                             }
                         } label: {
-                            Text(finding.line.map { "\(file):\($0)" } ?? file).font(AtlasFont.metadata)
+                            Text(finding.line.map { "\(file):\($0)" } ?? file).font(AtlasFont.mono)
                         }
                         .buttonStyle(.link)
                         .help("Show the lines around this finding")
@@ -272,7 +311,7 @@ struct FindingRow: View {
             }
             if showingExcerpt, let excerpt {
                 Text(verbatim: excerpt)
-                    .font(AtlasFont.metadata)
+                    .font(AtlasFont.mono)
                     .textSelection(.enabled)
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -352,17 +391,17 @@ extension FindingCategory {
 extension HealthItemKind {
     var title: String {
         switch self {
-        case .duplicatePackage: "Duplicate Packages"
+        case .duplicatePackage: "Identical Copies"
         case .conflictingVersions: "Conflicting Versions"
         case .brokenLink: "Broken Links"
-        case .invalidManifest: "Invalid Manifests"
+        case .invalidManifest: "Skill Files That Need Fixing"
         case .unreadableFolder: "Unreadable Folders"
-        case .oversizedPackage: "Oversized Packages"
+        case .oversizedPackage: "Large Skills"
         case .historyProblem: "Atlas History"
-        case .missingMetadata: "Missing Metadata"
+        case .missingMetadata: "Missing Skill Details"
         case .missingReferencedFile: "Missing Referenced Files"
-        case .manifestSuggestions: "Manifest Suggestions"
-        case .nameCollision: "Name Collisions"
+        case .manifestSuggestions: "Suggested Skill File Edits"
+        case .nameCollision: "Skills With the Same Name"
         case .cacheOnly: "Only in Plugin Cache"
         case .unsupportedConfiguration: "Unsupported Configurations"
         case .outdated: "Outdated"

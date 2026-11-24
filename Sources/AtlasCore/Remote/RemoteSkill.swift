@@ -90,7 +90,7 @@ public struct RemoteSkill: Identifiable, Sendable {
     mutating func apply(_ manifest: SkillManifest) {
         name = manifest.name
         description = manifest.description.isEmpty ? description : manifest.description
-        author = manifest.metadata["author"] ?? author
+        author = manifest.author ?? author
         license = manifest.metadata["license"] ?? license
         version = manifest.version ?? version
         compatibility = manifest.metadata["compatibility"] ?? compatibility

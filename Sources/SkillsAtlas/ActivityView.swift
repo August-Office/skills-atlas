@@ -25,7 +25,7 @@ struct ActivityView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: AtlasSpace.xl) {
                 header
                 if let summary {
                     totals(summary)
@@ -34,22 +34,27 @@ struct ActivityView: View {
                         DetailGroup(title: "Most Used") { usageRows(summary.mostUsed(limit: 8, includingInferred: showInferred)) }
                         DetailGroup(title: "Recently Used") { usageRows(summary.recentlyUsed(limit: 8)) }
                     }
-                    breakdown(summary)
                     if !summary.failedActivations.isEmpty {
-                        DetailGroup(title: "Failed Activations", icon: "exclamationmark.triangle") {
+                        DetailGroup(title: "Failed Uses", icon: "exclamationmark.triangle") {
                             usageRows(summary.failedActivations, showFailures: true)
                         }
                     }
                     insights(summary)
-                    unused(summary)
-                    coverage(summary)
+                    DisclosureGroup("Scan Details") {
+                        VStack(alignment: .leading, spacing: 16) {
+                            breakdown(summary)
+                            unused(summary)
+                            coverage(summary)
+                        }
+                        .padding(.top, 8)
+                    }
                 } else if model.activityWorking {
                     ProgressView("Reading local agent history…")
                 } else {
                     ContentUnavailableView {
-                        Label("No Activity Yet", systemImage: "chart.bar")
+                        Label("Which skills have you used?", systemImage: "chart.bar")
                     } description: {
-                        Text("Scan reads agent transcripts on this Mac to count skill activations. Nothing leaves your Mac.")
+                        Text("Atlas can count skill uses in the history your agents keep on this Mac. Your history stays here.")
                     } actions: {
                         Button("Scan Local History") { Task { await model.scanActivity() } }
                             .buttonStyle(AtlasButtonStyle(prominent: true))
@@ -58,7 +63,7 @@ struct ActivityView: View {
                 }
             }
             .frame(maxWidth: 1050, alignment: .leading)
-            .padding(28)
+            .padding(AtlasSpace.page)
             .frame(maxWidth: .infinity)
         }
         .background(AtlasColor.canvas)
@@ -68,9 +73,9 @@ struct ActivityView: View {
     private var header: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Activity").font(AtlasFont.title).tracking(-0.7).accessibilityAddTraits(.isHeader)
+                Text("Activity").atlasTitle().accessibilityAddTraits(.isHeader)
                 Text(model.activity.map { "Updated \($0.generatedAt.formatted(date: .abbreviated, time: .shortened))" }
-                     ?? "Counts come from local transcripts. Missing history isn’t proof a skill went unused.")
+                     ?? "Counts cover only the history available on this Mac.")
                     .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
             }
             Spacer()
@@ -79,14 +84,16 @@ struct ActivityView: View {
                 set: { value in Task { await model.setActivityPersistence(value) } }
             ))
             .toggleStyle(.checkbox)
-            .help("Stores counts only, never prompts or messages, in Atlas’s folder on this Mac")
-            Button("Clear") { Task { await model.clearActivity() } }
-                .disabled(model.activity == nil)
-            Button { Task { await model.scanActivity() } } label: {
-                Label(model.activityWorking ? "Scanning…" : "Scan", systemImage: "arrow.clockwise")
+            .help("Save activity counts and scan progress on this Mac. Prompts and messages stay out of the index.")
+            if model.activity != nil {
+                Button("Clear") { Task { await model.clearActivity() } }
+                    .disabled(model.activityWorking)
+                Button { Task { await model.scanActivity() } } label: {
+                    Label(model.activityWorking ? "Scanning…" : "Scan", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(AtlasButtonStyle(prominent: true))
+                .disabled(model.activityWorking)
             }
-            .buttonStyle(AtlasButtonStyle(prominent: true))
-            .disabled(model.activityWorking)
         }
         .buttonStyle(AtlasButtonStyle())
     }
@@ -94,13 +101,13 @@ struct ActivityView: View {
     private func totals(_ summary: ActivitySummary) -> some View {
         let counts = summary.totals
         return HStack(spacing: 0) {
-            metric("Observed", counts.observed, "Explicit skill activations")
+            metric("Confirmed Uses", counts.observed, "Successful uses recorded by the agent")
             Divider()
-            metric("Inferred", counts.inferred, "A model read the skill’s SKILL.md")
+            metric("Possible Uses", counts.inferred, "A model read the skill’s SKILL.md")
             Divider()
             metric("Failed", counts.failures, "Activations that returned an error")
             Divider()
-            metric("Skills Used", summary.usage.values.count { $0.counts.observed > 0 }, "With observed activations")
+            metric("Skills Used", summary.usage.values.count { $0.counts.observed > 0 }, "Skills with at least one confirmed use")
         }
         .fixedSize(horizontal: false, vertical: true)
         .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 10))
@@ -110,10 +117,10 @@ struct ActivityView: View {
     private func metric(_ title: String, _ value: Int, _ help: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-            Text(value, format: .number).font(AtlasFont.heading).monospacedDigit()
+            Text(value, format: .number).atlasHeading().monospacedDigit()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
+        .padding(AtlasSpace.l)
         .help(help)
         .accessibilityElement(children: .combine)
     }
@@ -125,16 +132,16 @@ struct ActivityView: View {
                 Text("No dated activity in the scanned history.").foregroundStyle(AtlasColor.muted)
             } else {
                 Chart(days) { day in
-                    BarMark(x: .value("Day", day.day, unit: .day), y: .value("Observed", day.counts.observed))
+                    BarMark(x: .value("Day", day.day, unit: .day), y: .value("Confirmed", day.counts.observed))
                         .foregroundStyle(AtlasColor.ink)
                     if showInferred {
-                        BarMark(x: .value("Day", day.day, unit: .day), y: .value("Inferred", day.counts.inferred))
+                        BarMark(x: .value("Day", day.day, unit: .day), y: .value("Possible", day.counts.inferred))
                             .foregroundStyle(AtlasColor.muted.opacity(0.5))
                     }
                 }
                 .frame(height: 160)
-                .accessibilityLabel("Skill activations per day")
-                Toggle("Include inferred activity", isOn: $showInferred).toggleStyle(.checkbox)
+                .accessibilityLabel("Skill uses per day")
+                Toggle("Include possible uses", isOn: $showInferred).toggleStyle(.checkbox)
                     .font(AtlasFont.caption)
             }
         }
@@ -172,11 +179,7 @@ struct ActivityView: View {
 
     private func breakdown(_ summary: ActivitySummary) -> some View {
         DetailGroup(title: "Breakdown") {
-            Picker("By", selection: $dimension) {
-                ForEach(DimensionChoice.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .fixedSize()
+            AtlasSegmentedControl(title: "By", options: DimensionChoice.allCases, selection: $dimension, label: \.rawValue)
             let rows = summary.breakdown(by: dimension.value)
             let maximum = max(1, rows.map(\.counts.observed).max() ?? 1)
             ForEach(rows.prefix(10)) { row in
@@ -232,7 +235,7 @@ struct ActivityView: View {
         let ids = summary.skillsWithoutObservedUsage
         if !ids.isEmpty {
             DetailGroup(title: ActivitySummary.noObservedUsageLabel) {
-                Text("\(ids.count) skills for the scanned agents. Agents that keep no history, or history older than what’s on this Mac, aren’t counted.")
+                Text("The scanned history shows no confirmed successful calls for \(ids.count) \(ids.count == 1 ? "skill" : "skills").")
                     .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(ids.prefix(40).joined(separator: ", ") + (ids.count > 40 ? " …" : ""))
@@ -245,7 +248,7 @@ struct ActivityView: View {
         DetailGroup(title: "What Atlas Read") {
             ForEach(summary.coverage.values.sorted { $0.agent < $1.agent }, id: \.agent) { item in
                 HStack {
-                    AgentLabel(agent: item.agent, logoSize: 12)
+                    AgentLabel(agent: item.agent)
                     Spacer()
                     Text(coverageText(item)).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                 }
