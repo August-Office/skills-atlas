@@ -804,6 +804,14 @@ extension LibraryView {
     fileprivate func runSnapshots() async {
         guard SnapshotCapture.folder != nil else { return }
         let only = ProcessInfo.processInfo.environment["ATLAS_SNAPSHOT_ONLY"]
+        if only == "promo" {
+            // No programmatic resize: on a fresh window it can leave the sidebar undrawn.
+            SnapshotCapture.prepareWindow(resize: false)
+            while !model.hasLoaded { await SnapshotCapture.settle(0.2) }
+            await runPromoSnapshots()
+            NSApp.terminate(nil)
+            return
+        }
         SnapshotCapture.prepareWindow()
         while !model.hasLoaded { await SnapshotCapture.settle(0.2) }
         if only == "narrow" {
@@ -922,6 +930,66 @@ extension LibraryView {
             }
         }
         NSApp.terminate(nil)
+    }
+
+    /// Curated screens for the landing page video, in both appearances. Run against a demo home.
+    private func runPromoSnapshots() async {
+        await model.scanActivity()
+        await model.readActivity(source: .claude)
+        let all: [Skill] = model.skills
+        func named(_ wanted: String) -> Skill? {
+            for skill in all where skill.manifest.name == wanted { return skill }
+            return nil
+        }
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            NSApp.appearance = NSAppearance(named: appearance)
+            let mode = appearance == .aqua ? "light" : "dark"
+            func shot(_ name: String, wait: Double = 1) async {
+                await SnapshotCapture.settle(wait)
+                SnapshotCapture.capture("\(mode)-\(name)")
+            }
+            filter = .home
+            await shot("p01-home", wait: 1.5)
+            filter = .all
+            model.selectedSkillID = named("code-review")?.id
+            model.inspectorTab = .overview
+            await shot("p02-overview")
+            let previous = UserDefaults.standard.string(forKey: InstructionView.modeKey)
+            UserDefaults.standard.set(InstructionView.Mode.compare.rawValue, forKey: InstructionView.modeKey)
+            model.inspectorTab = .instructions
+            await shot("p03-compare", wait: 1.2)
+            UserDefaults.standard.set(previous, forKey: InstructionView.modeKey)
+            model.selectedSkillID = named("deploy-check")?.id
+            model.inspectorTab = .security
+            await shot("p04-security", wait: 2)
+            model.selectedSkillID = named("frontend-design")?.id
+            model.inspectorTab = .activity
+            await shot("p05-skill-activity", wait: 1.5)
+            model.inspectorTab = .overview
+            filter = .activity
+            await shot("p06-activity", wait: 1.5)
+            filter = .health
+            await shot("p07-health", wait: 5)
+            filter = .agent(.claude)
+            model.selectedSkillID = named("figma-handoff")?.id
+            await shot("p08-agent")
+            filter = .all
+            model.showingMatrix = true
+            await shot("p09-matrix", wait: 3)
+            model.showingMatrix = false
+            await SnapshotCapture.settle(0.6)
+            if let skill = named("deploy-check") {
+                model.reviewImport(folder: skill.locations[0].folder)
+                await shot("p10-install", wait: 2.5)
+                model.importing = nil
+                await SnapshotCapture.settle(0.6)
+            }
+            filter = .discover
+            directorySearch.query = "design"
+            directorySearch.submit()
+            await shot("p11-discover", wait: 5)
+            directorySearch.query = ""
+        }
     }
 }
 #endif

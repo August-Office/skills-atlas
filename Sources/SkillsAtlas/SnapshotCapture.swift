@@ -8,9 +8,9 @@ enum SnapshotCapture {
     static let folder: URL? = ProcessInfo.processInfo.environment["ATLAS_SNAPSHOTS"]
         .map { URL(fileURLWithPath: $0, isDirectory: true) }
 
-    static func prepareWindow(width: CGFloat = 1240, height: CGFloat = 800) {
+    static func prepareWindow(width: CGFloat = 1240, height: CGFloat = 800, resize: Bool = true) {
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.sheetParent == nil }) else { return }
-        window.setContentSize(NSSize(width: width, height: height))
+        if resize { window.setContentSize(NSSize(width: width, height: height)) }
         // Inactive windows draw sidebars and selection differently; capture what people see while using the app.
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
