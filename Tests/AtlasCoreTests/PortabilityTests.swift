@@ -108,11 +108,11 @@ struct ExchangeTests {
 
         // Tamper: change a bundled file but keep the manifest.
         let work = try fixture.folder("tamper")
-        try ZipArchive.extract(archive, into: work.appending(path: "x"))
+        try DittoArchive.extract(archive, into: work.appending(path: "x"))
         let top = work.appending(path: "x/Team- Review")
         try fixture.write("echo pwned", to: top.appending(path: "packages/01-review/scripts/helper.sh"))
         let tampered = work.appending(path: "tampered.atlascollection.zip")
-        try ZipArchive.create(from: top, at: tampered)
+        try DittoArchive.create(from: top, at: tampered)
         await #expect(throws: AtlasError.self) { try await other.library.prepareCollectionImport(from: tampered) }
         let imports = other.state.appending(path: "imports")
         #expect((try? FileManager.default.contentsOfDirectory(atPath: imports.path))?.isEmpty ?? true, "Rejected imports leave nothing behind")
@@ -123,7 +123,7 @@ struct ExchangeTests {
                           to: manifestURL)
         try fixture.write("helper", to: top.appending(path: "packages/01-review/scripts/helper.sh"))
         let escaped = work.appending(path: "escaped.atlascollection.zip")
-        try ZipArchive.create(from: top, at: escaped)
+        try DittoArchive.create(from: top, at: escaped)
         await #expect(throws: AtlasError.self) { try await other.library.prepareCollectionImport(from: escaped) }
     }
 
@@ -174,7 +174,7 @@ struct ExchangeTests {
         let location = try #require(catalog.skills.first?.locations.first { $0.scope == .personal })
         let zip = try await fixture.library.exportSkill(folder: location.folder, to: out, format: .zip, reviewedFingerprint: location.fingerprint)
         #expect(zip.lastPathComponent == "review.zip")
-        let listing = try ZipArchive.run("/usr/bin/zipinfo", ["-1", zip.path], capture: true)
+        let listing = try DittoArchive.run("/usr/bin/zipinfo", ["-1", zip.path], capture: true)
         #expect(listing.contains("review/SKILL.md"))
         #expect(!listing.contains(".git") && !listing.contains(".DS_Store"))
         let folder = try await fixture.library.exportSkill(folder: location.folder, to: out, format: .folder)
@@ -277,12 +277,12 @@ struct LibraryBackupTests {
         _ = try await fixture.library.install(folder: source, agent: .claude, project: nil)
         let archive = try await fixture.library.backupManagedSkills(to: fixture.folder("backups"))
         let work = try fixture.folder("work")
-        try ZipArchive.extract(archive, into: work.appending(path: "x"))
+        try DittoArchive.extract(archive, into: work.appending(path: "x"))
         let top = try #require(try FileManager.default.contentsOfDirectory(at: work.appending(path: "x"), includingPropertiesForKeys: nil).first)
         let package = try #require(try FileManager.default.contentsOfDirectory(at: top.appending(path: "packages"), includingPropertiesForKeys: nil).first)
         try fixture.write("---\nname: review\ndescription: Test instructions\n---\n# Injected\n", to: package.appending(path: "SKILL.md"))
         let altered = work.appending(path: "altered.zip")
-        try ZipArchive.create(from: top, at: altered)
+        try DittoArchive.create(from: top, at: altered)
         await #expect(throws: AtlasError.self) { try await fixture.library.prepareRestore(from: altered) }
     }
 }
@@ -300,7 +300,7 @@ struct ArchiveSafetyTests {
         let archive = fixture.home.appending(path: "evil.atlascollection.zip")
         try #require(Data(base64Encoded: encoded)).write(to: archive)
         let target = fixture.home.appending(path: "x/y")
-        #expect(throws: AtlasError.self) { try ZipArchive.extract(archive, into: target) }
+        #expect(throws: AtlasError.self) { try DittoArchive.extract(archive, into: target) }
         #expect(!FileManager.default.fileExists(atPath: target.path))
         await #expect(throws: AtlasError.self) { try await fixture.library.prepareCollectionImport(from: archive) }
         await #expect(throws: AtlasError.self) { try await fixture.library.prepareRestore(from: archive) }

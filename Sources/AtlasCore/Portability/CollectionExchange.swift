@@ -77,7 +77,7 @@ extension Library {
         if bundlePackages {
             try PortableJSON.write(manifest, to: bundle.appending(path: CollectionManifest.fileName))
             let archive = staging.appending(path: "archive.zip")
-            try ZipArchive.create(from: bundle, at: archive)
+            try DittoArchive.create(from: bundle, at: archive)
             let target = directory.appending(path: slug + ".atlascollection.zip")
             try publishExclusively(archive, to: target)
             return target
@@ -97,7 +97,7 @@ extension Library {
         if try Self.isZip(url) {
             let staging = stateDirectory.appending(path: "imports/\(id.uuidString)", directoryHint: .isDirectory)
             do {
-                try ZipArchive.extract(url, into: staging)
+                try DittoArchive.extract(url, into: staging)
                 try validatePackage(staging)
                 let top = try Self.singleFolder(in: staging)
                 guard let manifest = try PortableJSON.read(CollectionManifest.self, from: top.appending(path: CollectionManifest.fileName),

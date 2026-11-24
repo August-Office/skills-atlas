@@ -1,0 +1,232 @@
+import Foundation
+
+/// A copy Atlas can check for updates, with what it knows about the copy's origin.
+public struct UpdateCandidate: Identifiable, Sendable {
+    public var id: String { location.id }
+    public let location: SkillLocation
+    /// Repository and ref. `path` is empty when the folder inside the repository isn't recorded;
+    /// the checker then looks for a single folder with the skill's name.
+    public let reference: GitHubReference
+    public let pathKnown: Bool
+    /// Tree SHA recorded at install: from an Atlas receipt or the `skills` CLI's `skillFolderHash`.
+    public let recordedTree: String?
+    public let installedFingerprint: String?
+    public let lockEntry: SkillsCLILockEntry?
+}
+
+public enum LocalModificationState: Sendable, Hashable {
+    case unmodified
+    case modified
+    /// Atlas has no record of what was installed, so it can't tell. Treated like `modified`.
+    case unknown
+}
+
+public struct UpdateStatus: Identifiable, Sendable {
+    public enum State: Sendable, Hashable {
+        case upToDate
+        case updateAvailable
+        /// The repository no longer has this skill at the recorded place.
+        case notFound
+        case failed(String)
+    }
+
+    public var id: String { candidate.id }
+    public let candidate: UpdateCandidate
+    public let state: State
+    public let remotePath: String?
+    public let remoteTree: String?
+    public let localModifications: LocalModificationState
+}
+
+/// A reviewed update: the staged new version, what changes, and whether local edits are at stake.
+public struct UpdatePlan: Sendable {
+    public let status: UpdateStatus
+    public let staged: StagedPackage
+    /// Current copy → new version, file by file and line by line.
+    public let difference: PackageDifference
+    public let localFingerprint: String
+    public let localModifications: LocalModificationState
+
+    public var location: SkillLocation { status.candidate.location }
+    /// True when applying needs `.overwriteLocalChanges` or `.keepBoth`.
+    public var requiresDecision: Bool { localModifications != .unmodified }
+}
+
+public enum UpdateDecision: Sendable {
+    /// Only allowed when the copy has no local modifications.
+    case update
+    /// Back up the modified copy (pruned like any backup) and replace it.
+    case overwriteLocalChanges
+    /// Keep the modified copy as a pinned backup that's never pruned, then replace it. The edits
+    /// stay available to compare with and restore.
+    case keepBoth
+}
+
+public struct UpdateOutcome: Sendable {
+    public let backup: BackupVersion
+    public let receipt: InstallReceipt?
+}
+
+/// Checks GitHub-sourced copies for updates. Only runs when the person asks.
+///
+/// `check` costs one REST call per repository and ref, however many skills come from it, and stops
+/// at the first rate-limit error (the rest are marked failed with the reset time). `plan` downloads
+/// one skill for review. Nothing is applied here; `Library.applyUpdate` does that.
+public struct UpdateChecker: Sendable {
+    public let client: GitHubClient
+
+    public init(client: GitHubClient) { self.client = client }
+
+    public func check(_ candidates: [UpdateCandidate]) async -> [UpdateStatus] {
+        let groups = Dictionary(grouping: candidates) { "\($0.reference.owner)/\($0.reference.repo)@\($0.reference.ref ?? "")".lowercased() }
+        var results: [String: UpdateStatus] = [:]
+        var stop: String?
+        for key in groups.keys.sorted() {
+            let members = groups[key]!
+            if let stop {
+                for member in members { results[member.id] = failed(member, stop) }
+                continue
+            }
+            do {
+                let tree = try await client.tree(members[0].reference)
+                for member in members { results[member.id] = status(member, tree: tree) }
+            } catch {
+                let message = error.localizedDescription
+                if error is GitHubRateLimitError { stop = message }
+                for member in members { results[member.id] = failed(member, message) }
+            }
+        }
+        return candidates.compactMap { results[$0.id] }
+    }
+
+    func failed(_ candidate: UpdateCandidate, _ message: String) -> UpdateStatus {
+        UpdateStatus(candidate: candidate, state: .failed(message), remotePath: nil, remoteTree: nil,
+                     localModifications: Self.localModifications(candidate))
+    }
+
+    func status(_ candidate: UpdateCandidate, tree: GitTree) -> UpdateStatus {
+        let local = Self.localModifications(candidate)
+        let path: String?
+        if candidate.pathKnown {
+            path = candidate.reference.path
+        } else {
+            let name = candidate.lockEntry?.skillName ?? candidate.location.manifest.name
+            let matches = tree.tree.filter { $0.type == "blob" && ($0.path == name + "/SKILL.md" || $0.path.hasSuffix("/" + name + "/SKILL.md")) }
+            path = matches.count == 1 ? String(matches[0].path.dropLast("/SKILL.md".count)) : nil
+        }
+        guard let path, let remote = tree.sha(of: path) else {
+            return UpdateStatus(candidate: candidate, state: .notFound, remotePath: path, remoteTree: nil, localModifications: local)
+        }
+        let baseline = candidate.recordedTree ?? (try? GitHash.tree(of: candidate.location.folder)) ?? nil
+        return UpdateStatus(candidate: candidate, state: baseline == remote ? .upToDate : .updateAvailable,
+                            remotePath: path, remoteTree: remote, localModifications: local)
+    }
+
+    static func localModifications(_ candidate: UpdateCandidate) -> LocalModificationState {
+        if let installed = candidate.installedFingerprint, let current = candidate.location.fingerprint {
+            return installed == current ? .unmodified : .modified
+        }
+        if let recorded = candidate.recordedTree, let local = try? GitHash.tree(of: candidate.location.folder) {
+            return recorded == local ? .unmodified : .modified
+        }
+        return .unknown
+    }
+
+    /// Downloads the new version and compares it with the current copy.
+    public func plan(_ status: UpdateStatus) async throws -> UpdatePlan {
+        let candidate = status.candidate
+        guard let path = status.remotePath, status.state == .updateAvailable || status.state == .upToDate else {
+            throw AtlasError("There’s no newer version to download.")
+        }
+        guard let target = GitHubReference(owner: candidate.reference.owner, repo: candidate.reference.repo,
+                                           ref: candidate.reference.ref, path: path)
+        else { throw AtlasError("The recorded source isn’t a valid GitHub location.") }
+        let staged = try await GitHubSource.stage(target, client: client)
+        let inventory = try PackageScanner.inventory(of: candidate.location.folder)
+        guard let fingerprint = inventory.fingerprint else { throw AtlasError("Atlas can’t fingerprint the current copy.") }
+        let difference = try PackageComparison.compare(old: candidate.location.folder, new: staged.folder)
+        var local = Self.localModifications(candidate)
+        if local == .unmodified, let installed = candidate.installedFingerprint, installed != fingerprint { local = .modified }
+        return UpdatePlan(status: status, staged: staged, difference: difference, localFingerprint: fingerprint,
+                          localModifications: local)
+    }
+}
+
+extension Library {
+    /// Installs a staged package after review. The fingerprint is checked again while copying.
+    public func install(_ staged: StagedPackage, agent: Agent, project: URL?) throws -> String {
+        try install(manifest: staged.manifest, agent: agent, project: project, origin: staged.origin,
+                    reviewedFingerprint: staged.fingerprint, provenance: staged.provenance) { staging in
+            try FileManager.default.copyItem(at: staged.folder, to: staging)
+            try PackageScanner.removeExcludedEntries(in: staging)
+        }
+    }
+
+    /// Copies Atlas can check for updates: those with a GitHub provenance in their receipt, legacy
+    /// receipts from skills.sh or GitHub links, and copies the `skills` CLI installed from GitHub.
+    public func updateCandidates(in skills: [Skill], project: URL? = nil) -> [UpdateCandidate] {
+        let locks = skillsCLIEntries(project: project)
+        let locksByFolder = Dictionary(locks.map { ($0.folder.resolvingSymlinksInPath().standardizedFileURL.path, $0) },
+                                       uniquingKeysWith: { _, project in project })
+        var seenFolders = Set<String>()
+        var candidates: [UpdateCandidate] = []
+        for location in skills.flatMap(\.locations) where [.personal, .project].contains(location.scope) {
+            let resolved = location.resolvedFolder.standardizedFileURL.path
+            guard !location.linked, seenFolders.insert(resolved).inserted else { continue }
+            let receipt = receipt(for: location)
+            if let reference = receipt?.provenance?.github {
+                candidates.append(UpdateCandidate(location: location, reference: reference, pathKnown: receipt?.provenance?.path != nil,
+                                                  recordedTree: receipt?.provenance?.tree, installedFingerprint: receipt?.fingerprint,
+                                                  lockEntry: nil))
+            } else if let lock = locksByFolder[resolved], let reference = lock.provenance.github {
+                candidates.append(UpdateCandidate(location: location, reference: reference, pathKnown: lock.sourceFolder != nil,
+                                                  recordedTree: lock.provenance.tree, installedFingerprint: nil, lockEntry: lock))
+            } else if let key = location.provenance, key.hasPrefix("github.com/"),
+                      let reference = GitHubReference(String(key.dropFirst("github.com/".count))) {
+                candidates.append(UpdateCandidate(location: location, reference: reference, pathKnown: false,
+                                                  recordedTree: nil, installedFingerprint: receipt?.fingerprint, lockEntry: nil))
+            }
+        }
+        return candidates
+    }
+
+    /// Applies a reviewed update. The current package is backed up first, then the new version is
+    /// staged next to it, checked against the reviewed fingerprint, and swapped in atomically. If
+    /// anything fails, the current folder is untouched.
+    @discardableResult
+    public func applyUpdate(_ plan: UpdatePlan, decision: UpdateDecision, policy: BackupPolicy = .standard) throws -> UpdateOutcome {
+        if plan.requiresDecision && decision == .update {
+            throw AtlasError(plan.localModifications == .modified
+                ? "This copy has local changes. Choose Overwrite or Keep Both."
+                : "Atlas can’t tell whether this copy has local changes. Choose Overwrite or Keep Both.")
+        }
+        let location = plan.location
+        let target = try replaceableFolder(location)
+        let inventory = try PackageScanner.inventory(of: target)
+        guard inventory.fingerprint == plan.localFingerprint else {
+            throw AtlasError("This copy changed after you reviewed the update. Check for updates again.")
+        }
+        var history = try loadHistory()
+        let key = target.appending(path: "SKILL.md").path
+        let previous = history.locations[key]
+        let installed = previous?.identity == FileIdentity(target) ? previous?.installation : nil
+        let reason: BackupVersion.Reason = switch decision {
+        case .update: .update
+        case .overwriteLocalChanges: .overwrite
+        case .keepBoth: .keepBoth
+        }
+        let backup = try backups.save(target, name: location.manifest.name, fingerprint: plan.localFingerprint, reason: reason,
+                                      pinned: decision == .keepBoth, receipt: installed.map(InstallReceipt.init),
+                                      version: location.manifest.version)
+        let now = Date()
+        let installation = Installation(
+            date: installed?.date ?? now, source: plan.staged.origin, fingerprint: plan.staged.fingerprint,
+            provenance: plan.staged.provenance, updated: now, restoredFrom: nil
+        )
+        try replacePackage(at: target, with: plan.staged.folder, expectedNew: plan.staged.fingerprint,
+                           expectedOld: plan.localFingerprint, installation: installation,
+                           firstSeen: previous?.firstSeen ?? now, history: &history)
+        backups.prune(policy, keeping: [backup.id])
+        return UpdateOutcome(backup: backup, receipt: InstallReceipt(installation))
+    }
+}

@@ -189,7 +189,7 @@ extension Library {
             return target
         case .zip:
             let archive = staging.appending(path: "archive.zip")
-            try ZipArchive.create(from: copy, at: archive)
+            try DittoArchive.create(from: copy, at: archive)
             let target = directory.appending(path: name + ".zip")
             try publishExclusively(archive, to: target)
             return target

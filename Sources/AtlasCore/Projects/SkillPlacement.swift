@@ -98,7 +98,7 @@ extension Library {
 
     /// Copies a skill into another scope through the install pipeline. An identical copy already at
     /// the destination is a no-op; a different one throws `SkillConflictError` unless
-    /// `replaceExisting` is true, in which case it is first backed up to `backupStore`.
+    /// `replaceExisting` is true, in which case it is first backed up with the other package versions.
     @discardableResult
     public func copySkill(_ location: SkillLocation, to agent: Agent, project: URL?,
                           replaceExisting: Bool = false) throws -> CopyOutcome {
@@ -138,7 +138,13 @@ extension Library {
             throw AtlasError("The copy at \(abbreviate(target.path)) changed after you reviewed it. Review it again.")
         }
 
-        let backup = try backupStore.backup(folder: target, reason: reason)
+        guard let existing else {
+            throw AtlasError("Atlas can’t fingerprint the copy at \(abbreviate(target.path)), so it won’t replace it without a backup.")
+        }
+        let saved = try backups.save(target, name: manifest.name, fingerprint: existing, reason: .overwrite, pinned: false,
+                                     receipt: nil, version: manifest.version)
+        backups.prune(.standard, keeping: [saved.id])
+        let backup = saved.packageFolder
         let aside = target.deletingLastPathComponent().appending(path: ".atlas-replaced-\(UUID().uuidString)", directoryHint: .isDirectory)
         guard renamex_np(target.path, aside.path, UInt32(RENAME_EXCL)) == 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)

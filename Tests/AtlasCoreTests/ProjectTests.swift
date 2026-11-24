@@ -228,7 +228,7 @@ struct ProjectCopyTests {
         #expect(url == target)
         #expect(backup.path.hasPrefix(fixture.state.appending(path: "backups").path))
         #expect(try fixture.read(backup.appending(path: "SKILL.md")).contains("Project edit"))
-        #expect(FileManager.default.fileExists(atPath: backup.deletingLastPathComponent().appending(path: "backup.json").path))
+        #expect(FileManager.default.fileExists(atPath: backup.deletingLastPathComponent().appending(path: "manifest.json").path))
         #expect(try fixture.read(target.appending(path: "SKILL.md")).contains("# Instructions"))
         let leftovers = try FileManager.default.contentsOfDirectory(atPath: target.deletingLastPathComponent().path)
         #expect(leftovers == ["review"])

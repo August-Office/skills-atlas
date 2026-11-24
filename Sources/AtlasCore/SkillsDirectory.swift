@@ -126,6 +126,8 @@ public struct DirectoryPackage: Sendable {
     public let page: URL
     public let manifest: SkillManifest
     public let instructions: SkillInstructions
+    /// The skills.sh content hash (same algorithm as the `skills` CLI's `computedHash`), when sent.
+    public let hash: String?
     public var filePaths: [String] { files.map(\.path) }
     /// Downloaded packages hold text files only, so every entry is a regular, non-executable file.
     public var entries: [PackageEntry] {
@@ -140,10 +142,12 @@ public struct DirectoryPackage: Sendable {
 
     private struct Download: Decodable {
         let files: [File]
+        let hash: String?
     }
 
     init(data: Data, page: URL, fallbackName: String) throws {
-        let files = try JSONDecoder().decode(Download.self, from: data).files.sorted { $0.path < $1.path }
+        let download = try JSONDecoder().decode(Download.self, from: data)
+        let files = download.files.sorted { $0.path < $1.path }
         guard files.count <= 10_000 else { throw AtlasError("The skill contains too many files.") }
         var paths = Set<String>()
         for file in files {
@@ -168,6 +172,7 @@ public struct DirectoryPackage: Sendable {
         let document = Data(body.utf8)
         self.page = page
         self.files = files
+        hash = download.hash.flatMap { $0.wholeMatch(of: /[0-9a-f]{64}/) == nil ? nil : $0 }
         manifest = try SkillManifest.read(document, fallback: fallbackName)
         instructions = try SkillInstructions.read(document)
     }

@@ -110,7 +110,7 @@ extension Library {
                                              entries: entries, skipped: skipped)
         try PortableJSON.write(manifest, to: folder.appending(path: "manifest.json"))
         let archive = staging.appending(path: "archive.zip")
-        try ZipArchive.create(from: folder, at: archive)
+        try DittoArchive.create(from: folder, at: archive)
         let target = directory.appending(path: title + ".zip")
         try publishExclusively(archive, to: target)
         return target
@@ -124,7 +124,7 @@ extension Library {
         let staging = stateDirectory.appending(path: "imports/\(id.uuidString)", directoryHint: .isDirectory)
         do {
             guard try Self.isZip(archive) else { throw AtlasError("Choose a Skills Atlas backup (.zip).") }
-            try ZipArchive.extract(archive, into: staging)
+            try DittoArchive.extract(archive, into: staging)
             try validatePackage(staging)
             let root = try Self.singleFolder(in: staging)
             guard let manifest = try PortableJSON.read(LibraryBackupManifest.self, from: root.appending(path: "manifest.json"),

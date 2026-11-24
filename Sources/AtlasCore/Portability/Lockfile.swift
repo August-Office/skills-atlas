@@ -134,7 +134,7 @@ extension Library {
                 items.append(LockfileReport.Item(name: entry.name, path: entry.path, status: .unexpected))
             }
         }
-        return LockfileReport(items: items, skillsCLI: skillsCLIEntries(project: project))
+        return LockfileReport(items: items, skillsCLI: lockfileSkillsCLIItems(project: project))
     }
 
     private struct SkillsCLILock: Decodable {
@@ -142,7 +142,7 @@ extension Library {
         let skills: [String: Entry]
     }
 
-    func skillsCLIEntries(project: URL) -> [LockfileReport.SkillsCLIItem] {
+    func lockfileSkillsCLIItems(project: URL) -> [LockfileReport.SkillsCLIItem] {
         guard let data = readSmallFile(project.appending(path: "skills-lock.json"), limit: 2 * 1024 * 1024),
               let lock = try? JSONDecoder().decode(SkillsCLILock.self, from: data)
         else { return [] }

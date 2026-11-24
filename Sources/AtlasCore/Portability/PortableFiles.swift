@@ -73,7 +73,7 @@ func timestampForFileName(_ date: Date = Date()) -> String {
 }
 
 /// Zip archives through the system's `ditto`, with checks before anything is extracted.
-enum ZipArchive {
+enum DittoArchive {
     static let maxArchiveBytes: Int64 = 512 * 1024 * 1024
     static let maxExtractedBytes: Int64 = 1024 * 1024 * 1024
     static let maxEntries = 50_000

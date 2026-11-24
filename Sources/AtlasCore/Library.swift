@@ -227,7 +227,7 @@ public actor Library {
 
     func install(
         manifest: SkillManifest, agent: Agent, project: URL?, origin: String, source: URL? = nil,
-        reviewedFingerprint: String? = nil, stage: (URL) throws -> Void
+        reviewedFingerprint: String? = nil, provenance: ProvenanceRecord? = nil, stage: (URL) throws -> Void
     ) throws -> String {
         let name = manifest.name
         guard manifest.warning == nil, isInstallableSkillName(name)
@@ -278,7 +278,7 @@ public actor Library {
         let previous = history.locations[key]
         history.locations[key] = Seen(
             identity: identity, firstSeen: date,
-            installation: Installation(date: date, source: installOrigin, fingerprint: staged.fingerprint)
+            installation: Installation(date: date, source: installOrigin, fingerprint: staged.fingerprint, provenance: provenance)
         )
         try saveHistory(history)
         guard renamex_np(staging.path, target.path, UInt32(RENAME_EXCL)) == 0 else {
@@ -479,6 +479,12 @@ public actor Library {
         let source: String
         /// Package fingerprint at install time. Older receipts don't have one.
         var fingerprint: String?
+        /// Where the package came from in detail. Older receipts don't have one.
+        var provenance: ProvenanceRecord?
+        /// When Atlas last replaced the package through an update or rollback.
+        var updated: Date?
+        /// Set when the current package was restored from a backup: the backup's ID.
+        var restoredFrom: String?
     }
 
 }
