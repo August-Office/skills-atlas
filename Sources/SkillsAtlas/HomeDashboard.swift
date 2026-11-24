@@ -138,7 +138,7 @@ struct HomeDashboard: View {
             if model.reports.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Last 14 Days").font(AtlasFont.label).accessibilityAddTraits(.isHeader)
-                    emptyText("Scan Claude Code or Gemini CLI history to see daily skill calls and your most-used skills.")
+                    emptyText("Scan local agent history to see daily skill calls and your most-used skills.")
                 }
                 .transition(.opacity)
             } else {

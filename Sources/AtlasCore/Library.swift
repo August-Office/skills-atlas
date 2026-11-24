@@ -52,6 +52,8 @@ public actor Library {
     let stateDirectory: URL
     private let historyFile: URL
     private let fingerprints = FingerprintCache()
+    /// Activity counts; see Activity/ActivityIndex.swift.
+    let activityIndex: ActivityIndex
 
     public init(
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
@@ -62,6 +64,7 @@ public actor Library {
         discovery = Discovery(home: home, environment: environment, registry: registry)
         self.stateDirectory = stateDirectory
         historyFile = stateDirectory.appending(path: "catalog.json")
+        activityIndex = ActivityIndex(file: stateDirectory.appending(path: "activity.json"))
     }
 
     public func scan(project: URL? = nil, includePluginCache: Bool = false, iCloudEnabled: Bool = false) -> Catalog {
@@ -344,17 +347,6 @@ public actor Library {
         case .typeDirectory: return SkillRemoval(kind: .folder, identity: identity)
         case .typeSymbolicLink: return SkillRemoval(kind: .link, identity: identity)
         default: return nil
-        }
-    }
-
-    public func readActivity(source: Agent) throws -> ActivityReport {
-        switch source.definition?.activity {
-        case .claudeTranscripts?:
-            try ActivityReader.scan(root: discovery.claudeHome.appending(path: "projects"), source: source)
-        case .geminiSessions?:
-            try ActivityReader.scan(root: discovery.geminiHome.appending(path: "tmp"), source: source)
-        default:
-            throw AtlasError("Atlas can’t read activity for \(source.name) yet.")
         }
     }
 
