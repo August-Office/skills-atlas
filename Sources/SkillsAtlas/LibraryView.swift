@@ -3,7 +3,7 @@ import AtlasCore
 import SwiftUI
 
 private enum LibraryFilter: Hashable {
-    case home, discover, all, favourites, recent, variants, cache, agent(Agent)
+    case home, discover, all, favourites, recent, variants, cache, agent(Agent), project(UUID)
 
     var showsSkills: Bool { self != .home && self != .discover }
 
@@ -21,6 +21,7 @@ private enum LibraryFilter: Hashable {
         case .variants: "Multiple versions"
         case .cache: "Plugin cache"
         case .agent(let agent): agent.name
+        case .project: "Project"
         }
     }
 
@@ -34,6 +35,7 @@ private enum LibraryFilter: Hashable {
         case .variants: "square.on.square"
         case .cache: "shippingbox"
         case .agent(let agent): agent.icon
+        case .project: "folder"
         }
     }
 
@@ -46,6 +48,7 @@ private enum LibraryFilter: Hashable {
         case .variants: skill.hasDifferentPackages && !skill.isCacheOnly
         case .cache: skill.locations.contains { $0.scope == .cache }
         case .agent(let agent): skill.locations.contains { $0.scope != .cache && $0.agents.contains(agent) }
+        case .project: skill.locations.contains { $0.scope == .project }
         }
     }
 }
@@ -63,6 +66,8 @@ struct LibraryView: View {
     @State private var showICloud = false
     @State private var directorySearch = DirectorySearch()
     @AppStorage("librarySort") private var sortOrder = LibrarySort.name.rawValue
+    @State private var renamingProject: ProjectStatus?
+    @State private var projectName = ""
 
     private var currentFilter: LibraryFilter { filter ?? .home }
 
@@ -130,6 +135,14 @@ struct LibraryView: View {
         .sheet(item: $model.removing) { RemoveSkillSheet(request: $0, model: model) }
         .sheet(item: $model.editing) { SkillEditorView(request: $0, model: model) }
         .sheet(isPresented: $model.creatingSkill) { NewSkillSheet(model: model) }
+        .alert("Rename Project", isPresented: Binding(get: { renamingProject != nil }, set: { if !$0 { renamingProject = nil } })) {
+            TextField("Name", text: $projectName)
+            Button("Rename") {
+                if let status = renamingProject { Task { await model.renameProject(status.id, to: projectName) } }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .onChange(of: renamingProject?.id) { _, _ in projectName = renamingProject?.project.name ?? "" }
         .task(id: model.removalSummary) {
             guard model.removalSummary != nil else { return }
             do { try await Task.sleep(for: .seconds(6)) }
@@ -349,48 +362,102 @@ struct LibraryView: View {
         VStack(alignment: .leading, spacing: 0) {
             // Custom rows instead of List(selection:): the system sidebar highlight changes with window
             // activation (accent, graphite, black) and our ink text can't follow it in every state.
-            VStack(alignment: .leading, spacing: 2) {
-                sidebarHeading("Library").padding(.top, 6)
-                ForEach(sidebarFilters.prefix(Self.libraryFilters.count), id: \.self) { filterRow($0) }
-                sidebarHeading("Agents").padding(.top, 14)
-                ForEach(sidebarFilters.dropFirst(Self.libraryFilters.count), id: \.self) { filterRow($0) }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    sidebarHeading("Library").padding(.top, 6)
+                    ForEach(sidebarFilters.prefix(Self.libraryFilters.count), id: \.self) { filterRow($0) }
+                    sidebarHeading("Agents").padding(.top, 14)
+                    ForEach(sidebarFilters.dropFirst(Self.libraryFilters.count), id: \.self) { filterRow($0) }
+                    if model.agentStatuses.contains(where: { !$0.isDetected }) {
+                        SettingsLink {
+                            Text("More Agents…").font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 8)
+                        .padding(.top, 2)
+                        .help("Agents that aren’t installed on this Mac are listed in Settings")
+                    }
+                    sidebarHeading("Projects").padding(.top, 14)
+                    ForEach(model.projects) { status in projectRow(status) }
+                    Button { model.chooseProject() } label: {
+                        Label("Add Project…", systemImage: "plus").font(AtlasFont.body)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .frame(minHeight: 30)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(AtlasColor.muted)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
             .frame(maxHeight: .infinity, alignment: .top)
             .focusable()
             .focused($sidebarFocused)
             .focusEffectDisabled()
             .onMoveCommand { direction in
-                guard let index = sidebarFilters.firstIndex(of: currentFilter) else { return }
+                let rows = sidebarFilters + model.projects.map { .project($0.id) }
+                guard let index = rows.firstIndex(of: currentFilter) else { return }
                 switch direction {
-                case .up: filter = sidebarFilters[max(0, index - 1)]
-                case .down: filter = sidebarFilters[min(sidebarFilters.count - 1, index + 1)]
+                case .up: select(rows[max(0, index - 1)])
+                case .down: select(rows[min(rows.count - 1, index + 1)])
                 default: break
                 }
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Sidebar")
-
-            AtlasDivider().padding(.horizontal, 12)
-            Menu {
-                Button(model.project == nil ? "Choose Project…" : "Choose Another Project…") { model.chooseProject() }
-                if model.project != nil {
-                    Button("Clear Project") { model.updateProject(nil) }
-                }
-            } label: {
-                Label(model.project?.lastPathComponent ?? "Choose Project…", systemImage: "folder")
-                    .font(AtlasFont.label)
-                    .foregroundStyle(AtlasColor.ink)
-                    .lineLimit(1)
-            }
-            .menuStyle(.borderlessButton)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 15)
-            .padding(.vertical, 13)
-            .help(model.project?.path ?? "Scan skill folders in a project")
         }
         .background(AtlasColor.inset)
+    }
+
+    private func select(_ value: LibraryFilter) {
+        if case .project(let id) = value {
+            guard model.projects.first(where: { $0.id == id })?.availability.isAvailable == true else { return }
+            model.activateProject(id)
+        }
+        filter = value
+    }
+
+    private func title(for value: LibraryFilter) -> String {
+        if case .project(let id) = value { return model.projects.first { $0.id == id }?.project.name ?? "Project" }
+        return value.title
+    }
+
+    private func projectRow(_ status: ProjectStatus) -> some View {
+        let value = LibraryFilter.project(status.id)
+        let selected = currentFilter == value
+        let available = status.availability.isAvailable
+        return Button { select(value) } label: {
+            SidebarRow(
+                title: status.project.name,
+                icon: available ? "folder" : "exclamationmark.triangle",
+                agent: nil,
+                count: selected && model.hasLoaded ? model.skills.count { value.contains($0) } : nil,
+                selected: selected
+            )
+            .opacity(available ? 1 : 0.6)
+        }
+        .buttonStyle(SidebarButtonStyle(selected: selected, focused: selected && sidebarFocused))
+        .help(available ? status.project.path : status.availability.message)
+        .contextMenu {
+            Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([status.project.url]) }
+                .disabled(!available)
+            Button("Rename…") { renamingProject = status }
+            ForEach(status.availability.recoveryActions, id: \.self) { action in
+                switch action {
+                case .useMovedLocation(let url):
+                    Button("Use \((url.path as NSString).abbreviatingWithTildeInPath)") { Task { await model.recover(status, action) } }
+                case .locate:
+                    Button("Locate Folder…") { Task { await model.recover(status, action) } }
+                case .connectVolume, .remove:
+                    EmptyView()
+                }
+            }
+            Divider()
+            Button("Remove from Atlas", role: .destructive) { Task { await model.removeProject(status.id) } }
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func sidebarHeading(_ title: String) -> some View {
@@ -404,7 +471,7 @@ struct LibraryView: View {
 
     private func filterRow(_ value: LibraryFilter) -> some View {
         let selected = currentFilter == value
-        return Button { filter = value } label: {
+        return Button { select(value) } label: {
             SidebarRow(
                 title: value.title,
                 icon: value.icon,
@@ -423,7 +490,7 @@ struct LibraryView: View {
 
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
-                Text(currentFilter.title).font(AtlasFont.heading)
+                Text(title(for: currentFilter)).font(AtlasFont.heading)
                     .tracking(-0.55)
                     .accessibilityAddTraits(.isHeader)
                 HStack(spacing: 8) {
@@ -601,7 +668,8 @@ struct LibraryView: View {
         case .recent: "Skills installed or first seen in the last two weeks appear here."
         case .variants: "Every skill’s copies have the same instructions."
         case .cache: "Codex hasn’t cached any plugin skills on this Mac."
-        case .agent(let agent): "Install a skill for \(agent.name) or choose a project in the sidebar."
+        case .agent(let agent): "Install a skill for \(agent.name) or add a project in the sidebar."
+        case .project: "This project has no skill folders yet. Install a skill and choose this project."
         default: "Install a skill from a folder, or find one in Discover."
         }
     }
@@ -615,6 +683,7 @@ struct LibraryView: View {
         case .variants: "No Different Versions"
         case .cache: "No Cached Skills"
         case .agent(let agent): "No Skills for \(agent.name)"
+        case .project: "No Project Skills"
         }
     }
 }

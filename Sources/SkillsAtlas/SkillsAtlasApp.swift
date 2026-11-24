@@ -59,6 +59,8 @@ final class LibraryModel {
     var inspectorTab: InspectorTab = .overview
     var installedSkillID: String?
     var creatingSkill = false
+    private(set) var projects: [ProjectStatus] = []
+    private(set) var activeProjectID: UUID?
     var editing: EditorRequest?
     private(set) var agentStatuses: [AgentStatus] = []
     private(set) var favourites = Set(UserDefaults.standard.stringArray(forKey: "favouriteSkills") ?? [])
@@ -107,6 +109,7 @@ final class LibraryModel {
         loading = true
         if !settingsLoaded {
             await library.loadAgentSettings()
+            await loadProjects()
             settingsLoaded = true
         }
         repeat {
@@ -223,9 +226,72 @@ final class LibraryModel {
     }
 
     func chooseProject() {
-        let panel = folderPanel(title: "Choose a project", prompt: "Scan Project")
+        let panel = folderPanel(title: "Add a project", prompt: "Add Project")
+        panel.message = "Choose a project folder. Atlas reads its skill folders and changes nothing without asking."
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        updateProject(url)
+        Task {
+            do {
+                let added = try await library.addProject(folder: url)
+                await loadProjects()
+                activateProject(added.id)
+            } catch {
+                notification = error.localizedDescription
+            }
+        }
+    }
+
+    /// Saved projects with whether each folder is still there. Migrates the old single-project setting once.
+    func loadProjects() async {
+        do {
+            _ = try await library.migrateLegacyProjectFolder(UserDefaults.standard.string(forKey: "projectFolder"))
+            projects = try await library.projectStatuses()
+        } catch {
+            notification = error.localizedDescription
+        }
+        if let id = UserDefaults.standard.string(forKey: "activeProject").flatMap(UUID.init),
+           let status = projects.first(where: { $0.id == id }), status.availability.isAvailable, activeProjectID == nil {
+            activeProjectID = id
+            project = status.project.url
+        }
+    }
+
+    func activateProject(_ id: UUID?) {
+        let status = projects.first { $0.id == id }
+        guard id == nil || status?.availability.isAvailable == true else { return }
+        activeProjectID = id
+        UserDefaults.standard.set(id?.uuidString, forKey: "activeProject")
+        updateProject(status?.project.url)
+    }
+
+    func renameProject(_ id: UUID, to name: String) async {
+        do { try await library.renameProject(id, to: name) } catch { notification = error.localizedDescription }
+        await loadProjects()
+    }
+
+    func removeProject(_ id: UUID) async {
+        do { try await library.removeProject(id) } catch { notification = error.localizedDescription }
+        if activeProjectID == id { activateProject(nil) }
+        await loadProjects()
+    }
+
+    func recover(_ status: ProjectStatus, _ action: ProjectRecovery) async {
+        do {
+            switch action {
+            case .useMovedLocation(let url):
+                try await library.relocateProject(status.id, to: url)
+            case .locate:
+                let panel = folderPanel(title: "Locate \(status.project.name)", prompt: "Use Folder")
+                guard panel.runModal() == .OK, let url = panel.url else { return }
+                try await library.relocateProject(status.id, to: url)
+            case .connectVolume:
+                break
+            case .remove:
+                try await library.removeProject(status.id)
+            }
+        } catch {
+            notification = error.localizedDescription
+        }
+        await loadProjects()
     }
 
     func updateProject(_ url: URL?) {
