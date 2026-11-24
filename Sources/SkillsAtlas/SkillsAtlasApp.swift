@@ -101,6 +101,7 @@ final class LibraryModel {
     var planRequest: PlanRequest?
     var showingCollections = false
     var showingMatrix = false
+    var portabilitySheet: PortabilitySheet?
     private(set) var projects: [ProjectStatus] = []
     private(set) var activeProjectID: UUID?
     private(set) var activity: ActivitySnapshot?

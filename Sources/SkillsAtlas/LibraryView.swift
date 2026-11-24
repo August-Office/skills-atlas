@@ -144,6 +144,7 @@ struct LibraryView: View {
         .sheet(item: $model.planRequest) { PlanReviewSheet(request: $0, model: model) }
         .sheet(isPresented: $model.showingCollections) { CollectionsView(model: model) }
         .sheet(isPresented: $model.showingMatrix) { AvailabilityMatrixView(model: model) }
+        .sheet(item: $model.portabilitySheet) { PortabilitySheetView(sheet: $0, model: model) }
         .alert("Rename Project", isPresented: Binding(get: { renamingProject != nil }, set: { if !$0 { renamingProject = nil } })) {
             TextField("Name", text: $projectName)
             Button("Rename") {
@@ -606,6 +607,9 @@ struct LibraryView: View {
                                 Button("Edit Instructions…") { model.edit(skill.locations[0]) }
                                 Divider()
                                 Button("Install Copy…") { model.reviewImport(folder: skill.locations[0].folder) }
+                                Button("Copy to Project…") { model.portabilitySheet = .copyToProject(skill) }
+                                Button("Add to Collection…") { model.portabilitySheet = .addToCollection(skill) }
+                                Button("Export Skill…") { model.portabilitySheet = .exportSkill(skill) }
                                 Button("Reveal in Finder") {
                                     NSWorkspace.shared.activateFileViewerSelecting(skill.locations.map(\.file))
                                 }
@@ -800,6 +804,51 @@ struct PackageIcon: View {
 
 #if DEBUG
 extension LibraryView {
+    /// Portability sheets at both window widths, light and dark. Plans are computed, never run.
+    /// Set `ATLAS_SNAPSHOT_PROJECT` to a fixture project folder for the lockfile and copy sheets.
+    fileprivate func runPortabilitySnapshots() async {
+        let fixture = SnapshotFixture.project
+        filter = .all
+        let sample = model.skills.filter { !$0.isCacheOnly }
+        model.selectedSkillID = sample.first?.id
+        let collection = SkillCollection(name: "Web Project Starter",
+                                         items: sample.prefix(5).compactMap { $0.activeLocations.first.map(SkillCollection.Item.init) })
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            NSApp.appearance = NSAppearance(named: appearance)
+            let mode = appearance == .aqua ? "light" : "dark"
+            for width in [920.0, 1180] {
+                SnapshotCapture.prepareWindow(width: width, height: 770)
+                func show(_ name: String, wait: Double = 1.2, open: () -> Void, close: () -> Void) async {
+                    open()
+                    await SnapshotCapture.settle(wait)
+                    SnapshotCapture.capture("portability-\(mode)-\(Int(width))-\(name)")
+                    close()
+                    await SnapshotCapture.settle(0.6)
+                }
+                await show("matrix", wait: 4, open: { model.showingMatrix = true }, close: { model.showingMatrix = false })
+                await show("collections", open: { model.showingCollections = true }, close: { model.showingCollections = false })
+                await show("plan", wait: 2, open: { model.planRequest = .collection(collection) }, close: { model.planRequest = nil })
+                if let skill = sample.first {
+                    await show("export", open: { model.portabilitySheet = .exportSkill(skill) }, close: { model.portabilitySheet = nil })
+                    await show("collect", open: { model.portabilitySheet = .addToCollection(skill) }, close: { model.portabilitySheet = nil })
+                    await show("copy", open: { model.portabilitySheet = .copyToProject(skill) }, close: { model.portabilitySheet = nil })
+                }
+                if let fixture {
+                    let lockfile = await model.library.generateLockfile(project: fixture.url)
+                    let existing = try? await model.library.readLockfile(project: fixture.url)
+                    await show("lockfile", open: { model.portabilitySheet = .writeLockfile(fixture, lockfile, existing: existing ?? nil) },
+                               close: { model.portabilitySheet = nil })
+                    if let report = try? await model.library.verifyLockfile(project: fixture.url) {
+                        await show("verify", open: { model.portabilitySheet = .lockfileReport(fixture, report, hasLockfile: existing != nil) },
+                                   close: { model.portabilitySheet = nil })
+                    }
+                }
+            }
+        }
+    }
+}
+
+extension LibraryView {
     /// Walks every screen and writes PNGs when `ATLAS_SNAPSHOTS` is set. Quits when done.
     fileprivate func runSnapshots() async {
         guard SnapshotCapture.folder != nil else { return }
@@ -817,6 +866,11 @@ extension LibraryView {
                     SnapshotCapture.capture("narrow-\(Int(width))-\(tab.rawValue)")
                 }
             }
+            NSApp.terminate(nil)
+            return
+        }
+        if only == "portability" {
+            await runPortabilitySnapshots()
             NSApp.terminate(nil)
             return
         }

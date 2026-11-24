@@ -53,7 +53,7 @@ Plan:
 | Multi-project scan | Core done | `scan(projects:)` returns one `ProjectCatalog`; project copies carry `projectID`. Each scope is a separate `scan(project:)` call, so personal roots are rescanned per scope (cheap with the fingerprint cache, not yet profiled with many projects). |
 | Availability matrix | Core done | `AvailabilityMatrix`: skill × agent × scope with fingerprints, versions and differing copies. |
 | Copy between projects | Core done | `copySkill(_:to:project:replaceExisting:)` through the install pipeline. Identical copy: no-op. Different copy: `SkillConflictError` unless replacing, which backs up first. |
-| UI | Not started | Sidebar Projects section, matrix view, project settings. The app still uses the single project. |
+| UI | Partial | Sidebar Projects section with rename, locate and remove. Skills Across Projects matrix (File menu or a project's context menu) with filter, per-agent view and differing-copy markers. Copy to Project from a skill's context menu, with a Replace step for conflicts. Not built: project groups, tags and pins. |
 
 T3 Code is an orchestration app with no skills folder of its own. Atlas shows the agents it runs, not T3 Code itself.
 
@@ -124,7 +124,7 @@ Sources and constraints are in [research/activity-and-discovery.md](research/act
 | Project lockfile | Core done | `skills-atlas.lock.json` (format in [ARCHITECTURE.md](ARCHITECTURE.md)). Generate, write on request, verify drift. Reads the Skills CLI's `skills-lock.json` without writing it. |
 | Backups | Core done | `backupManagedSkills(to:)` zips every Atlas-installed copy with a manifest. `prepareRestore(from:)` plans the restore; copies that differ, including local edits, are replaced only when picked, after a backup. |
 | Sync | Investigated | [SYNC.md](SYNC.md): keep iCloud bundles; recommend a user-owned Git repository driven by collection export/import; shared folders as read-only sources. No networked code. |
-| UI | Done | File menu: Collections, Import Collection, Compare Skills Across Projects, Export Library Inventory, Export Skill, Back Up and Restore. Plan review sheet with per-item Replace choices for conflicts. Project menu: Write and Verify Lockfile. |
+| UI | Done | File menu: Collections, Import Collection, Compare Skills Across Projects, Export Library Inventory (save panel, JSON and Markdown), Export Skill (zip or folder), Back Up and Restore. Collections window: create, rename, describe, delete, add and remove skills, Apply To, export as manifest or with skill files. Skill context menu: Add to Collection, Copy to Project, Export Skill. Shared plan review sheet grouped into conflicts, installs, already there and unavailable, with per-conflict Replace and whether the existing copy has edits, then a results summary. Project context menu: Write Lockfile (preview first) and Verify Lockfile (drift report). Checked in light and dark at 920 and 1180 pt with `ATLAS_SNAPSHOT_ONLY=portability`. Execution paths rely on core tests; not clicked through against real folders. |
 
 ## Phase 7: Release (packaging done; signing waits on credentials)
 
