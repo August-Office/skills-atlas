@@ -344,7 +344,9 @@ public enum ManifestValidator {
             if text.contains("├") || text.contains("└") || text.contains("│") { continue }
             var candidates: [(String, isLink: Bool)] = []
             if !line.inFence {
-                for (match, _) in linkPattern.allMatches(in: text, group: 1) { candidates.append((match, true)) }
+                // A link inside an inline code span is an example, not a link.
+                let prose = text.replacing(/`[^`]*`/, with: "")
+                for (match, _) in linkPattern.allMatches(in: prose, group: 1) { candidates.append((match, true)) }
             }
             for (match, _) in barePathPattern.allMatches(in: text, group: 1) { candidates.append((match, false)) }
             for (raw, isLink) in candidates {

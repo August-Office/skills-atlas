@@ -118,3 +118,17 @@ extension Library {
         try PackageAnalysis.analyze(folder: folder, checkFolderName: checkFolderName).review(folder: folder)
     }
 }
+
+extension Library {
+    /// Reviews a downloaded package before it's installed. Writes it to a private temporary folder
+    /// that's removed afterwards; nothing in the package is opened or run.
+    public func securityReview(package: DirectoryPackage) throws -> SecurityReview {
+        let scratch = FileManager.default.temporaryDirectory
+            .appending(path: "skills-atlas-review-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let folder = scratch.appending(path: package.manifest.name, directoryHint: .isDirectory)
+        try package.write(to: folder)
+        return try securityReview(folder: folder, checkFolderName: false)
+    }
+}

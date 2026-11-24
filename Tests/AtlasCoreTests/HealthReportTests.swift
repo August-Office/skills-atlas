@@ -162,3 +162,14 @@ struct HealthReportTests {
         #expect(cache.count == 0)
     }
 }
+
+struct ReferenceExampleTests {
+    @Test func linksInsideInlineCodeAreExamplesNotReferences() {
+        let body: [Substring] = [
+            "Gemini leaks `[span_1](start_span)` markup; delete it.",
+            "See [the guide](references/missing.md) and run `scripts/missing.sh`."
+        ]
+        let findings = ManifestValidator.references(in: body, firstLine: 5, paths: [])
+        #expect(Set(findings.compactMap(\.evidence)) == ["references/missing.md", "scripts/missing.sh"])
+    }
+}

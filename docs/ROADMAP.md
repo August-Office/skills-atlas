@@ -109,7 +109,7 @@ Sources and constraints are in [research/activity-and-discovery.md](research/act
 | Library health | Done | `Library.health(for:context:)` reports version conflicts, duplicates, scan issues, missing metadata and references, oversized packages, name collisions, cache-only skills, unsupported configurations, updates and security findings. Runs off the main thread, can be cancelled, and caches per package by fingerprint. Tested. |
 | Real-library check | Done | 2026-11-24, on 295 skills and 317 packages, including the Codex plugin cache. Cold run 3.4 s, warm 0.01 s. Rules were tuned to cut noise: quoted attack examples, negated phrases, `__pycache__`, cross-skill links and emoji joiners. |
 | Outdated skills | Hook only | `HealthContext.outdatedSkillIDs` waits for the updates subsystem. |
-| UI | Not started | Health section, Security tab in the inspector, and findings in the install review. |
+| UI | Done | Health section with severity filter, Security tab per copy with line excerpts, and a security review in the install sheet (folders and downloads) that needs explicit confirmation for critical findings. Checked against the real library. |
 
 ## Phase 6: Portability (core done, no UI yet)
 

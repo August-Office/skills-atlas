@@ -101,6 +101,8 @@ final class LibraryModel {
     private(set) var projects: [ProjectStatus] = []
     private(set) var activeProjectID: UUID?
     private(set) var activity: ActivitySnapshot?
+    /// The last scan, for whole-library analysis such as Health.
+    private(set) var catalog: Catalog?
     private(set) var activityWorking = false
     private(set) var activityPersistent = false
     var editing: EditorRequest?
@@ -167,6 +169,7 @@ final class LibraryModel {
             }
             skills = catalog.skills
             issues = catalog.issues
+            self.catalog = catalog
             agentStatuses = await library.agentStatuses()
             hasLoaded = true
             hasLoadedPluginCache = includePluginCache

@@ -829,6 +829,8 @@ extension LibraryView {
                 filter = .activity
                 await model.scanActivity()
                 await shot("05-activity", wait: 1.5)
+                filter = .health
+                await shot("06-health", wait: 6)
             }
             if mode == "light" {
                 directorySearch.query = "design"

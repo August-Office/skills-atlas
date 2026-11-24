@@ -11,6 +11,9 @@ struct ImportSheet: View {
     @State private var showingInstructions = false
     @State private var showingFiles = false
     @State private var error: String?
+    @State private var securityReview: SecurityReview?
+    @State private var showingSecurity = false
+    @State private var confirmCritical = false
     @State private var plan: [InstallTarget] = []
     @State private var destinations: [Agent: URL] = [:]
     @State private var installed: Set<Agent> = []
@@ -66,7 +69,9 @@ struct ImportSheet: View {
                 .buttonStyle(AtlasButtonStyle())
                 .keyboardShortcut(.cancelAction)
                 .disabled(installing)
-                Button(pending.count > 1 ? "Install in \(pending.count) Folders" : "Install") { Task { await install() } }
+                Button(pending.count > 1 ? "Install in \(pending.count) Folders" : "Install") {
+                    if securityReview?.count(.critical) ?? 0 > 0 { confirmCritical = true } else { Task { await install() } }
+                }
                     .buttonStyle(AtlasButtonStyle(prominent: true))
                     .keyboardShortcut(.defaultAction)
                     .disabled(installing || pending.isEmpty || request.manifest.warning != nil || request.blocker != nil)
@@ -81,6 +86,21 @@ struct ImportSheet: View {
         .frame(width: 490)
         .background(AtlasColor.canvas)
         .interactiveDismissDisabled(installing)
+        .task {
+            switch request.source {
+            case .folder(let folder):
+                securityReview = try? await model.library.securityReview(folder: folder, checkFolderName: false)
+            case .directory(let package):
+                securityReview = try? await model.library.securityReview(package: package)
+            }
+            if (securityReview?.findings.contains { $0.severity >= .warning }) == true { showingSecurity = true }
+        }
+        .alert("Install Despite Critical Findings?", isPresented: $confirmCritical) {
+            Button("Cancel", role: .cancel) {}
+            Button("Install Anyway", role: .destructive) { Task { await install() } }
+        } message: {
+            Text("Atlas found \(securityReview?.count(.critical) ?? 0) critical patterns in this skill. Read the findings and the scripts they point to before an agent uses it.")
+        }
         .task(id: destinationKey) {
             error = nil
             let planned = await model.library.installTargets(for: agents, project: project)
@@ -124,6 +144,7 @@ struct ImportSheet: View {
                 Label(warning, systemImage: "exclamationmark.triangle")
             }
             installationLocation.disabled(installing)
+            securitySection
             if let blocker = request.blocker {
                 Label(blocker, systemImage: "exclamationmark.triangle")
                     .fixedSize(horizontal: false, vertical: true)
@@ -286,5 +307,23 @@ struct ImportSheet: View {
         }?.id ?? firstName
         // Keep the sheet open when some folders failed, so the reasons stay visible.
         if failures.isEmpty { dismiss() }
+    }
+
+    @ViewBuilder
+    private var securitySection: some View {
+        Group {
+            if let review = securityReview {
+                DisclosureGroup(isExpanded: $showingSecurity) {
+                    SecurityReviewSummary(review: review, compact: true).padding(.vertical, 6)
+                } label: {
+                    HStack(spacing: 6) {
+                        SeverityBadge(severity: review.highestSeverity)
+                        Text("Security Review · \(review.summary)")
+                    }
+                }
+            } else {
+                ProgressView("Checking the package…").controlSize(.small)
+            }
+        }
     }
 }
