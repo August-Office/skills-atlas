@@ -155,6 +155,9 @@ public struct SkillLocation: Identifiable, Sendable {
     public let installedFingerprint: String?
     public let availability: SkillAvailability
     let removal: SkillRemoval?
+    /// The saved project this copy belongs to, set by `scan(projects:)`. Nil for personal copies
+    /// and for single-project scans.
+    public internal(set) var projectID: UUID? = nil
 
     /// True when Atlas installed this copy and its files have changed since.
     public var hasLocalModifications: Bool {

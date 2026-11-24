@@ -44,6 +44,17 @@ Plan:
 5. Add agent states: installed, configured, supported, not detected. Add custom agents and custom skill folders in Settings.
 6. Persistent multi-project management. This replaces the single "Choose Project" setting.
 
+| Item | Status | Notes |
+|---|---|---|
+| Saved projects | Core done | `ProjectStore.swift`: `projects.json` in the state folder with id, name, path, optional bookmark, group, tags, pin and order. Add, rename, update, reorder, relocate, remove. A damaged file is reported, never overwritten. Tested. |
+| Migration from `projectFolder` | Core done | `migrateLegacyProjectFolder(_:)` runs once; the app passes the `UserDefaults` value. Not wired into the app yet. |
+| Unavailable folders | Core done | `availability(of:)`: moved (bookmark resolves elsewhere), drive not connected, missing, not a folder, unreadable, each with recovery actions. Scans skip and report them. |
+| Monorepo scopes | Core done | `projectScopes(_:)` finds nested folders with agent skill folders (such as `packages/web/.claude/skills`) to depth 4, skipping hidden, dependency and build folders. |
+| Multi-project scan | Core done | `scan(projects:)` returns one `ProjectCatalog`; project copies carry `projectID`. Each scope is a separate `scan(project:)` call, so personal roots are rescanned per scope (cheap with the fingerprint cache, not yet profiled with many projects). |
+| Availability matrix | Core done | `AvailabilityMatrix`: skill × agent × scope with fingerprints, versions and differing copies. |
+| Copy between projects | Core done | `copySkill(_:to:project:replaceExisting:)` through the install pipeline. Identical copy: no-op. Different copy: `SkillConflictError` unless replacing, which backs up first. |
+| UI | Not started | Sidebar Projects section, matrix view, project settings. The app still uses the single project. |
+
 T3 Code is an orchestration app with no skills folder of its own. Atlas shows the agents it runs, not T3 Code itself.
 
 ## Phase 3: Native experience
@@ -78,11 +89,18 @@ Sources and constraints are in [research/activity-and-discovery.md](research/act
 - Incremental activity index, stored only with consent.
 - Health checks: invalid manifests, missing referenced files, suspicious scripts, prompt-injection patterns, dangerous `allowed-tools`.
 
-## Phase 6: Portability
+## Phase 6: Portability (core done, no UI yet)
 
-- Export library inventory, individual skills and collections. Import collections.
-- Backups, portable lockfiles.
-- Optional Git sync to a user-owned repository.
+| Item | Status | Notes |
+|---|---|---|
+| Collections | Core done | Named sets of skills by identity (name, source, fingerprint, picked folder) in `collections.json`. Applying one produces an `InstallPlan` (install / already present / conflict / unavailable); `execute(_:replacing:)` runs it. Tested. |
+| Inventory export | Core done | `exportInventory` writes JSON and Markdown: skills, copies, agents, scopes, sources, fingerprints, versions. No file contents. |
+| Skill export | Core done | `exportSkill` as a folder or a zip (`ditto`), without `.git`, `.DS_Store` or `__MACOSX`, checked against the reviewed fingerprint. |
+| Collection export and import | Core done | `.atlascollection` manifest, or `.atlascollection.zip` with bundled packages. Import checks format, names, paths, sizes, links and every package fingerprint, then plans; nothing installs by itself. Tampered bundles are rejected (tested). |
+| Project lockfile | Core done | `skills-atlas.lock.json` (format in [ARCHITECTURE.md](ARCHITECTURE.md)). Generate, write on request, verify drift. Reads the Skills CLI's `skills-lock.json` without writing it. |
+| Backups | Core done | `backupManagedSkills(to:)` zips every Atlas-installed copy with a manifest. `prepareRestore(from:)` plans the restore; copies that differ, including local edits, are replaced only when picked, after a backup. |
+| Sync | Investigated | [SYNC.md](SYNC.md): keep iCloud bundles; recommend a user-owned Git repository driven by collection export/import; shared folders as read-only sources. No networked code. |
+| UI | Not started | Export/import sheets, collection editor, plan review, backup settings. |
 
 ## Phase 7: Release
 
@@ -93,6 +111,9 @@ Sources and constraints are in [research/activity-and-discovery.md](research/act
 - Licence: requires the owner's decision.
 
 ## Known limitations
+
+- Archive extraction uses `/usr/bin/zipinfo` to reject absolute paths, `..` components, links and oversized archives before `ditto` extracts anything.
+- Replacing an existing copy keeps a backup in `<state>/backups`, but nothing prunes old backups yet.
 
 - On Command Line Tools without Xcode, `import Testing` needs the workaround in `scripts/test.sh`.
 - Copies installed before this change have no recorded fingerprint, so Atlas can't flag their local modifications.
