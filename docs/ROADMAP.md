@@ -54,18 +54,26 @@ T3 Code is an orchestration app with no skills folder of its own. Atlas shows th
 - Lightweight editor: frontmatter, Markdown preview, validation, templates.
 - Command palette and keyboard workflows.
 
-## Phase 4: Discovery and updates
+## Phase 4: Discovery and updates (core done; no UI yet)
 
-Sources and constraints are in [research/activity-and-discovery.md](research/activity-and-discovery.md):
+Sources and constraints are in [research/activity-and-discovery.md](research/activity-and-discovery.md). Everything below is in AtlasCore only. The app still uses the Phase 1 skills.sh flow; wiring these APIs into the UI is open.
 
-- The documented skills.sh `/api/v1` needs a Vercel token, so it isn't usable from a native app. Only the CLI's undocumented `/api/search` and `/api/download` work without one, and they may change without notice.
-- GitHub's REST API allows 60 requests an hour without a token. Listing one repository's skills takes one recursive trees call.
-- Skills CLI lock files record `skillFolderHash`, which is a git tree SHA.
-
-- GitHub repositories, git URLs, ZIP archives (with extraction safety checks), and local folders.
-- Provenance with commit, source path and package fingerprint.
-- Update checks, line-level diffs, backups, rollback.
-- Transactional updates that never overwrite local modifications silently.
+| Item | Status | Notes |
+|---|---|---|
+| `SkillSource` abstraction | Done | skills.sh, GitHub, git URL, ZIP, local folder. All resolve to a `StagedPackage` reviewed through `PackageInventory`. Tested. |
+| skills.sh | Done (existing) | Uses the CLI's **undocumented** `/api/search` and `/api/download`. The documented `/api/v1` needs a Vercel token. Only source with popularity. |
+| GitHub repositories | Done | One recursive trees call per listing; raw files verified against blob SHAs; links and submodules refused. Tested with a stubbed transport. Live smoke test (`ATLAS_NETWORK=1`) on 2026-11-24 listed 20 skills in anthropics/skills, quota 59/60 after one call. |
+| Rate limits | Done | ETag cache (memory + optional disk), freshness window, quota and reset time in `GitHubRateLimitError`, batch checks stop at the first limit. Tested. |
+| GitHub token | Written | `KeychainGitHubToken`. Not covered by tests (they don't touch the Keychain); no Settings UI yet. |
+| Git URLs | Done | System git, no checkout, hooks off, transport allowlist, deadline. Tested against a local bare repository. ssh and https remotes not exercised in tests. |
+| ZIP archives | Done | Own reader. Traversal, absolute paths, links, special files, duplicates, case collisions, entry-count and size bombs rejected. Tested, including an archive made by `ditto`. |
+| Remote metadata | Done | Name, description, author, repository, licence, version, last updated (commit date), installs (skills.sh), `compatibility` verbatim (nil = unknown), installed status by provenance key and name. Repository-level licence isn't fetched (it would cost a REST call). |
+| Provenance receipts | Done | Source kind, repository, path, ref, commit, tree SHA, version, dates, fingerprint. Old `catalog.json` decodes (tested). |
+| Skills CLI lock files | Done | Global v3 and project v1–2, with offline local-modification checks. The `computedHash` port follows the CLI source but hasn't been checked against a real CLI-written hash. |
+| Update checks and plans | Done | Tree SHA comparison, file and line diffs, local-modification state; `.update` refused on modified or unknown copies. Tested. |
+| Backups, rollback, comparison | Done | Transactional `RENAME_SWAP`, pruning by count and size, pinned "keep both" backups, rollback with its own backup. Tested, including failures that must leave the original intact. |
+| Atlas-applied updates and the CLI lock | Known gap | Atlas doesn't rewrite the `skills` CLI lock, so after Atlas updates a CLI-installed skill, `skills check` will still report an update. |
+| Well-known (`/.well-known/agent-skills`) sources | Not started | |
 
 ## Phase 5: Intelligence
 
@@ -81,7 +89,7 @@ Sources and constraints are in [research/activity-and-discovery.md](research/act
 ## Phase 6: Portability
 
 - Export library inventory, individual skills and collections. Import collections.
-- Backups, portable lockfiles.
+- Portable lockfiles. (Per-skill backups exist since Phase 4.)
 - Optional Git sync to a user-owned repository.
 
 ## Phase 7: Release
