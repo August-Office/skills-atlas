@@ -1,43 +1,122 @@
 #!/bin/bash
+# Builds "Skills Atlas.app" in .build/ and prints its path.
+#
+#   CONFIGURATION=release|debug   Default release. Debug builds are native-only.
+#   ARCHS="arm64 x86_64"          Architectures for a release build. Default: both (universal).
+#   REQUIRE_UNIVERSAL=1           Fail instead of falling back to a native-only build.
+#   REQUIRE_UPDATE_KEY=1          Fail when packaging/sparkle/public-ed-key.txt is empty.
+#   BUILD_NUMBER=N                Override CFBundleVersion (default: git commit count).
+#   SPARKLE_PUBLIC_ED_KEY=...     Override the public update key from packaging/sparkle.
+#
+# Signing: ad-hoc by default. Set DEVELOPER_ID_APPLICATION (and notary credentials) for a
+# Developer ID build with the hardened runtime and notarisation. See scripts/lib/common.sh.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+source scripts/lib/common.sh
+
 configuration="${CONFIGURATION:-release}"
+version="$(app_version)"
+build="$(build_number)"
+native="$(uname -m)"
+check_team
+
 if [[ "$configuration" == release ]]; then
-    swift build --configuration release --product SkillsAtlas -Xswiftc -Osize
+    read -r -a archs <<< "${ARCHS:-arm64 x86_64}"
 else
-    swift build --configuration "$configuration" --product SkillsAtlas
-fi
-bin="$(swift build --configuration "$configuration" --show-bin-path)"
-app="$PWD/.build/Skills Atlas.app"
-work="$(mktemp -d "$PWD/.build/package.XXXXXXXX")"
-trap 'rm -rf "$work"' EXIT
-staged="$work/Skills Atlas.app"
-mkdir -p "$staged/Contents/MacOS" "$staged/Contents/Resources" "$work/Atlas.iconset"
-cp "$bin/SkillsAtlas" "$staged/Contents/MacOS/SkillsAtlas"
-cp -R Sources/SkillsAtlas/Fonts Sources/SkillsAtlas/AgentLogos "$staged/Contents/Resources/"
-if [[ "$configuration" == release ]]; then
-    strip -S -x "$staged/Contents/MacOS/SkillsAtlas"
+    archs=("$native")
 fi
 
-cat > "$staged/Contents/Info.plist" <<'PLIST'
+mkdir -p .build
+work="$(mktemp -d "$PWD/.build/package.XXXXXXXX")"
+trap 'rm -rf "$work"' EXIT
+
+# Build each architecture separately: `swift build --arch a --arch b` needs Xcode's build system,
+# while a single --arch works with Command Line Tools too.
+binaries=()
+bin=""
+for arch in "${archs[@]}"; do
+    note "Building $configuration for $arch"
+    flags=(--configuration "$configuration" --arch "$arch" --product SkillsAtlas)
+    if [[ "$configuration" == release ]]; then flags+=(-Xswiftc -Osize); fi
+    if swift build "${flags[@]}"; then
+        path="$(swift build --configuration "$configuration" --arch "$arch" --show-bin-path)"
+        binaries+=("$path/SkillsAtlas")
+        if [[ "$arch" == "$native" || -z "$bin" ]]; then bin="$path"; fi
+    elif [[ "$arch" != "$native" && "${REQUIRE_UNIVERSAL:-0}" != 1 ]]; then
+        warn "couldn't cross-compile for $arch with this toolchain; this app will run on $native only."
+        warn "Install Xcode, or set ARCHS=$native to silence this warning."
+    else
+        fail "build for $arch failed"
+    fi
+done
+[[ ${#binaries[@]} -gt 0 ]] || fail "nothing was built"
+
+staged="$work/$app_name.app"
+contents="$staged/Contents"
+mkdir -p "$contents/MacOS" "$contents/Resources" "$contents/Frameworks" "$work/Atlas.iconset"
+executable="$contents/MacOS/SkillsAtlas"
+if [[ ${#binaries[@]} -gt 1 ]]; then
+    lipo -create "${binaries[@]}" -output "$executable"
+else
+    cp "${binaries[0]}" "$executable"
+fi
+
+# Sparkle ships one universal framework. ditto keeps its symlinks and signatures intact.
+[[ -d "$bin/Sparkle.framework" ]] || fail "Sparkle.framework not found in $bin. Run 'swift package resolve'."
+ditto "$bin/Sparkle.framework" "$contents/Frameworks/Sparkle.framework"
+cp -R Sources/SkillsAtlas/Fonts Sources/SkillsAtlas/AgentLogos "$contents/Resources/"
+cp LICENSE THIRD_PARTY_NOTICES.md "$contents/Resources/"
+
+# Load frameworks from the bundle, and drop absolute toolchain rpaths that point at this build machine.
+rpaths="$(otool -l "$executable" | awk '/cmd LC_RPATH/ { getline; getline; print $2 }' | sort -u)"
+while IFS= read -r rpath; do
+    case "$rpath" in
+        /Library/Developer/*|/Applications/Xcode*) install_name_tool -delete_rpath "$rpath" "$executable" ;;
+    esac
+done <<< "$rpaths"
+if ! grep -qx '@executable_path/../Frameworks' <<< "$rpaths"; then
+    install_name_tool -add_rpath @executable_path/../Frameworks "$executable"
+fi
+if [[ "$configuration" == release ]]; then strip -S -x "$executable"; fi
+
+year="$(date +%Y)"
+cat > "$contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleDisplayName</key><string>Skills Atlas</string>
-    <key>CFBundleName</key><string>Skills Atlas</string>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleDisplayName</key><string>$app_name</string>
+    <key>CFBundleName</key><string>$app_name</string>
     <key>CFBundleExecutable</key><string>SkillsAtlas</string>
-    <key>CFBundleIdentifier</key><string>com.skillsatlas.local</string>
+    <key>CFBundleIdentifier</key><string>$bundle_id</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>$version</string>
+    <key>CFBundleVersion</key><string>$build</string>
     <key>CFBundleIconFile</key><string>Atlas.icns</string>
-    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+    <key>LSMinimumSystemVersion</key><string>$minimum_macos</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSHumanReadableCopyright</key><string>Copyright © $year Teodorik and Skills Atlas contributors. MIT License.</string>
+    <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>SUFeedURL</key><string>$feed_url</string>
 </dict>
 </plist>
 PLIST
+
+# Sparkle verifies every update against this public key. SUEnableAutomaticChecks stays unset on
+# purpose, so Sparkle asks the person before it checks automatically.
+update_key="${SPARKLE_PUBLIC_ED_KEY:-$(tr -d '[:space:]' < packaging/sparkle/public-ed-key.txt 2>/dev/null || true)}"
+if [[ -n "$update_key" ]]; then
+    /usr/libexec/PlistBuddy -c "Add :SUPublicEDKey string $update_key" "$contents/Info.plist"
+elif [[ "${REQUIRE_UPDATE_KEY:-0}" == 1 ]]; then
+    fail "packaging/sparkle/public-ed-key.txt is empty. See packaging/sparkle/README.md."
+else
+    warn "no Sparkle public key (packaging/sparkle/public-ed-key.txt), so updates are off in this build"
+fi
+plutil -lint -s "$contents/Info.plist"
 
 for size in 16 32 128 256 512; do
     for scale in 1 2; do
@@ -48,12 +127,39 @@ for size in 16 32 128 256 512; do
             --out "$work/Atlas.iconset/icon_${size}x${size}${suffix}.png" >/dev/null
     done
 done
+iconutil -c icns "$work/Atlas.iconset" -o "$contents/Resources/Atlas.icns"
 
-iconutil -c icns "$work/Atlas.iconset" -o "$staged/Contents/Resources/Atlas.icns"
-codesign --force --sign - "$staged"
+# Sign inside out. Sparkle's helpers need their own signatures; --deep would strip the
+# Downloader service's entitlements. https://sparkle-project.org/documentation/sandboxing/#code-signing
+if developer_id_signing; then note "Signing with Developer ID"; else note "Signing ad hoc for local use"; fi
+sign=()
+while IFS= read -r arg; do sign+=("$arg"); done < <(codesign_args)
+sparkle="$contents/Frameworks/Sparkle.framework"
+codesign "${sign[@]}" "$sparkle/Versions/B/XPCServices/Installer.xpc"
+codesign "${sign[@]}" --preserve-metadata=entitlements "$sparkle/Versions/B/XPCServices/Downloader.xpc"
+codesign "${sign[@]}" "$sparkle/Versions/B/Autoupdate"
+codesign "${sign[@]}" "$sparkle/Versions/B/Updater.app"
+codesign "${sign[@]}" "$sparkle"
+if developer_id_signing; then
+    codesign "${sign[@]}" --entitlements packaging/SkillsAtlas.entitlements "$staged"
+else
+    codesign "${sign[@]}" "$staged"
+fi
+codesign --verify --strict --deep "$staged"
+
+if notary_available; then
+    ditto -c -k --keepParent "$staged" "$work/notarize.zip"
+    notarize "$work/notarize.zip"
+    xcrun stapler staple "$staged"
+elif developer_id_signing; then
+    warn "no notary credentials, so this Developer ID build isn't notarised"
+fi
+
+app="$PWD/.build/$app_name.app"
 if [[ -e "$app" ]]; then mv "$app" "$work/previous.app"; fi
 if ! mv "$staged" "$app"; then
     if [[ -e "$work/previous.app" ]]; then mv "$work/previous.app" "$app"; fi
     exit 1
 fi
+note "Built $app_name $version ($build) for $(lipo -archs "$app/Contents/MacOS/SkillsAtlas")"
 printf '%s\n' "$app"

@@ -106,13 +106,20 @@ Sources and constraints are in [research/activity-and-discovery.md](research/act
 | Sync | Investigated | [SYNC.md](SYNC.md): keep iCloud bundles; recommend a user-owned Git repository driven by collection export/import; shared folders as read-only sources. No networked code. |
 | UI | Not started | Export/import sheets, collection editor, plan review, backup settings. |
 
-## Phase 7: Release
+## Phase 7: Release (packaging done; signing waits on credentials)
 
-- Performance profiling (see the baseline in [ARCHITECTURE.md](ARCHITECTURE.md)).
-- Universal build, DMG.
-- Developer ID signing and notarisation, once credentials are available.
-- Sparkle updates, Homebrew Cask.
-- Licence: requires the owner's decision.
+| Item | Status | Notes |
+|---|---|---|
+| Universal build | Done | `scripts/build-app.sh` builds arm64 and x86_64 separately and joins them with `lipo`. Checked locally with Command Line Tools. Falls back to native-only with a warning if cross-compiling fails. |
+| App bundle metadata | Done | Bundle ID `io.github.teodorik.SkillsAtlas`, version from `VERSION`, build number from the commit count, developer-tools category, copyright, macOS 14 minimum. |
+| DMG | Done | `scripts/make-dmg.sh`: LZFSE-compressed, Applications link, optional background. Mounted and checked locally. |
+| Developer ID signing and notarisation | Written | Runs when `DEVELOPER_ID_APPLICATION` and notary credentials exist. Not run yet: needs an Apple Developer account. Ad-hoc signing checked locally. |
+| Sparkle updates | Partial | Sparkle 2.10 embedded, **Check for Updates…** command, feed on GitHub Releases, automatic checks off until the person agrees. Checked locally that the framework loads and the updater starts. Needs the owner's EdDSA key (`packaging/sparkle`) and a public repository before the first release. |
+| Release workflow | Written | `.github/workflows/release.yml` drafts a GitHub release with DMG, appcast, cask and checksums. Appcast generation checked locally with a throwaway key; the workflow itself hasn't run. |
+| Homebrew cask | Written | `packaging/homebrew/skills-atlas.rb` passes `brew style`. Publish in a personal tap first; homebrew/cask needs notability and notarisation. See [RELEASING.md](RELEASING.md). |
+| Documentation | Done | README, [INSTALL](INSTALL.md), [USAGE](USAGE.md), [PRIVACY](PRIVACY.md), [AGENTS](AGENTS.md) (generated from the registry), CONTRIBUTING, CHANGELOG, THIRD_PARTY_NOTICES. |
+| Licence | Done | MIT. Third-party notices ship in the app bundle. |
+| Performance profiling | Not started | See the baseline in [ARCHITECTURE.md](ARCHITECTURE.md). |
 
 ## Known limitations
 

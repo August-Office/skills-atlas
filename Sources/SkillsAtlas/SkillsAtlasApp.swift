@@ -1,11 +1,13 @@
 import AppKit
 import OSLog
 import AtlasCore
+import Sparkle
 import SwiftUI
 
 @main
 struct SkillsAtlasApp: App {
     @State private var library = LibraryModel()
+    @State private var updater = AppUpdater()
 
     var body: some Scene {
         Window("Skills Atlas", id: "library") {
@@ -17,6 +19,10 @@ struct SkillsAtlasApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("New Skill…") { library.creatingSkill = true }
                     .keyboardShortcut("n")
+            }
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { updater.checkForUpdates() }
+                    .disabled(!updater.canCheckForUpdates)
             }
             CommandGroup(after: .newItem) {
                 Button("Install Skill…") { library.chooseImport() }
@@ -31,6 +37,37 @@ struct SkillsAtlasApp: App {
             SettingsView(model: library)
         }
     }
+}
+
+/// Sparkle updates. The feed and public key live in Info.plist (see scripts/build-app.sh).
+/// `SUEnableAutomaticChecks` is left unset, so Sparkle asks before checking automatically.
+/// Runs only from a packaged app with a feed configured, so `swift run` builds never contact the network.
+@MainActor
+@Observable
+final class AppUpdater {
+    private let controller: SPUStandardUpdaterController?
+    private(set) var canCheckForUpdates = false
+    private var observation: NSKeyValueObservation?
+
+    init() {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let configured = Bundle.main.bundleURL.pathExtension == "app"
+            && (info["SUFeedURL"] as? String)?.isEmpty == false
+            && (info["SUPublicEDKey"] as? String)?.isEmpty == false
+        guard configured else {
+            controller = nil
+            return
+        }
+        let controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+        self.controller = controller
+        // Sparkle's updater lives on the main thread, so its KVO notifications arrive there too.
+        observation = controller.updater.observe(\.canCheckForUpdates, options: [.initial, .new]) { [weak self] _, change in
+            let value = change.newValue ?? false
+            MainActor.assumeIsolated { self?.canCheckForUpdates = value }
+        }
+    }
+
+    func checkForUpdates() { controller?.checkForUpdates(nil) }
 }
 
 @MainActor
