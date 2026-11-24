@@ -18,7 +18,8 @@ struct LibraryTests {
         #expect(Set(result.skills.map(\.id)) == ["example", "cloud-skill"])
         let example = try #require(result.skills.first { $0.id == "example" })
         #expect(example.locations.count == 2)
-        #expect(Set(example.agents) == Set(Agent.allCases))
+        // Every agent that reads ~/.agents/skills or ~/.claude/skills.
+        #expect(Set(example.agents) == Set(Agent.allCases).subtracting([.continueDev, .kiro, .trae, .antigravity]))
         #expect(example.locations.contains { $0.linked })
         #expect(!example.hasDifferentInstructions)
         #expect(example.locations.allSatisfy { $0.installedAt == nil && $0.canRemove })

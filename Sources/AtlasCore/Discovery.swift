@@ -2,24 +2,20 @@ import Foundation
 
 struct Discovery {
     let home: URL
+    let environment: [String: String]
     let codexHome: URL
     let claudeHome: URL
-    let configHome: URL
     let geminiHome: URL
     let globalSkillLock: URL
+    let registry: AgentRegistry
 
-    init(home: URL, environment: [String: String]) {
+    init(home: URL, environment: [String: String], registry: AgentRegistry = .shared) {
         self.home = home.resolvingSymlinksInPath().standardizedFileURL
-        func directory(_ key: String, fallback: String) -> URL {
-            if let path = environment[key], path.hasPrefix("/") {
-                return URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
-            }
-            return home.resolvingSymlinksInPath().appending(path: fallback, directoryHint: .isDirectory)
-        }
-        codexHome = directory("CODEX_HOME", fallback: ".codex")
-        claudeHome = directory("CLAUDE_CONFIG_DIR", fallback: ".claude")
-        configHome = directory("XDG_CONFIG_HOME", fallback: ".config")
-        geminiHome = directory("GEMINI_CLI_HOME", fallback: ".").appending(path: ".gemini").standardizedFileURL
+        self.environment = environment
+        self.registry = registry
+        codexHome = Self.resolve(.environment("CODEX_HOME", fallback: ".codex", path: ""), home: self.home, environment: environment)
+        claudeHome = Self.resolve(.environment("CLAUDE_CONFIG_DIR", fallback: ".claude", path: ""), home: self.home, environment: environment)
+        geminiHome = Self.resolve(.environment("GEMINI_CLI_HOME", fallback: "", path: ".gemini"), home: self.home, environment: environment)
         if let path = environment["XDG_STATE_HOME"], path.hasPrefix("/") {
             globalSkillLock = URL(fileURLWithPath: path).appending(path: "skills/.skill-lock.json")
         } else {
@@ -27,27 +23,38 @@ struct Discovery {
         }
     }
 
-    func installRoot(agent: Agent, project: URL?) -> URL {
-        switch (agent, project) {
-        case (.codex, let project):
-            (project ?? home).appending(path: ".agents/skills")
-        case (.claude, nil):
-            claudeHome.appending(path: "skills")
-        case (.cursor, nil):
-            home.appending(path: ".cursor/skills")
-        case (.gemini, nil):
-            geminiHome.appending(path: "skills")
-        case (.openCode, nil):
-            configHome.appending(path: "opencode/skills")
-        case (.claude, let project?):
-            project.appending(path: ".claude/skills")
-        case (.cursor, let project?):
-            project.appending(path: ".cursor/skills")
-        case (.gemini, let project?):
-            project.appending(path: ".gemini/skills")
-        case (.openCode, let project?):
-            project.appending(path: ".opencode/skills")
+    static func resolve(_ location: RootLocation, home: URL, environment: [String: String]) -> URL {
+        func join(_ base: URL, _ path: String) -> URL {
+            (path.isEmpty ? base : base.appending(path: path, directoryHint: .isDirectory)).standardizedFileURL
         }
+        switch location {
+        case .home(let path):
+            return join(home, path)
+        case .environment(let key, let fallback, let path):
+            if let value = environment[key], value.hasPrefix("/") {
+                return join(URL(fileURLWithPath: value, isDirectory: true), path)
+            }
+            return join(join(home, fallback), path)
+        case .absolute(let path):
+            return URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+        }
+    }
+
+    func resolve(_ location: RootLocation, project: URL? = nil) -> URL {
+        if let project, case .home(let path) = location {
+            return project.appending(path: path, directoryHint: .isDirectory).standardizedFileURL
+        }
+        return Self.resolve(location, home: home, environment: environment)
+    }
+
+    func installRoot(agent: Agent, project: URL?) -> URL {
+        guard let definition = registry.definition(agent.rawValue) else {
+            return home.appending(path: ".agents/skills")
+        }
+        if let project {
+            return project.appending(path: definition.projectInstall, directoryHint: .isDirectory).standardizedFileURL
+        }
+        return resolve(definition.personalInstall)
     }
 
     /// Agents that load a skill installed directly in `agent`'s install folder.
@@ -58,31 +65,62 @@ struct Discovery {
             .first(where: { $0.scope == scope && $0.url.standardizedFileURL.path == root.path })
         else { return [agent] }
         let readers = agents(for: match, folder: root.appending(path: "skill", directoryHint: .isDirectory))
-        return Agent.allCases.filter { readers.contains($0) || $0 == agent }
+        return registry.all.map(\.agent).filter { readers.contains($0) || $0 == agent }
     }
 
+    /// Whether an agent appears to be installed on this Mac.
+    func isDetected(_ definition: AgentDefinition) -> Bool {
+        definition.detection.contains { exists(resolve($0)) }
+    }
+
+    /// One root per physical folder, with every agent that reads it and how deep each one looks.
     func roots(project: URL?, includePluginCache: Bool) -> [SkillRoot] {
-        let globalClaude = installRoot(agent: .claude, project: nil)
-        let legacyCodex = codexHome.appending(path: "skills")
-        var roots = [
-            SkillRoot(url: globalClaude, agents: [.claude, .cursor, .openCode], scope: .personal, excludedFolders: ["synced"]),
-            SkillRoot(url: globalClaude.appending(path: "synced"), agents: [.claude], scope: .account, claudeNamespace: "anthropic-skills"),
-            SkillRoot(url: installRoot(agent: .codex, project: nil), agents: [.codex, .cursor, .gemini, .openCode], scope: .personal, depth: 8),
-            SkillRoot(url: legacyCodex, agents: [.codex, .cursor], scope: .personal, depth: 8),
-            SkillRoot(url: legacyCodex.appending(path: ".system"), agents: [.codex], scope: .builtIn),
-            SkillRoot(url: installRoot(agent: .cursor, project: nil), agents: [.cursor], scope: .personal, depth: 8),
-            SkillRoot(url: installRoot(agent: .gemini, project: nil), agents: [.gemini], scope: .personal),
-            SkillRoot(url: installRoot(agent: .openCode, project: nil), agents: [.openCode], scope: .personal, depth: 8)
-        ]
-        if let project {
-            roots += [
-                SkillRoot(url: installRoot(agent: .claude, project: project), agents: [.claude, .cursor, .openCode], scope: .project, excludedFolders: ["synced"]),
-                SkillRoot(url: installRoot(agent: .codex, project: project), agents: [.codex, .cursor, .gemini, .openCode], scope: .project, depth: 8),
-                SkillRoot(url: project.appending(path: ".codex/skills"), agents: [.cursor], scope: .project, depth: 8),
-                SkillRoot(url: installRoot(agent: .cursor, project: project), agents: [.cursor], scope: .project, depth: 8),
-                SkillRoot(url: installRoot(agent: .gemini, project: project), agents: [.gemini], scope: .project),
-                SkillRoot(url: installRoot(agent: .openCode, project: project), agents: [.openCode], scope: .project, depth: 8)
-            ]
+        struct Entry {
+            var url: URL
+            var scope: SkillScope
+            var reach: [Agent: AgentReach] = [:]
+            var namespace: String?
+            var excluded: Set<String> = []
+        }
+        var entries: [String: Entry] = [:]
+        var order: [String] = []
+        func add(_ rule: RootRule, agent: Agent, url: URL, scope: SkillScope) {
+            let key = url.path
+            if entries[key] == nil {
+                entries[key] = Entry(url: url, scope: rule.scope ?? scope)
+                order.append(key)
+            }
+            var reach = entries[key]!.reach[agent] ?? AgentReach(depth: 0, readsRootManifest: false)
+            reach.depth = max(reach.depth, rule.depth)
+            reach.readsRootManifest = reach.readsRootManifest || rule.readsRootManifest
+            entries[key]!.reach[agent] = reach
+            entries[key]!.namespace = entries[key]!.namespace ?? rule.namespace
+            entries[key]!.excluded.formUnion(rule.excludedFolders)
+        }
+        for definition in registry.all {
+            for rule in definition.globalRoots {
+                add(rule, agent: definition.agent, url: resolve(rule.location), scope: .personal)
+            }
+            if let project {
+                for rule in definition.projectRoots {
+                    add(rule, agent: definition.agent, url: resolve(rule.location, project: project), scope: .project)
+                }
+            }
+        }
+        for directory in registry.customDirectories {
+            let url = resolve(directory.path.hasPrefix("~/") ? .home(String(directory.path.dropFirst(2))) : .absolute(directory.path))
+            for id in directory.agents {
+                guard let agent = registry.definition(id)?.agent else { continue }
+                add(RootRule(.absolute(url.path), depth: directory.depth), agent: agent, url: url, scope: .personal)
+            }
+        }
+        var roots = order.compactMap { key -> SkillRoot? in
+            guard let entry = entries[key] else { return nil }
+            return SkillRoot(
+                url: entry.url, agents: registry.all.map(\.agent).filter { entry.reach[$0] != nil }, reach: entry.reach,
+                scope: entry.scope, depth: entry.reach.values.map(\.depth).max() ?? 1,
+                claudeNamespace: entry.namespace, excludedFolders: entry.excluded
+            )
         }
         roots += claudePlugins(project: project)
         if includePluginCache { roots += codexCache() }
@@ -108,15 +146,12 @@ struct Discovery {
     }
 
     func agents(for root: SkillRoot, folder: URL) -> [Agent] {
-        // Cursor and OpenCode recurse through compatible roots. Gemini only scans the root and
-        // its immediate skill folders, and Codex doesn't use root manifests in this catalog.
-        if folder.path == root.url.path {
-            return root.agents.filter { $0 == .gemini }
+        guard !root.reach.isEmpty else { return root.agents }
+        let depth = folder.standardizedFileURL.pathComponents.count - root.url.standardizedFileURL.pathComponents.count
+        return root.agents.filter { agent in
+            guard let reach = root.reach[agent] else { return false }
+            return depth == 0 ? reach.readsRootManifest : depth <= reach.depth
         }
-        if folder.deletingLastPathComponent().path != root.url.path {
-            return root.agents.filter { $0 != .gemini }
-        }
-        return root.agents
     }
 
     func directoryOrigins(project: URL?) -> [String: String] {

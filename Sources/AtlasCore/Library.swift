@@ -20,6 +20,16 @@ public struct ICloudSkillCopy: Identifiable, Sendable {
     public let agent: Agent
 }
 
+public struct AgentStatus: Identifiable, Sendable {
+    public var id: String { definition.id }
+    public let definition: AgentDefinition
+    /// A config folder or app for this agent exists.
+    public let isDetected: Bool
+    /// At least one of the agent's personal skills folders exists.
+    public let hasSkillFolder: Bool
+    public let personalInstall: URL
+}
+
 public struct InstallTarget: Hashable, Sendable {
     /// Pass this agent to `install` and `destination(for:agent:project:)`.
     public let agent: Agent
@@ -39,15 +49,18 @@ public struct SkillRemovalFailure: Identifiable, Sendable {
 
 public actor Library {
     let discovery: Discovery
+    let stateDirectory: URL
     private let historyFile: URL
     private let fingerprints = FingerprintCache()
 
     public init(
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
         stateDirectory: URL = URL.applicationSupportDirectory.appending(path: "Skills Atlas"),
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        registry: AgentRegistry = .shared
     ) {
-        discovery = Discovery(home: home, environment: environment)
+        discovery = Discovery(home: home, environment: environment, registry: registry)
+        self.stateDirectory = stateDirectory
         historyFile = stateDirectory.appending(path: "catalog.json")
     }
 
@@ -335,13 +348,26 @@ public actor Library {
     }
 
     public func readActivity(source: Agent) throws -> ActivityReport {
-        switch source {
-        case .claude:
+        switch source.definition?.activity {
+        case .claudeTranscripts?:
             try ActivityReader.scan(root: discovery.claudeHome.appending(path: "projects"), source: source)
-        case .gemini:
+        case .geminiSessions?:
             try ActivityReader.scan(root: discovery.geminiHome.appending(path: "tmp"), source: source)
         default:
-            throw AtlasError("Activity is unavailable for \(source.name).")
+            throw AtlasError("Atlas can’t read activity for \(source.name) yet.")
+        }
+    }
+
+    /// Every known agent with whether it looks installed on this Mac.
+    public func agentStatuses() -> [AgentStatus] {
+        discovery.registry.all.map { definition in
+            let roots = definition.globalRoots.map { discovery.resolve($0.location) }
+            return AgentStatus(
+                definition: definition,
+                isDetected: discovery.isDetected(definition),
+                hasSkillFolder: roots.contains { exists($0) },
+                personalInstall: discovery.installRoot(agent: definition.agent, project: nil)
+            )
         }
     }
 

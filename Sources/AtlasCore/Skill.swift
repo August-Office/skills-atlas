@@ -2,32 +2,6 @@ import CryptoKit
 import Foundation
 import Yams
 
-public enum Agent: String, CaseIterable, Codable, Identifiable, Sendable {
-    case codex, claude, cursor, gemini, openCode
-
-    public var id: String { rawValue }
-
-    public var name: String {
-        switch self {
-        case .codex: "Codex"
-        case .claude: "Claude Code"
-        case .cursor: "Cursor"
-        case .gemini: "Gemini CLI"
-        case .openCode: "OpenCode"
-        }
-    }
-
-    public var icon: String {
-        switch self {
-        case .codex: "terminal"
-        case .claude: "asterisk"
-        case .cursor: "cursorarrow"
-        case .gemini: "sparkle"
-        case .openCode: "chevron.left.forwardslash.chevron.right"
-        }
-    }
-}
-
 public struct SkillManifest: Sendable {
     public let name: String
     public let description: String
@@ -120,7 +94,7 @@ private struct ManifestDocument {
     }
 }
 
-public enum SkillScope: String, Sendable {
+public enum SkillScope: String, Hashable, Codable, Sendable {
     case personal = "Personal"
     case project = "Project"
     case account = "Account-synced"
@@ -223,7 +197,7 @@ public struct Skill: Identifiable, Sendable {
     }
 
     public var manifest: SkillManifest { locations[0].manifest }
-    public var agents: [Agent] { Agent.allCases.filter(Set(locations.flatMap(\.agents)).contains) }
+    public var agents: [Agent] { Set(locations.flatMap(\.agents)).sorted() }
     public var firstSeen: Date? { locations.map(\.firstSeen).min() }
     public var latestInstall: Date? { locations.compactMap(\.installedAt).max() }
     public var lastModified: Date? { locations.compactMap(\.modifiedAt).max() }
@@ -305,9 +279,17 @@ public struct AtlasError: LocalizedError {
     init(_ text: String) { errorDescription = text }
 }
 
+/// How far below a root one agent looks for skills.
+struct AgentReach: Hashable {
+    var depth: Int
+    var readsRootManifest: Bool
+}
+
 struct SkillRoot {
     let url: URL
     let agents: [Agent]
+    /// Per-agent depth rules. Roots without entries attribute every folder to `agents`.
+    var reach: [Agent: AgentReach] = [:]
     let scope: SkillScope
     var depth = 1
     var origin: String?

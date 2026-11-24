@@ -51,6 +51,7 @@ final class LibraryModel {
     var inspectorTab: InspectorTab = .overview
     var installedSkillID: String?
     private var reloadRequested = false
+    private var settingsLoaded = false
     private var includesPluginCache = false
 
     private let iCloudFolder = FileManager.default.homeDirectoryForCurrentUser
@@ -70,6 +71,10 @@ final class LibraryModel {
             return
         }
         loading = true
+        if !settingsLoaded {
+            await library.loadAgentSettings()
+            settingsLoaded = true
+        }
         repeat {
             reloadRequested = false
             let snapshot = project

@@ -266,7 +266,10 @@ struct InstallTargetTests {
         let targets = await fixture.library.installTargets(for: [.codex, .cursor, .gemini, .openCode], project: nil)
         #expect(targets.map(\.agent) == [.codex])
         #expect(targets.first?.serves == [.codex, .cursor, .gemini, .openCode])
-        #expect(targets.first?.alsoReadBy == [])
+        // ~/.agents/skills is the shared folder, so other agents read it too, but never Claude Code.
+        let others = try #require(targets.first?.alsoReadBy)
+        #expect(others.contains(.copilot) && others.contains(.goose))
+        #expect(!others.contains(.claude) && !others.contains(.kiro))
     }
 
     @Test func singleAgentUsesItsOwnFolderWithoutExposingOthers() async throws {
@@ -277,14 +280,15 @@ struct InstallTargetTests {
         #expect(cursor.first?.alsoReadBy == [])
 
         let claude = await fixture.library.installTargets(for: [.claude], project: nil)
-        #expect(claude.first?.alsoReadBy == [.cursor, .openCode])
+        #expect(claude.first?.alsoReadBy == [.cursor, .openCode, .copilot, .amp, .goose, .augment])
     }
 
-    @Test func allAgentsNeedsTwoFolders() async throws {
+    @Test func allAgentsNeedOnlyTheFoldersNoSharedFolderCovers() async throws {
         let fixture = try TestHome()
         defer { fixture.cleanUp() }
         let targets = await fixture.library.installTargets(for: Set(Agent.allCases), project: nil)
-        #expect(targets.map(\.agent) == [.codex, .claude])
+        // Continue, Kiro, Trae and Antigravity read neither ~/.agents/skills nor ~/.claude/skills.
+        #expect(targets.map(\.agent) == [.codex, .claude, .continueDev, .kiro, .trae, .antigravity])
         #expect(Set(targets.flatMap(\.serves)) == Set(Agent.allCases))
     }
 }
