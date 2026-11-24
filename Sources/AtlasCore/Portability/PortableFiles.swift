@@ -119,6 +119,17 @@ enum DittoArchive {
             throw AtlasError("Extraction folder isn’t empty.")
         }
         try run("/usr/bin/ditto", ["-x", "-k", "--norsrc", "--noextattr", "--noqtn", "--noacl", archive.path, directory.path])
+        // zipinfo shows DOS- and NTFS-made entries without Unix permissions, so a link can slip past the
+        // listing check. Check what ditto actually created, and remove everything if it isn't plain.
+        let manager = FileManager.default
+        let entries = manager.enumerator(atPath: directory.path)
+        while let path = entries?.nextObject() as? String {
+            let type = (try? manager.attributesOfItem(atPath: directory.appending(path: path).path))?[.type] as? FileAttributeType
+            guard type == .typeRegular || type == .typeDirectory else {
+                try? manager.removeItem(at: directory)
+                throw AtlasError("\(archive.lastPathComponent) contains links or special files. Atlas only opens archives of regular files.")
+            }
+        }
     }
 
     @discardableResult
