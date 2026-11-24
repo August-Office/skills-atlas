@@ -43,7 +43,7 @@ public struct GitHubRateLimitError: LocalizedError, Sendable {
         } else {
             text += ". Try again later."
         }
-        if !authenticated { text += " Adding a GitHub token in Settings raises the limit from 60 to 5,000 requests an hour." }
+        if !authenticated { text += " Adding a GitHub token in Updates raises the limit from 60 to 5,000 requests an hour." }
         return text
     }
 }
@@ -223,7 +223,7 @@ public actor GitHubClient {
             }
             throw AtlasError("GitHub refused the request (HTTP 403). The repository may be private or blocked.")
         case 401:
-            throw AtlasError("GitHub rejected the saved token. Replace or remove it in Settings.")
+            throw AtlasError("GitHub rejected the saved token. Replace or remove it in Updates.")
         case 404:
             throw AtlasError(notFound)
         default:

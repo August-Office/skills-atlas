@@ -19,6 +19,8 @@ First public release candidate (0.1.0).
 - Transparent installs: the review lists every file, flags hidden, executable and linked entries, and
   refuses to install a folder that changed after review. Installs are atomic and record a receipt.
 - Discover: search and install from Skills.sh.
+- Discover accepts a pasted Skills CLI command (`npx skills add owner/repo --skill … -a …`). Atlas
+  reads it without running it and opens the usual review with the requested skills and agents.
 - Removal to the Trash, including linked copies.
 - iCloud Drive sync of personal skills between Macs, with conflict detection.
 - Activity: counts of skill calls per model from local Claude Code and Gemini CLI history, on request.

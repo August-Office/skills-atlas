@@ -860,6 +860,16 @@ extension LibraryView {
             NSApp.terminate(nil)
             return
         }
+        if only == "command", let command = ProcessInfo.processInfo.environment["ATLAS_SNAPSHOT_COMMAND"] {
+            // Pastes a Skills CLI command into Discover. Lists the source over the network once.
+            filter = .discover
+            SourceBrowser.shared.address = command
+            await SourceBrowser.shared.listAddress()
+            await SnapshotCapture.settle(1.5)
+            SnapshotCapture.capture("command-discover")
+            NSApp.terminate(nil)
+            return
+        }
         if only == "narrow" {
             filter = .all
             model.selectedSkillID = model.skills.first?.id
@@ -894,6 +904,19 @@ extension LibraryView {
                 await shot("06-health", wait: 6)
                 filter = .updates
                 await shot("07-updates", wait: 1.5)
+                // Opt-in: one GitHub tree request for the first repository, then one review download.
+                if ProcessInfo.processInfo.environment["ATLAS_SNAPSHOT_NETWORK"] == "1" {
+                    let updates = UpdatesStore.shared
+                    await updates.checkFirstRepositoryForSnapshot()
+                    await shot("07-updates-checked", wait: 1)
+                    if let status = updates.candidates.compactMap({ updates.statuses[$0.id] }).first(where: { $0.state == .updateAvailable || $0.state == .upToDate }),
+                       let plan = try? await updates.plan(status) {
+                        updates.reviewing = plan
+                        await shot("07-updates-review", wait: 1.5)
+                        updates.reviewing = nil
+                        await SnapshotCapture.settle(0.6)
+                    }
+                }
                 filter = .all
                 model.showingMatrix = true
                 await shot("08-matrix", wait: 3)
@@ -972,6 +995,19 @@ extension LibraryView {
                 await shot("40-narrow-home")
                 filter = .all
                 await shot("41-narrow-all")
+                SnapshotCapture.prepareWindow(width: 920, height: 640)
+                filter = .updates
+                await shot("42-narrow-updates")
+                filter = .discover
+                if let sample {
+                    await SourceBrowser.shared.list(LocalFolderSource(folder: sample.locations[0].folder.deletingLastPathComponent()))
+                }
+                await shot("43-narrow-discover-source", wait: 1.2)
+                filter = .all
+                model.selectedSkillID = sample?.id
+                model.inspectorTab = .versions
+                await shot("44-narrow-versions")
+                model.inspectorTab = .overview
                 SnapshotCapture.prepareWindow()
             }
         }

@@ -11,51 +11,115 @@ enum RemoteAccess {
     )
 }
 
-/// Update checks for skills with a known GitHub source. Nothing goes online until the person asks.
+/// Update state shared across visits to the Updates screen, so a check isn't lost when the
+/// person looks at a skill and comes back. Nothing here goes online on its own.
+@MainActor
+@Observable
+final class UpdatesStore {
+    static let shared = UpdatesStore()
+
+    private(set) var candidates: [UpdateCandidate] = []
+    private(set) var loadedCandidates = false
+    private(set) var statuses: [String: UpdateStatus] = [:]
+    /// Copies updated since the last check.
+    private(set) var updated: Set<String> = []
+    private(set) var checking = false
+    private(set) var checkedAt: Date?
+    private(set) var rateLimit: GitHubRateLimit?
+    private(set) var hasToken = false
+    var error: String?
+    /// The update under review in the sheet.
+    var reviewing: UpdatePlan?
+
+    func loadCandidates(_ model: LibraryModel) async {
+        candidates = await model.library.updateCandidates(in: model.skills, project: model.project)
+        loadedCandidates = true
+        refreshTokenState()
+    }
+
+    func refreshTokenState() {
+        hasToken = RemoteAccess.token.token() != nil
+    }
+
+    /// One GitHub request per repository. Only called from the Check for Updates button.
+    func check() async {
+        guard !checking, !candidates.isEmpty else { return }
+        checking = true
+        error = nil
+        defer { checking = false }
+        let results = await UpdateChecker(client: RemoteAccess.client).check(candidates)
+        statuses = Dictionary(results.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        updated = []
+        checkedAt = Date()
+        rateLimit = await RemoteAccess.client.rateLimit
+    }
+
+    func plan(_ status: UpdateStatus) async throws -> UpdatePlan {
+        do {
+            let plan = try await UpdateChecker(client: RemoteAccess.client).plan(status)
+            rateLimit = await RemoteAccess.client.rateLimit
+            return plan
+        } catch {
+            rateLimit = await RemoteAccess.client.rateLimit
+            throw error
+        }
+    }
+
+    func markUpdated(_ id: String) { updated.insert(id) }
+
+    /// Updates that need no decision: an update is available and the copy has no local changes.
+    var quietUpdates: [UpdateStatus] {
+        candidates.compactMap { statuses[$0.id] }.filter {
+            $0.state == .updateAvailable && $0.localModifications == .unmodified && !updated.contains($0.id)
+        }
+    }
+
+    var isRateLimited: Bool { rateLimit?.remaining == 0 }
+
+    #if DEBUG
+    /// Snapshot runs check one repository only, to stay far below GitHub's anonymous limit.
+    func checkFirstRepositoryForSnapshot() async {
+        guard let first = candidates.first else { return }
+        let all = candidates
+        candidates = all.filter { $0.reference.owner == first.reference.owner && $0.reference.repo == first.reference.repo }
+        await check()
+        candidates = all
+    }
+    #endif
+}
+
+/// Update checks for skills with a known GitHub source.
 struct UpdatesView: View {
     let model: LibraryModel
     let openSkill: (String) -> Void
-    @State private var candidates: [UpdateCandidate] = []
-    @State private var statuses: [String: UpdateStatus] = [:]
-    @State private var checking = false
-    @State private var plan: UpdatePlan?
+    @State private var store = UpdatesStore.shared
     @State private var preparing: String?
-    @State private var error: String?
     @State private var showingToken = false
+    @State private var showingBatch = false
+
+    private var candidateKey: String { "\(model.skills.count)|\(model.project?.path ?? "")|\(store.updated.count)" }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Updates").font(AtlasFont.title).tracking(-0.7).accessibilityAddTraits(.isHeader)
-                        Text("Atlas checks GitHub only when you choose Check for Updates. Local edits are never overwritten without asking.")
-                            .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-                    }
-                    Spacer()
-                    Button("GitHub Token…") { showingToken = true }
-                    Button { Task { await check() } } label: {
-                        Label(checking ? "Checking…" : "Check for Updates", systemImage: "arrow.down.circle")
-                    }
-                    .buttonStyle(AtlasButtonStyle(prominent: true))
-                    .disabled(checking || candidates.isEmpty)
+                header
+                if let error = store.error {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .buttonStyle(AtlasButtonStyle())
-
-                if let error {
-                    Label(error, systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true)
-                }
-                if candidates.isEmpty {
-                    ContentUnavailableView {
-                        Label("No Skills to Check", systemImage: "arrow.down.circle")
-                    } description: {
-                        Text("Atlas can check skills installed from GitHub, through Discover or the Skills CLI. Other copies have no source to compare against.")
+                if store.isRateLimited { rateLimitNotice }
+                if !store.statuses.isEmpty { totals }
+                if store.candidates.isEmpty {
+                    if store.loadedCandidates {
+                        ContentUnavailableView {
+                            Label("No Skills to Check", systemImage: "arrow.down.circle")
+                        } description: {
+                            Text("Atlas checks skills installed from GitHub, through Discover or the Skills CLI. Other copies have no source to compare with.")
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 280)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 260)
                 } else {
-                    DetailGroup(title: "\(candidates.count) Skills With a Known Source") {
-                        ForEach(candidates) { candidate in row(candidate) }
-                    }
+                    list
                 }
             }
             .frame(maxWidth: 1050, alignment: .leading)
@@ -64,61 +128,240 @@ struct UpdatesView: View {
         }
         .background(AtlasColor.canvas)
         .foregroundStyle(AtlasColor.ink)
-        .task(id: model.skills.count) {
-            candidates = await model.library.updateCandidates(in: model.skills, project: model.project)
+        .task(id: candidateKey) { await store.loadCandidates(model) }
+        .sheet(item: Binding(get: { store.reviewing.map(PlanBox.init) }, set: { if $0 == nil { store.reviewing = nil } })) { box in
+            UpdateReviewSheet(plan: box.plan, model: model, store: store)
         }
-        .sheet(item: Binding(get: { plan.map(PlanBox.init) }, set: { if $0 == nil { plan = nil } })) { box in
-            UpdatePlanSheet(plan: box.plan, model: model)
+        .sheet(isPresented: $showingToken) { GitHubTokenSheet(store: store) }
+        .sheet(isPresented: $showingBatch) { BatchUpdateSheet(statuses: store.quietUpdates, model: model, store: store) }
+    }
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Updates").font(AtlasFont.title).tracking(-0.7).accessibilityAddTraits(.isHeader)
+                Text(subtitle)
+                    .font(AtlasFont.caption)
+                    .foregroundStyle(AtlasColor.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Button("GitHub Token…") { showingToken = true }
+                .help(store.hasToken ? "A GitHub token is saved in your Keychain" : "Add an optional token to raise GitHub’s request limit")
+            Button { Task { await store.check() } } label: {
+                Label(store.checking ? "Checking" : "Check for Updates", systemImage: "arrow.down.circle")
+            }
+            .buttonStyle(AtlasButtonStyle(prominent: true))
+            .disabled(store.checking || store.candidates.isEmpty)
+            .help("Ask GitHub for the latest version of each skill. One request per repository.")
         }
-        .sheet(isPresented: $showingToken) { GitHubTokenSheet() }
+        .buttonStyle(AtlasButtonStyle())
+    }
+
+    private var subtitle: String {
+        guard let checkedAt = store.checkedAt else {
+            return "Atlas contacts GitHub only when you check. It never replaces local changes without asking."
+        }
+        var text = "Checked \(checkedAt.formatted(date: .omitted, time: .shortened))"
+        if let limit = store.rateLimit {
+            text += " · \(limit.remaining) of \(limit.limit) GitHub requests left, resets at \(limit.reset.formatted(date: .omitted, time: .shortened))"
+        }
+        return text
+    }
+
+    private var rateLimitNotice: some View {
+        HStack(spacing: 12) {
+            Label(store.rateLimit.map { "GitHub’s request limit is used up until \($0.reset.formatted(date: .omitted, time: .shortened))." }
+                  ?? "GitHub’s request limit is used up.", systemImage: "hourglass")
+            Spacer(minLength: 0)
+            if !store.hasToken {
+                Button("Add GitHub Token…") { showingToken = true }
+                    .buttonStyle(AtlasButtonStyle())
+                    .help("A token raises the limit from 60 to 5,000 requests an hour")
+            }
+        }
+        .padding(12)
+        .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(AtlasColor.border))
+    }
+
+    private var totals: some View {
+        let statuses = store.candidates.compactMap { store.statuses[$0.id] }
+        let available = statuses.count { $0.state == .updateAvailable && !store.updated.contains($0.id) }
+        let current = statuses.count { $0.state == .upToDate || store.updated.contains($0.id) }
+        let edited = statuses.count { $0.localModifications == .modified }
+        let failed = statuses.count { if case .failed = $0.state { true } else { $0.state == .notFound } }
+        return HStack(spacing: 0) {
+            metric("Update Available", available, "A newer version is on GitHub")
+            Divider()
+            metric("Up to Date", current, "Matches the latest version on GitHub")
+            Divider()
+            metric("Local Changes", edited, "Edited after install. Updating asks what to keep.")
+            Divider()
+            metric("Can’t Check", failed, "GitHub couldn’t be reached or the skill moved")
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(AtlasColor.border))
+    }
+
+    private func metric(_ title: String, _ value: Int, _ help: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted).lineLimit(1)
+            Text(value, format: .number).font(AtlasFont.heading).monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .help(help)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var sortedCandidates: [UpdateCandidate] {
+        func rank(_ candidate: UpdateCandidate) -> Int {
+            guard let status = store.statuses[candidate.id], !store.updated.contains(candidate.id) else { return 3 }
+            switch status.state {
+            case .updateAvailable: return 0
+            case .failed, .notFound: return 1
+            case .upToDate: return 2
+            }
+        }
+        return store.candidates.enumerated().sorted { a, b in
+            let left = rank(a.element), right = rank(b.element)
+            return left == right ? a.offset < b.offset : left < right
+        }.map(\.element)
+    }
+
+    private var list: some View {
+        let quiet = store.quietUpdates.count
+        let candidates = sortedCandidates
+        return AtlasCard {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text(candidates.count == 1 ? "1 Skill With a Known Source" : "\(candidates.count) Skills With a Known Source")
+                        .font(AtlasFont.section)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    if quiet > 0 {
+                        Button("Update All Without Local Changes…") { showingBatch = true }
+                            .buttonStyle(AtlasButtonStyle())
+                            .disabled(preparing != nil)
+                            .help("Review and update \(quiet == 1 ? "1 skill" : "\(quiet) skills") that have no local changes")
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, quiet > 0 ? 9 : 16)
+                .background(AtlasColor.inset)
+                AtlasDivider()
+                ForEach(candidates) { candidate in
+                    row(candidate)
+                    if candidate.id != candidates.last?.id { AtlasDivider().padding(.horizontal, 16) }
+                }
+            }
+        }
     }
 
     private func row(_ candidate: UpdateCandidate) -> some View {
-        let status = statuses[candidate.id]
-        return HStack(alignment: .firstTextBaseline) {
-            VStack(alignment: .leading, spacing: 3) {
-                Button(candidate.location.manifest.name) {
-                    if let skill = model.skills.first(where: { $0.locations.contains { $0.id == candidate.id } }) { openSkill(skill.id) }
+        let status = store.statuses[candidate.id]
+        let updated = store.updated.contains(candidate.id)
+        let local = status?.localModifications ?? Self.uncheckedLocalState(candidate)
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(candidate.location.manifest.name).font(AtlasFont.rowTitle).lineLimit(1)
+                Text(sourceLine(candidate))
+                    .font(AtlasFont.caption)
+                    .foregroundStyle(AtlasColor.muted)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(candidate.reference.path.isEmpty ? candidate.location.folder.path
+                          : "\(candidate.reference.path) in \(candidate.reference.owner)/\(candidate.reference.repo)\(candidate.lockEntry != nil ? ", installed with the Skills CLI" : "")")
+                if !updated, case .failed(let reason) = status?.state {
+                    Text(reason)
+                        .font(AtlasFont.caption)
+                        .foregroundStyle(AtlasColor.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .buttonStyle(.link)
-                .font(AtlasFont.rowTitle)
-                Text("\(candidate.reference.owner)/\(candidate.reference.repo) · \((candidate.location.folder.path as NSString).abbreviatingWithTildeInPath)")
-                    .font(AtlasFont.metadata).foregroundStyle(AtlasColor.muted).lineLimit(1).truncationMode(.middle)
             }
-            Spacer()
-            Text(statusText(status)).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-            if status?.state == .updateAvailable {
-                Button(preparing == candidate.id ? "Preparing…" : "Review Update…") { Task { await review(status!) } }
-                    .buttonStyle(AtlasButtonStyle())
-                    .disabled(preparing != nil)
+            Spacer(minLength: 8)
+            if !updated, local != .unmodified {
+                tag(local == .modified ? "Local Changes" : "No Install Record",
+                    help: local == .modified ? "Edited after install. Updating asks what to keep."
+                        : "Atlas didn’t record what was installed, so it can’t tell whether this copy was edited. Updating asks what to keep.")
             }
+            stateLabel(status, updated: updated)
+            if !updated, let status, status.state == .updateAvailable {
+                let isPreparing = preparing == candidate.id
+                ZStack {
+                    Button("Review Update…") { Task { await review(status) } }
+                        .buttonStyle(AtlasButtonStyle())
+                        .disabled(preparing != nil)
+                        .opacity(isPreparing ? 0 : 1)
+                        .accessibilityLabel("Review update for \(candidate.location.manifest.name)")
+                    if isPreparing { ProgressView().controlSize(.small).accessibilityLabel("Downloading") }
+                }
+                .fixedSize()
+            }
+            Button {
+                if let skill = model.skills.first(where: { $0.locations.contains { $0.id == candidate.id } }) { openSkill(skill.id) }
+            } label: {
+                Label("Open in Library", systemImage: "arrow.up.forward").labelStyle(.iconOnly)
+            }
+            .buttonStyle(.borderless)
+            .help("Open \(candidate.location.manifest.name) in Library")
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
     }
 
-    private func statusText(_ status: UpdateStatus?) -> String {
-        guard let status else { return "Not checked" }
-        let local = status.localModifications == .modified ? " · edited here" : ""
-        switch status.state {
-        case .upToDate: return "Up to date" + local
-        case .updateAvailable: return "Update available" + local
-        case .notFound: return "No longer in the repository"
-        case .failed(let reason): return reason
-        }
+    private func sourceLine(_ candidate: UpdateCandidate) -> String {
+        "\(candidate.reference.owner)/\(candidate.reference.repo) · \(InstructionView.shortPath(candidate.location))"
     }
 
-    private func check() async {
-        checking = true
-        error = nil
-        defer { checking = false }
-        let results = await UpdateChecker(client: RemoteAccess.client).check(candidates)
-        statuses = Dictionary(uniqueKeysWithValues: results.map { ($0.id, $0) })
+    private func tag(_ text: String, help: String) -> some View {
+        Text(text)
+            .font(AtlasFont.caption)
+            .foregroundStyle(AtlasColor.muted)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(AtlasColor.fill, in: RoundedRectangle(cornerRadius: 4))
+            .fixedSize()
+            .help(help)
+    }
+
+    @ViewBuilder
+    private func stateLabel(_ status: UpdateStatus?, updated: Bool) -> some View {
+        Group {
+            if updated {
+                Label("Updated", systemImage: "checkmark.circle.fill")
+            } else if let status {
+                switch status.state {
+                case .upToDate: Label("Up to Date", systemImage: "checkmark.circle")
+                case .updateAvailable: Label("Update Available", systemImage: "arrow.down.circle.fill").foregroundStyle(AtlasColor.ink)
+                case .notFound:
+                    Label("Not Found", systemImage: "questionmark.circle")
+                        .help("The repository no longer has this skill at \(status.remotePath ?? "the recorded folder")")
+                case .failed: Label("Can’t Check", systemImage: "exclamationmark.triangle")
+                }
+            } else {
+                Label("Not Checked", systemImage: "circle.dashed")
+            }
+        }
+        .font(AtlasFont.caption)
+        .foregroundStyle(AtlasColor.muted)
+        .fixedSize()
     }
 
     private func review(_ status: UpdateStatus) async {
         preparing = status.id
+        store.error = nil
         defer { preparing = nil }
-        do { plan = try await UpdateChecker(client: RemoteAccess.client).plan(status) }
-        catch { self.error = error.localizedDescription }
+        do { store.reviewing = try await store.plan(status) }
+        catch { store.error = error.localizedDescription }
+    }
+
+    /// Before a check, only what's cheap to know offline: an Atlas receipt whose fingerprint differs.
+    private static func uncheckedLocalState(_ candidate: UpdateCandidate) -> LocalModificationState {
+        guard let installed = candidate.installedFingerprint, let current = candidate.location.fingerprint else { return .unmodified }
+        return installed == current ? .unmodified : .modified
     }
 
     private struct PlanBox: Identifiable {
@@ -128,57 +371,140 @@ struct UpdatesView: View {
 }
 
 /// Shows exactly what an update changes, then applies the person's decision.
-private struct UpdatePlanSheet: View {
+private struct UpdateReviewSheet: View {
     @Environment(\.dismiss) private var dismiss
     let plan: UpdatePlan
     let model: LibraryModel
+    let store: UpdatesStore
+    @State private var decision: UpdateDecision
     @State private var working = false
     @State private var error: String?
 
+    init(plan: UpdatePlan, model: LibraryModel, store: UpdatesStore) {
+        self.plan = plan
+        self.model = model
+        self.store = store
+        _decision = State(initialValue: plan.requiresDecision ? .keepBoth : .update)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Update \(plan.location.manifest.name)").font(AtlasFont.heading)
-            Text((plan.location.folder.path as NSString).abbreviatingWithTildeInPath).font(AtlasFont.metadata).foregroundStyle(AtlasColor.muted)
-            if plan.requiresDecision {
-                Label(plan.localModifications == .modified
-                      ? "This copy was edited after Atlas installed it. Choose how to handle your edits."
-                      : "Atlas can’t tell whether this copy was edited. Choose how to handle it.",
-                      systemImage: "exclamationmark.triangle")
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            ScrollView { PackageDifferenceView(difference: plan.difference).padding(.vertical, 4) }
-                .frame(minHeight: 260)
-            Text("Atlas backs up the current copy first, so you can restore it from the Versions tab.")
-                .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-            if let error { Label(error, systemImage: "exclamationmark.triangle") }
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { plan.staged.discard(); dismiss() }.keyboardShortcut(.cancelAction)
-                if plan.requiresDecision {
-                    Button("Keep My Edits as a Backup") { apply(.keepBoth) }
-                    Button("Replace My Edits", role: .destructive) { apply(.overwriteLocalChanges) }
-                } else {
-                    Button("Update") { apply(.update) }
-                        .buttonStyle(AtlasButtonStyle(prominent: true))
-                        .keyboardShortcut(.defaultAction)
+            HStack(spacing: 12) {
+                PackageIcon(size: 43)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Review Update").font(AtlasFont.heading).tracking(-0.5).accessibilityAddTraits(.isHeader)
+                    Text(headline).foregroundStyle(AtlasColor.muted).lineLimit(1).truncationMode(.middle)
                 }
+            }
+            Text(InstructionView.shortPath(plan.location))
+                .font(AtlasFont.metadata)
+                .foregroundStyle(AtlasColor.muted)
+                .textSelection(.enabled)
+            PackageDifferenceView(difference: plan.difference)
+                .frame(maxHeight: .infinity, alignment: .top)
+            if plan.requiresDecision { decisions }
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true)
+            }
+            AtlasDivider()
+            HStack {
+                Text("Atlas backs up the current copy first. Restore it from the Versions tab.")
+                    .font(AtlasFont.caption)
+                    .foregroundStyle(AtlasColor.muted)
+                Spacer()
+                if working { ProgressView().controlSize(.small) }
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button(applyTitle) { apply() }
+                    .buttonStyle(AtlasButtonStyle(prominent: true))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(plan.requiresDecision && decision == .update)
             }
             .buttonStyle(AtlasButtonStyle())
             .disabled(working)
         }
         .font(AtlasFont.body)
-        .padding(22)
-        .frame(width: 720, height: 560)
+        .foregroundStyle(AtlasColor.ink)
+        .padding(24)
+        .frame(width: 820, height: plan.requiresDecision ? 680 : 600)
         .background(AtlasColor.canvas)
+        .interactiveDismissDisabled(working)
+        .onDisappear { plan.staged.discard() }
     }
 
-    private func apply(_ decision: UpdateDecision) {
+    private var headline: String {
+        var parts = [plan.location.manifest.name]
+        let reference = plan.status.candidate.reference
+        parts.append("\(reference.owner)/\(reference.repo)")
+        let old = plan.location.manifest.version, new = plan.staged.manifest.version
+        if let new, old != new { parts.append("Version \(old ?? "unknown") → \(new)") }
+        if let commit = plan.staged.provenance.commit { parts.append("Commit \(commit.prefix(7))") }
+        return parts.joined(separator: " · ")
+    }
+
+    private var applyTitle: String {
+        switch decision {
+        case .update: "Update"
+        case .overwriteLocalChanges: "Overwrite and Update"
+        case .keepBoth: "Keep Both and Update"
+        }
+    }
+
+    private var decisions: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(plan.localModifications == .modified
+                  ? "This copy has local changes. Choose what happens to them."
+                  : "Atlas can’t tell whether this copy has local changes. Choose what happens to it.",
+                  systemImage: "exclamationmark.triangle")
+                .font(AtlasFont.label)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                option(.update, "Update", "Only for copies without local changes.")
+                option(.overwriteLocalChanges, "Overwrite Local Changes", "Back up your copy, then replace it.")
+                option(.keepBoth, "Keep Both", "Keep your copy as a permanent backup, then replace it.")
+            }
+        }
+    }
+
+    private func option(_ value: UpdateDecision, _ title: String, _ detail: String) -> some View {
+        let enabled = value != .update
+        let chosen = decision == value
+        let shape = RoundedRectangle(cornerRadius: 8)
+        return Button { decision = value } label: {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: chosen ? "largecircle.fill.circle" : "circle")
+                    .foregroundStyle(chosen ? AtlasColor.ink : AtlasColor.muted)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(AtlasFont.label)
+                    Text(detail).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(chosen ? AtlasColor.fill : AtlasColor.canvas, in: shape)
+            .overlay(shape.strokeBorder(chosen ? AtlasColor.focus : AtlasColor.border))
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.5)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func apply() {
+        guard !working, !(plan.requiresDecision && decision == .update) else { return }
         working = true
+        error = nil
+        let decision = decision
         Task {
             defer { working = false }
             do {
                 _ = try await model.library.applyUpdate(plan, decision: decision)
-                plan.staged.discard()
+                store.markUpdated(plan.location.id)
                 await model.reload()
                 dismiss()
             } catch {
@@ -188,323 +514,214 @@ private struct UpdatePlanSheet: View {
     }
 }
 
-/// Added, removed and changed files, with line diffs for text.
-struct PackageDifferenceView: View {
-    let difference: PackageDifference
+/// Downloads every update that needs no decision, shows what each changes, then applies them.
+private struct BatchUpdateSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let statuses: [UpdateStatus]
+    let model: LibraryModel
+    let store: UpdatesStore
+
+    private enum Phase { case preparing, ready, applying, done }
+    @State private var phase = Phase.preparing
+    @State private var plans: [UpdatePlan] = []
+    @State private var skipped: [(name: String, reason: String)] = []
+    @State private var results: [String: String] = [:]
+    @State private var failures: [String: String] = [:]
+    @State private var expanded: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if difference.isIdentical {
-                Label("The packages are identical.", systemImage: "checkmark.circle")
-            } else {
-                Text("\(difference.added.count) added · \(difference.removed.count) removed · \(difference.modified.count) changed · \(difference.unchangedCount) unchanged")
-                    .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Update Without Local Changes").font(AtlasFont.heading).tracking(-0.5).accessibilityAddTraits(.isHeader)
+                Text(phase == .preparing
+                     ? "Downloading \(min(plans.count + skipped.count + 1, statuses.count)) of \(statuses.count) to show what changes"
+                     : "These copies have no local changes. Atlas backs up each one before replacing it.")
+                    .font(AtlasFont.caption)
+                    .foregroundStyle(AtlasColor.muted)
             }
-            ForEach(difference.files) { file in
-                DisclosureGroup {
-                    if file.isBinary {
-                        Text("Binary file: \(file.oldSize.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "none") → \(file.newSize.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "none")")
-                            .font(AtlasFont.caption)
-                    } else {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(Array(file.hunks.enumerated()), id: \.offset) { _, hunk in
-                                Text(hunk.header).font(AtlasFont.metadata).foregroundStyle(AtlasColor.muted).padding(.vertical, 2)
-                                ForEach(Array(hunk.lines.enumerated()), id: \.offset) { _, line in
-                                    Text(verbatim: prefix(line.kind) + line.text)
-                                        .font(AtlasFont.metadata)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(background(line.kind))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(plans, id: \.location.id) { plan in planRow(plan) }
+                    if phase == .preparing { ProgressView().controlSize(.small) }
+                    if !skipped.isEmpty {
+                        DetailGroup(title: "Skipped", icon: "arrow.uturn.right") {
+                            ForEach(Array(skipped.enumerated()), id: \.offset) { _, item in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.name).font(AtlasFont.rowTitle)
+                                    Text(item.reason).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
                         }
-                        .textSelection(.enabled)
-                    }
-                } label: {
-                    HStack {
-                        Text(file.status.rawValue.capitalized).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted).frame(width: 64, alignment: .leading)
-                        Text(file.path).font(AtlasFont.metadata)
-                        if file.executableChanged { Text("Executable changed").font(AtlasFont.caption) }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-        }
-    }
-
-    private func prefix(_ kind: DiffLine.Kind) -> String {
-        switch kind {
-        case .added: "+ "
-        case .removed: "− "
-        case .context: "  "
-        }
-    }
-
-    private func background(_ kind: DiffLine.Kind) -> Color {
-        switch kind {
-        case .added: Color.green.opacity(0.12)
-        case .removed: Color.red.opacity(0.12)
-        case .context: .clear
-        }
-    }
-}
-
-/// Stores an optional GitHub token in the Keychain to raise the request limit from 60 an hour.
-private struct GitHubTokenSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var token = ""
-    @State private var hasToken = RemoteAccess.token.token() != nil
-    @State private var error: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("GitHub Token").font(AtlasFont.heading)
-            Text("Optional. Without a token GitHub allows 60 requests an hour. A token with no scopes (read-only public access) raises that to 5,000. Atlas keeps it in your Keychain and sends it only to api.github.com.")
-                .foregroundStyle(AtlasColor.muted).fixedSize(horizontal: false, vertical: true)
-            SecureField(hasToken ? "A token is saved" : "Token", text: $token)
-            if let error { Label(error, systemImage: "exclamationmark.triangle") }
+            .frame(maxHeight: .infinity)
+            AtlasDivider()
             HStack {
-                if hasToken {
-                    Button("Remove Token", role: .destructive) {
-                        do { try RemoteAccess.token.delete(); hasToken = false } catch { self.error = error.localizedDescription }
-                    }
-                }
+                if phase == .applying { ProgressView().controlSize(.small) }
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save") {
-                    do { try RemoteAccess.token.save(token.trimmingCharacters(in: .whitespacesAndNewlines)); dismiss() }
-                    catch { self.error = error.localizedDescription }
+                if phase == .done {
+                    Button("Done") { dismiss() }
+                        .buttonStyle(AtlasButtonStyle(prominent: true))
+                        .keyboardShortcut(.defaultAction)
+                } else {
+                    Button("Cancel", role: .cancel) { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                        .disabled(phase == .applying)
+                    Button(plans.count == 1 ? "Update 1 Skill" : "Update \(plans.count) Skills") { Task { await apply() } }
+                        .buttonStyle(AtlasButtonStyle(prominent: true))
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(phase != .ready || plans.isEmpty)
                 }
-                .buttonStyle(AtlasButtonStyle(prominent: true))
-                .disabled(token.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             .buttonStyle(AtlasButtonStyle())
         }
         .font(AtlasFont.body)
-        .padding(22)
+        .foregroundStyle(AtlasColor.ink)
+        .padding(24)
+        .frame(width: 820, height: 620)
+        .background(AtlasColor.canvas)
+        .interactiveDismissDisabled(phase == .applying)
+        .task { await prepare() }
+        .onDisappear { for plan in plans { plan.staged.discard() } }
+    }
+
+    private func planRow(_ plan: UpdatePlan) -> some View {
+        let id = plan.location.id
+        let isExpanded = expanded == id
+        return AtlasCard {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(plan.location.manifest.name).font(AtlasFont.rowTitle)
+                        HStack(spacing: 0) {
+                            DiffSummary(difference: plan.difference)
+                            Text(" · " + InstructionView.shortPath(plan.location))
+                                .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                                .lineLimit(1).truncationMode(.middle)
+                        }
+                    }
+                    Spacer()
+                    if let result = results[id] {
+                        Label(result, systemImage: "checkmark.circle").font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                    }
+                    Button(isExpanded ? "Hide Changes" : "Show Changes") { expanded = isExpanded ? nil : id }
+                        .buttonStyle(AtlasButtonStyle())
+                }
+                if let failure = failures[id] {
+                    Label(failure, systemImage: "exclamationmark.triangle").font(AtlasFont.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if isExpanded {
+                    PackageDifferenceView(difference: plan.difference).frame(height: 320)
+                }
+            }
+            .padding(14)
+        }
+    }
+
+    private func prepare() async {
+        for status in statuses {
+            guard !Task.isCancelled else { return }
+            let name = status.candidate.location.manifest.name
+            do {
+                let plan = try await store.plan(status)
+                if plan.requiresDecision {
+                    plan.staged.discard()
+                    skipped.append((name, "Has local changes. Review it on its own to choose what to keep."))
+                } else if plan.difference.isIdentical {
+                    plan.staged.discard()
+                    skipped.append((name, "Already matches the latest version."))
+                } else {
+                    plans.append(plan)
+                }
+            } catch {
+                skipped.append((name, error.localizedDescription))
+                if error is GitHubRateLimitError { break }
+            }
+        }
+        phase = .ready
+    }
+
+    private func apply() async {
+        phase = .applying
+        for plan in plans {
+            do {
+                _ = try await model.library.applyUpdate(plan, decision: .update)
+                results[plan.location.id] = "Updated"
+                store.markUpdated(plan.location.id)
+            } catch {
+                failures[plan.location.id] = error.localizedDescription
+            }
+        }
+        await model.reload()
+        phase = .done
+    }
+}
+
+/// Stores an optional GitHub token in the Keychain to raise the request limit.
+struct GitHubTokenSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let store: UpdatesStore
+    @State private var token = ""
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("GitHub Token").font(AtlasFont.heading).tracking(-0.5).accessibilityAddTraits(.isHeader)
+                Text("Optional. Raises GitHub’s limit from 60 to 5,000 requests an hour.")
+                    .foregroundStyle(AtlasColor.muted)
+                    .help("A fine-grained token with no permissions is enough to read public repositories.")
+            }
+            if store.hasToken {
+                Label("A token is saved in your Keychain.", systemImage: "key")
+            }
+            SecureField(store.hasToken ? "Replace Token" : "Token", text: $token)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit(save)
+            Text("Atlas keeps the token in your Keychain and sends it only to api.github.com.")
+                .font(AtlasFont.caption)
+                .foregroundStyle(AtlasColor.muted)
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                if store.hasToken {
+                    Button("Remove Token", role: .destructive) {
+                        do {
+                            try RemoteAccess.token.delete()
+                            store.refreshTokenState()
+                        } catch { self.error = error.localizedDescription }
+                    }
+                }
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save", action: save)
+                    .buttonStyle(AtlasButtonStyle(prominent: true))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .buttonStyle(AtlasButtonStyle())
+        }
+        .font(AtlasFont.body)
+        .foregroundStyle(AtlasColor.ink)
+        .padding(24)
         .frame(width: 460)
         .background(AtlasColor.canvas)
-    }
-}
-
-/// Source, version history, comparisons and rollback for one copy, shown in the inspector.
-struct SkillVersionsView: View {
-    let model: LibraryModel
-    let skill: Skill
-    let location: SkillLocation
-    @State private var receipt: InstallReceipt?
-    @State private var history: [BackupVersion] = []
-    @State private var comparison: (title: String, difference: PackageDifference)?
-    @State private var restoring: BackupVersion?
-    @State private var error: String?
-
-    var body: some View {
-        Group {
-            DetailGroup(title: "Source") {
-                if let receipt {
-                    labeled("Installed", receipt.installedAt.formatted(date: .abbreviated, time: .shortened))
-                    if let updated = receipt.updatedAt { labeled("Updated", updated.formatted(date: .abbreviated, time: .shortened)) }
-                    if let provenance = receipt.provenance {
-                        if let repository = provenance.repository { labeled("Repository", repository) }
-                        if let path = provenance.path { labeled("Path", path) }
-                        if let commit = provenance.commit { labeled("Commit", String(commit.prefix(12))) }
-                        if let version = provenance.version { labeled("Version", version) }
-                    } else {
-                        labeled("From", receipt.source)
-                    }
-                    if let restored = receipt.restoredFrom { labeled("Restored From", restored) }
-                } else {
-                    Text("Atlas didn’t install this copy, so it has no install record. Its source shows under Overview when Atlas can work it out.")
-                        .foregroundStyle(AtlasColor.muted).fixedSize(horizontal: false, vertical: true)
-                }
-                if let fingerprint = location.fingerprint {
-                    labeled("Fingerprint", String(fingerprint.dropFirst("sha256:".count).prefix(12)))
-                }
-                if location.hasLocalModifications {
-                    Label("Edited since Atlas installed it.", systemImage: "pencil").font(AtlasFont.caption)
-                }
-            }
-
-            DetailGroup(title: "Earlier Versions") {
-                if history.isEmpty {
-                    Text("No backups yet. Atlas backs up a copy before every update, restore or replacement.")
-                        .foregroundStyle(AtlasColor.muted).fixedSize(horizontal: false, vertical: true)
-                }
-                ForEach(history) { version in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(version.createdAt.formatted(date: .abbreviated, time: .shortened)).font(AtlasFont.rowTitle)
-                            Text("\(version.reason.rawValue.capitalized)\(version.pinned ? " · kept" : "") · \(ByteCountFormatter.string(fromByteCount: version.totalBytes, countStyle: .file))")
-                                .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-                        }
-                        Spacer()
-                        Button("Compare") { compare(with: version) }
-                        Button("Restore…") { restoring = version }.disabled(!location.canRemove)
-                    }
-                    .buttonStyle(AtlasButtonStyle())
-                }
-                Button("Back Up Now") {
-                    Task {
-                        do { _ = try await model.library.backUp(location); await load() }
-                        catch { self.error = error.localizedDescription }
-                    }
-                }
-                .buttonStyle(AtlasButtonStyle())
-            }
-
-            let others = skill.otherPackages(than: location)
-            if !others.isEmpty {
-                DetailGroup(title: "Other Copies") {
-                    ForEach(others) { other in
-                        HStack {
-                            Text(InstructionView.shortPath(other)).font(AtlasFont.metadata).lineLimit(1).truncationMode(.middle)
-                            Spacer()
-                            Button("Compare") { compare(with: other) }.buttonStyle(AtlasButtonStyle())
-                        }
-                    }
-                }
-            }
-
-            if let comparison {
-                DetailGroup(title: comparison.title) { PackageDifferenceView(difference: comparison.difference) }
-            }
-            if let error { Label(error, systemImage: "exclamationmark.triangle") }
-        }
-        .task(id: location.id + (location.fingerprint ?? "")) { await load() }
-        .alert("Restore This Version?", isPresented: Binding(get: { restoring != nil }, set: { if !$0 { restoring = nil } })) {
-            Button("Cancel", role: .cancel) {}
-            Button("Restore") {
-                guard let version = restoring else { return }
-                Task {
-                    do { _ = try await model.library.rollback(location: location, to: version); await model.reload() }
-                    catch { self.error = error.localizedDescription }
-                }
-            }
-        } message: {
-            Text("Atlas backs up the current copy first, so you can undo this.")
-        }
+        .onAppear { store.refreshTokenState() }
     }
 
-    private func labeled(_ title: String, _ value: String) -> some View {
-        LabeledContent(title) { Text(value).textSelection(.enabled).multilineTextAlignment(.trailing) }
-    }
-
-    private func load() async {
-        receipt = await model.library.receipt(for: location)
-        history = await model.library.versionHistory(for: location)
-    }
-
-    private func compare(with version: BackupVersion) {
-        Task {
-            do { comparison = ("Changes Since \(version.createdAt.formatted(date: .abbreviated, time: .shortened))", try await model.library.compare(location, with: version)) }
-            catch { self.error = error.localizedDescription }
-        }
-    }
-
-    private func compare(with other: SkillLocation) {
-        Task {
-            do { comparison = ("Compared With \(InstructionView.shortPath(other))", try await model.library.compare(other.folder, location.folder)) }
-            catch { self.error = error.localizedDescription }
-        }
-    }
-}
-
-/// Lists skills from a GitHub repository, git URL, ZIP archive or folder, then hands one to the review sheet.
-struct DiscoverSourcesSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    let model: LibraryModel
-    @State private var address = ""
-    @State private var listing: RemoteListing?
-    @State private var source: (any SkillSource)?
-    @State private var working = false
-    @State private var error: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Add From a Source").font(AtlasFont.heading)
-            Text("Paste a GitHub repository, folder or SKILL.md link, or a git URL. Atlas lists the skills it finds and downloads one only when you review it.")
-                .foregroundStyle(AtlasColor.muted).fixedSize(horizontal: false, vertical: true)
-            HStack {
-                TextField("https://github.com/owner/repo", text: $address).onSubmit { list() }
-                Button("List Skills") { list() }.disabled(address.trimmingCharacters(in: .whitespaces).isEmpty || working)
-            }
-            HStack {
-                Button("Choose ZIP File…") { choose(zip: true) }
-                Button("Choose Folder…") { choose(zip: false) }
-            }
-            if working { ProgressView().controlSize(.small) }
-            if let error { Label(error, systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true) }
-            if let listing {
-                ForEach(listing.warnings, id: \.self) { Label($0, systemImage: "info.circle").font(AtlasFont.caption) }
-                List(listing.skills, id: \.id) { skill in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(skill.name).font(AtlasFont.rowTitle)
-                            if let description = skill.description { Text(description).font(AtlasFont.caption).lineLimit(2) }
-                            Text([skill.author, skill.license, skill.version].compactMap { $0 }.joined(separator: " · "))
-                                .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-                        }
-                        Spacer()
-                        Button("Review…") { review(skill) }.disabled(working)
-                    }
-                }
-                .frame(minHeight: 240)
-            }
-            HStack {
-                Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
-            }
-        }
-        .buttonStyle(AtlasButtonStyle())
-        .font(AtlasFont.body)
-        .padding(22)
-        .frame(width: 620)
-        .background(AtlasColor.canvas)
-    }
-
-    private func list() {
-        let text = address.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func save() {
         do {
-            if let reference = GitHubReference(text) {
-                start(GitHubSource(reference: reference, client: RemoteAccess.client))
-            } else {
-                start(try GitSource(url: text))
-            }
+            try RemoteAccess.token.save(token)
+            token = ""
+            store.refreshTokenState()
+            dismiss()
         } catch {
             self.error = error.localizedDescription
-        }
-    }
-
-    private func choose(zip: Bool) {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = zip
-        panel.canChooseDirectories = !zip
-        if zip { panel.allowedContentTypes = [.zip] }
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        start(zip ? ZipSource(file: url) : LocalFolderSource(folder: url))
-    }
-
-    private func start(_ next: any SkillSource) {
-        source = next
-        working = true
-        error = nil
-        listing = nil
-        Task {
-            defer { working = false }
-            do { listing = try await next.list() } catch { self.error = error.localizedDescription }
-        }
-    }
-
-    private func review(_ skill: RemoteSkill) {
-        guard let source else { return }
-        working = true
-        Task {
-            defer { working = false }
-            do {
-                let staged = try await source.stage(skill)
-                dismiss()
-                model.importing = ImportRequest(staged: staged)
-            } catch {
-                self.error = error.localizedDescription
-            }
         }
     }
 }

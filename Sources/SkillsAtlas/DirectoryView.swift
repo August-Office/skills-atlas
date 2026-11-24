@@ -102,6 +102,7 @@ struct DirectoryView: View {
                 }
                 searchBar
                 topicShortcuts
+                DiscoverSourcesSection(model: model, openLibrarySkill: openLibrarySkill)
                 if let failure = downloadFailure {
                     downloadError(failure)
                 }
@@ -130,20 +131,14 @@ struct DirectoryView: View {
         }
     }
 
-    @State private var showingSources = false
-
     private var searchBar: some View {
         HStack(spacing: 8) {
-            AtlasSearchField(prompt: "Search by name or topic, or paste a Skills.sh link",
+            AtlasSearchField(prompt: "Search by name or topic, or paste a Skills.sh link or npx skills add command",
                              accessibilityTitle: "Search Skills.sh", text: $search.query, focus: $searchFocused)
                 .onSubmit(submit)
             Button("Search", action: submit)
                 .buttonStyle(AtlasButtonStyle(prominent: true))
                 .disabled(!search.canSubmit || downloading != nil)
-            Button("Add From Source…") { showingSources = true }
-                .buttonStyle(AtlasButtonStyle())
-                .help("List skills in a GitHub repository, git URL, ZIP archive or folder")
-                .sheet(isPresented: $showingSources) { DiscoverSourcesSheet(model: model) }
         }
     }
 
@@ -279,6 +274,15 @@ struct DirectoryView: View {
     private func submit() {
         guard downloading == nil else { return }
         downloadFailure = nil
+        // A pasted `npx skills add …` belongs to Add From a Source, which reads it without running it.
+        if SkillsCLICommand.looksLikeCommand(search.query) {
+            let sources = SourceBrowser.shared
+            sources.address = search.query.trimmingCharacters(in: .whitespacesAndNewlines)
+            search.query = ""
+            search.reset()
+            Task { await sources.listAddress() }
+            return
+        }
         search.submit()
     }
 
