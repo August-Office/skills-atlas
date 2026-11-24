@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Hardened-runtime entitlements for Developer ID builds.
+  Skills Atlas is not sandboxed: it reads and writes the skills folders of many agents in the home
+  folder. It needs no hardened-runtime exceptions (no JIT, no unsigned memory, no library-validation
+  opt-out). Sparkle's own XPC services keep the entitlements Sparkle ships with.
+-->
+<plist version="1.0">
+<dict/>
+</plist>

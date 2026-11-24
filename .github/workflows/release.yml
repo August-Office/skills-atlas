@@ -1,0 +1,180 @@
+name: Release
+
+# Push a tag such as v0.2.0 that matches VERSION. The workflow tests, builds a universal app, signs and
+# notarises it when the secrets exist, makes the DMG and Sparkle appcast, and opens a draft release.
+# Nothing is published until the owner reviews the draft. See docs/RELEASING.md.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    environment: release
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      sha256: ${{ steps.dmg.outputs.sha256 }}
+      signed: ${{ steps.mode.outputs.signed }}
+    env:
+      DEVELOPER_ID_APPLICATION: ${{ secrets.DEVELOPER_ID_APPLICATION }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the build number is the commit count
+          persist-credentials: false
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_16.4.app
+
+      - name: Check the tag matches VERSION
+        id: version
+        run: |
+          version="$(tr -d '[:space:]' < VERSION)"
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match VERSION ($version)"
+            exit 1
+          fi
+          ./scripts/release-notes.sh "$version" > /dev/null
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Test
+        run: ./scripts/test.sh
+
+      - name: Import the Developer ID certificate
+        if: env.DEVELOPER_ID_APPLICATION != ''
+        env:
+          CERTIFICATE_P12: ${{ secrets.DEVELOPER_ID_CERTIFICATE_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password="$(openssl rand -base64 32)"
+          echo "::add-mask::$keychain_password"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          printf '%s' "$CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+
+      - name: Write the App Store Connect API key
+        if: env.DEVELOPER_ID_APPLICATION != '' && env.APP_STORE_CONNECT_KEY_ID != ''
+        env:
+          API_KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
+        run: |
+          path="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s' "$API_KEY_P8" > "$path"
+          chmod 600 "$path"
+          echo "APP_STORE_CONNECT_API_KEY_PATH=$path" >> "$GITHUB_ENV"
+
+      - name: Report signing mode
+        id: mode
+        run: |
+          if [[ -n "$DEVELOPER_ID_APPLICATION" ]]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::No Developer ID secrets. This release is ad-hoc signed and not notarised; Gatekeeper will block it on other Macs."
+          fi
+
+      - name: Build universal app
+        run: REQUIRE_UNIVERSAL=1 REQUIRE_UPDATE_KEY=1 ./scripts/build-app.sh
+
+      - name: Make DMG
+        id: dmg
+        run: |
+          mkdir -p dist
+          DMG_OUTPUT="$PWD/dist/SkillsAtlas-${{ steps.version.outputs.version }}.dmg" ./scripts/make-dmg.sh
+          sha="$(shasum -a 256 "dist/SkillsAtlas-${{ steps.version.outputs.version }}.dmg" | awk '{ print $1 }')"
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Generate the Sparkle appcast
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [[ -z "$SPARKLE_ED_PRIVATE_KEY" ]]; then
+            echo "::error::The SPARKLE_ED_PRIVATE_KEY secret is missing. See packaging/sparkle/README.md."
+            exit 1
+          fi
+          ./scripts/release-notes.sh "$VERSION" > "dist/SkillsAtlas-$VERSION.md"
+          printf '%s' "$SPARKLE_ED_PRIVATE_KEY" | .build/artifacts/sparkle/Sparkle/bin/generate_appcast \
+            --ed-key-file - \
+            --download-url-prefix "https://github.com/${GITHUB_REPOSITORY}/releases/download/v$VERSION/" \
+            --embed-release-notes \
+            --maximum-versions 1 \
+            dist
+          rm "dist/SkillsAtlas-$VERSION.md"
+          rm -rf dist/old_updates
+
+      - name: Render the Homebrew cask
+        run: ./scripts/render-cask.sh "${{ steps.version.outputs.version }}" "dist/SkillsAtlas-${{ steps.version.outputs.version }}.dmg" > dist/skills-atlas.rb
+
+      - name: Write checksums
+        working-directory: dist
+        run: shasum -a 256 SkillsAtlas-*.dmg appcast.xml skills-atlas.rb > SHA256SUMS
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Remove signing material
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2> /dev/null || true
+          rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/certificate.p12"
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the draft release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - name: Create a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
+          SIGNED: ${{ needs.build.outputs.signed }}
+        run: |
+          {
+            ./scripts/release-notes.sh "$VERSION"
+            echo
+            echo "---"
+            echo
+            if [[ "$SIGNED" != true ]]; then
+              echo "> **Unsigned build.** This release isn't signed with a Developer ID or notarised. To open it, right-click the app and choose **Open**."
+              echo
+            fi
+            echo "SHA-256 of \`SkillsAtlas-$VERSION.dmg\`: \`$SHA256\`"
+          } > notes.md
+          prerelease=()
+          if [[ "$VERSION" == *-* ]]; then prerelease=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag "${prerelease[@]}" \
+            --title "Skills Atlas $VERSION" --notes-file notes.md \
+            dist/SkillsAtlas-*.dmg dist/appcast.xml dist/skills-atlas.rb dist/SHA256SUMS
