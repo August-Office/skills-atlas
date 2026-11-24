@@ -61,6 +61,9 @@ final class LibraryModel {
     var creatingSkill = false
     private(set) var projects: [ProjectStatus] = []
     private(set) var activeProjectID: UUID?
+    private(set) var activity: ActivitySnapshot?
+    private(set) var activityWorking = false
+    private(set) var activityPersistent = false
     var editing: EditorRequest?
     private(set) var agentStatuses: [AgentStatus] = []
     private(set) var favourites = Set(UserDefaults.standard.stringArray(forKey: "favouriteSkills") ?? [])
@@ -110,6 +113,7 @@ final class LibraryModel {
         if !settingsLoaded {
             await library.loadAgentSettings()
             await loadProjects()
+            await loadSavedActivity()
             settingsLoaded = true
         }
         repeat {
@@ -328,10 +332,32 @@ final class LibraryModel {
         catch { activityError = error.localizedDescription }
     }
 
-    func clearActivity() {
+    func clearActivity() async {
         reports.removeAll()
-        Task { try? await library.clearActivity() }
+        activity = nil
         activityError = nil
+        do { try await library.clearActivity() } catch { notification = error.localizedDescription }
+        activityPersistent = await library.isActivityPersistent()
+    }
+
+    /// Reads new local history for every agent Atlas understands. Only changed files are re-read.
+    func scanActivity() async {
+        guard !activityWorking else { return }
+        activityWorking = true
+        defer { activityWorking = false }
+        do { activity = try await library.refreshActivity() }
+        catch { notification = error.localizedDescription }
+    }
+
+    func setActivityPersistence(_ enabled: Bool) async {
+        do { try await library.setActivityPersistence(enabled) } catch { notification = error.localizedDescription }
+        activityPersistent = await library.isActivityPersistent()
+    }
+
+    /// Restores saved counts at launch when the person chose to keep them.
+    func loadSavedActivity() async {
+        activityPersistent = await library.isActivityPersistent()
+        if activityPersistent { activity = await library.activitySnapshot() }
     }
 
     func recordOpening(_ id: String) {

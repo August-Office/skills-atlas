@@ -28,7 +28,7 @@ struct ActivityScanControls: View {
                 .disabled(model.readingActivity)
 
                 if !model.reports.isEmpty {
-                    Button("Clear Results") { model.clearActivity() }
+                    Button("Clear Results") { Task { await model.clearActivity() } }
                         .buttonStyle(AtlasButtonStyle())
                         .disabled(model.readingActivity)
                 }

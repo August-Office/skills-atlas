@@ -3,9 +3,9 @@ import AtlasCore
 import SwiftUI
 
 private enum LibraryFilter: Hashable {
-    case home, discover, all, favourites, recent, variants, cache, agent(Agent), project(UUID)
+    case home, discover, activity, all, favourites, recent, variants, cache, agent(Agent), project(UUID)
 
-    var showsSkills: Bool { self != .home && self != .discover }
+    var showsSkills: Bool { ![.home, .discover, .activity].contains(self) }
 
     var isAgent: Bool {
         if case .agent = self { true } else { false }
@@ -15,6 +15,7 @@ private enum LibraryFilter: Hashable {
         switch self {
         case .home: "Home"
         case .discover: "Discover"
+        case .activity: "Activity"
         case .all: "All skills"
         case .favourites: "Favourites"
         case .recent: "Recently added"
@@ -29,6 +30,7 @@ private enum LibraryFilter: Hashable {
         switch self {
         case .home: "house"
         case .discover: "globe"
+        case .activity: "chart.bar"
         case .all: "square.grid.2x2"
         case .favourites: "star"
         case .recent: "clock"
@@ -41,7 +43,7 @@ private enum LibraryFilter: Hashable {
 
     func contains(_ skill: Skill, favourites: Set<String> = []) -> Bool {
         switch self {
-        case .home, .discover: false
+        case .home, .discover, .activity: false
         case .all: !skill.isCacheOnly
         case .favourites: favourites.contains(skill.id)
         case .recent: !skill.isCacheOnly && (skill.addedDate ?? .distantPast) > Date().addingTimeInterval(-14 * 86_400)
@@ -181,6 +183,8 @@ struct LibraryView: View {
                               openSkill: { openLibrary(skillID: $0) }, openICloud: { showICloud = true })
             case .discover:
                 DirectoryView(search: directorySearch, model: model, openLibrarySkill: { openLibrary(skillID: $0) })
+            case .activity:
+                ActivityView(model: model, openSkill: { openLibrary(skillID: $0) })
             default:
                 HSplitView {
                     // HSplitView keeps panes proportional when the window shrinks, so cap the list:
@@ -349,7 +353,7 @@ struct LibraryView: View {
         .background(AtlasColor.canvas)
     }
 
-    private static let libraryFilters: [LibraryFilter] = [.home, .discover, .all, .favourites, .recent, .variants, .cache]
+    private static let libraryFilters: [LibraryFilter] = [.home, .discover, .activity, .all, .favourites, .recent, .variants, .cache]
 
     /// Library entries, then agents that are installed or hold skills. Settings lists the rest.
     private var sidebarFilters: [LibraryFilter] {
@@ -362,7 +366,16 @@ struct LibraryView: View {
         VStack(alignment: .leading, spacing: 0) {
             // Custom rows instead of List(selection:): the system sidebar highlight changes with window
             // activation (accent, graphite, black) and our ink text can't follow it in every state.
-            ScrollView {
+            ViewThatFits(in: .vertical) {
+                sidebarRows
+                ScrollView { sidebarRows }
+            }
+            .frame(maxHeight: .infinity, alignment: .top)
+        }
+        .background(AtlasColor.inset)
+    }
+
+    private var sidebarRows: some View {
                 VStack(alignment: .leading, spacing: 2) {
                     sidebarHeading("Library").padding(.top, 6)
                     ForEach(sidebarFilters.prefix(Self.libraryFilters.count), id: \.self) { filterRow($0) }
@@ -391,12 +404,11 @@ struct LibraryView: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-            }
-            .frame(maxHeight: .infinity, alignment: .top)
-            .focusable()
-            .focused($sidebarFocused)
-            .focusEffectDisabled()
-            .onMoveCommand { direction in
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .focusable()
+                .focused($sidebarFocused)
+                .focusEffectDisabled()
+                .onMoveCommand { direction in
                 let rows = sidebarFilters + model.projects.map { .project($0.id) }
                 guard let index = rows.firstIndex(of: currentFilter) else { return }
                 switch direction {
@@ -404,11 +416,9 @@ struct LibraryView: View {
                 case .down: select(rows[min(rows.count - 1, index + 1)])
                 default: break
                 }
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Sidebar")
-        }
-        .background(AtlasColor.inset)
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Sidebar")
     }
 
     private func select(_ value: LibraryFilter) {
@@ -676,7 +686,7 @@ struct LibraryView: View {
 
     private var emptyLibraryTitle: String {
         switch currentFilter {
-        case .home, .discover: "No Skills Yet"
+        case .home, .discover, .activity: "No Skills Yet"
         case .all: "No Skills Yet"
         case .favourites: "No Favourites"
         case .recent: "Nothing New"
@@ -807,6 +817,11 @@ extension LibraryView {
             if mode == "dark", only == "light" { continue }
             filter = .discover
             await shot("02-discover")
+            if mode == "light" {
+                filter = .activity
+                await model.scanActivity()
+                await shot("05-activity", wait: 1.5)
+            }
             if mode == "light" {
                 directorySearch.query = "design"
                 directorySearch.submit()
