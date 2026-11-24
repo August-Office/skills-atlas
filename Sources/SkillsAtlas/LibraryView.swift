@@ -3,9 +3,9 @@ import AtlasCore
 import SwiftUI
 
 private enum LibraryFilter: Hashable {
-    case home, discover, activity, all, favourites, recent, variants, cache, agent(Agent), project(UUID)
+    case home, discover, activity, updates, health, all, favourites, recent, variants, cache, agent(Agent), project(UUID)
 
-    var showsSkills: Bool { ![.home, .discover, .activity].contains(self) }
+    var showsSkills: Bool { ![.home, .discover, .activity, .updates, .health].contains(self) }
 
     var isAgent: Bool {
         if case .agent = self { true } else { false }
@@ -16,6 +16,8 @@ private enum LibraryFilter: Hashable {
         case .home: "Home"
         case .discover: "Discover"
         case .activity: "Activity"
+        case .updates: "Updates"
+        case .health: "Health"
         case .all: "All skills"
         case .favourites: "Favourites"
         case .recent: "Recently added"
@@ -31,6 +33,8 @@ private enum LibraryFilter: Hashable {
         case .home: "house"
         case .discover: "globe"
         case .activity: "chart.bar"
+        case .updates: "arrow.down.circle"
+        case .health: "stethoscope"
         case .all: "square.grid.2x2"
         case .favourites: "star"
         case .recent: "clock"
@@ -43,7 +47,7 @@ private enum LibraryFilter: Hashable {
 
     func contains(_ skill: Skill, favourites: Set<String> = []) -> Bool {
         switch self {
-        case .home, .discover, .activity: false
+        case .home, .discover, .activity, .updates, .health: false
         case .all: !skill.isCacheOnly
         case .favourites: favourites.contains(skill.id)
         case .recent: !skill.isCacheOnly && (skill.addedDate ?? .distantPast) > Date().addingTimeInterval(-14 * 86_400)
@@ -185,6 +189,10 @@ struct LibraryView: View {
                 DirectoryView(search: directorySearch, model: model, openLibrarySkill: { openLibrary(skillID: $0) })
             case .activity:
                 ActivityView(model: model, openSkill: { openLibrary(skillID: $0) })
+            case .updates:
+                UpdatesView(model: model, openSkill: { openLibrary(skillID: $0) })
+            case .health:
+                HealthView(model: model, openSkill: { openLibrary(skillID: $0) })
             default:
                 HSplitView {
                     // HSplitView keeps panes proportional when the window shrinks, so cap the list:
@@ -353,7 +361,7 @@ struct LibraryView: View {
         .background(AtlasColor.canvas)
     }
 
-    private static let libraryFilters: [LibraryFilter] = [.home, .discover, .activity, .all, .favourites, .recent, .variants, .cache]
+    private static let libraryFilters: [LibraryFilter] = [.home, .discover, .updates, .activity, .health, .all, .favourites, .recent, .variants, .cache]
 
     /// Library entries, then agents that are installed or hold skills. Settings lists the rest.
     private var sidebarFilters: [LibraryFilter] {
@@ -686,7 +694,7 @@ struct LibraryView: View {
 
     private var emptyLibraryTitle: String {
         switch currentFilter {
-        case .home, .discover, .activity: "No Skills Yet"
+        case .home, .discover, .activity, .updates, .health: "No Skills Yet"
         case .all: "No Skills Yet"
         case .favourites: "No Favourites"
         case .recent: "Nothing New"

@@ -33,6 +33,8 @@ struct SkillsAtlasApp: App {
             }
         }
 
+        .commands { PortabilityCommands(model: library) }
+
         Settings {
             SettingsView(model: library)
         }

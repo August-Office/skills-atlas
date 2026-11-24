@@ -6,6 +6,8 @@ enum InspectorTab: String, Identifiable, CaseIterable {
     case overview = "Overview"
     case instructions = "Instructions"
     case files = "Files"
+    case versions = "Versions"
+    case security = "Security"
     case activity = "Activity"
 
     var id: Self { self }
@@ -15,6 +17,8 @@ enum InspectorTab: String, Identifiable, CaseIterable {
         case .overview: "Where this skill is installed, who made it, and which agents load it"
         case .instructions: "Read SKILL.md, the instructions the agent follows when it uses this skill"
         case .files: "Every file in the skill’s folder, including scripts and references"
+        case .versions: "Source, updates, earlier versions and comparisons"
+        case .security: "What Atlas’s static checks found in this copy"
         case .activity: "Which models called this skill, from agent history on this Mac"
         }
     }
@@ -51,6 +55,8 @@ struct SkillInspector: View {
                         InstructionView(library: model.library, skill: skill, location: location)
                             .id(location.id)
                     case .files: SkillFiles(library: model.library, folder: location.folder)
+                    case .versions: SkillVersionsView(model: model, skill: skill, location: location)
+                    case .security: SkillSecurityView(model: model, location: location)
                     case .activity: activity
                     }
                 }
