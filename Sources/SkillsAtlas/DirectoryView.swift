@@ -286,7 +286,7 @@ struct DirectoryView: View {
     private func submit() {
         guard downloading == nil else { return }
         downloadFailure = nil
-        // A pasted `npx skills add …` belongs to Add From a Source, which reads it without running it.
+        // A pasted `npx skills add …` belongs to Install From a Source, which reads it without running it.
         if SkillsCLICommand.looksLikeCommand(search.query) {
             let sources = SourceBrowser.shared
             sources.address = search.query.trimmingCharacters(in: .whitespacesAndNewlines)

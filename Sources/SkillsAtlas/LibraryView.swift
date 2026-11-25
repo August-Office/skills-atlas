@@ -289,12 +289,27 @@ struct LibraryView: View {
         }
 
         ToolbarItem(placement: .primaryAction) {
-            Button { model.chooseImport() } label: {
+            Menu {
+                Button("From a Folder…") { model.chooseImport() }
+                Button("From a ZIP File…") {
+                    filter = .discover
+                    Task { await SourceBrowser.shared.choose(zip: true) }
+                }
+                Button("From a Link or Skills CLI Command…") {
+                    filter = .discover
+                    SourceBrowser.shared.focusRequests += 1
+                }
+                Divider()
+                Button("Find on Skills.sh") { filter = .discover }
+            } label: {
                 Label("Install Skill", systemImage: "plus")
                     .labelStyle(.titleAndIcon)
             }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
             .buttonStyle(AtlasButtonStyle(prominent: true))
-            .help("Install from a folder with a SKILL.md file")
+            .fixedSize()
+            .help("Install a skill from a folder, ZIP file, link or Skills CLI command")
         }
     }
 

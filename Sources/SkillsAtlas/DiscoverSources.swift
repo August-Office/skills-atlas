@@ -12,6 +12,8 @@ final class SourceBrowser {
     static let shared = SourceBrowser()
 
     var address = ""
+    /// Bumped by Install Skill → From a Link, so the Discover field takes focus.
+    var focusRequests = 0
     private(set) var source: (any SkillSource)?
     private(set) var listing: RemoteListing?
     private(set) var listingName = ""
@@ -167,7 +169,7 @@ final class SourceBrowser {
     }
 }
 
-/// The Add From a Source block in Discover.
+/// The Install From a Source block in Discover.
 struct DiscoverSourcesSection: View {
     let model: LibraryModel
     let openLibrarySkill: (String) -> Void
@@ -179,7 +181,7 @@ struct DiscoverSourcesSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Add From a Source").font(AtlasFont.label).accessibilityAddTraits(.isHeader)
+                Text("Install From a Source").font(AtlasFont.label).accessibilityAddTraits(.isHeader)
                 Text("Paste a GitHub or git link or a Skills CLI command (npx skills add owner/repo), or choose a ZIP file or folder. Atlas reads the command without running it, and downloads a skill only when you review it.")
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
@@ -202,6 +204,9 @@ struct DiscoverSourcesSection: View {
             if let listing = browser.listing { results(listing) }
         }
         .sheet(item: $review) { ImportSheet(request: $0, model: model) }
+        .onChange(of: browser.focusRequests, initial: true) { _, requests in
+            if requests > 0 { fieldFocused = true }
+        }
         .sheet(isPresented: $showingToken) { GitHubTokenSheet(store: UpdatesStore.shared) }
     }
 
