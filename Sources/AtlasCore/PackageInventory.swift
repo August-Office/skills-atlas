@@ -68,7 +68,7 @@ enum PackageScanner {
             let directory = relative.isEmpty ? root : root.appending(path: relative, directoryHint: .isDirectory)
             let names: [String]
             do {
-                names = try manager.contentsOfDirectory(atPath: directory.path)
+                names = try directoryNames(atPath: directory.path)
             } catch {
                 throw AtlasError("Atlas can’t read \(abbreviate(directory.path)). Check its permissions in Finder.")
             }

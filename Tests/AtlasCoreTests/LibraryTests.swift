@@ -500,7 +500,7 @@ struct LibraryTests {
         #expect(Array(report.callsByDay.values) == [2])
     }
 
-    private struct Fixture {
+    struct Fixture {
         let home: URL
         var state: URL { home.appending(path: "atlas-state") }
         let library: Library

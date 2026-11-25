@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import Yams
 
-public struct SkillManifest: Sendable {
+public struct SkillManifest: Equatable, Sendable {
     public let name: String
     public let description: String
     /// A name credited in the skill’s frontmatter or opening byline.
@@ -181,7 +181,7 @@ public enum SkillAvailability: String, Sendable {
     case unknown
 }
 
-public struct SkillLocation: Identifiable, Sendable {
+public struct SkillLocation: Identifiable, Equatable, Sendable {
     public var id: String { file.path }
     public var canRemove: Bool { removalKind != nil }
     public var removalKind: SkillRemovalKind? { removal?.kind }
@@ -235,18 +235,21 @@ struct FileIdentity: Codable, Equatable, Sendable {
     let inode: UInt64
     let created: Date?
 
+    /// Reads the item itself, not what a link points to. One `lstat`: `attributesOfItem` also reads
+    /// extended attributes, which made it the slowest step of a scan. The creation date is built the
+    /// way Foundation builds it (from the reference date), so saved history still compares equal.
     init?(_ url: URL) {
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let volume = attributes[.systemNumber] as? NSNumber,
-              let inode = attributes[.systemFileNumber] as? NSNumber
-        else { return nil }
-        self.volume = volume.uint64Value
-        self.inode = inode.uint64Value
-        created = attributes[.creationDate] as? Date
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { return nil }
+        volume = UInt64(info.st_dev)
+        inode = UInt64(info.st_ino)
+        let birth = info.st_birthtimespec
+        created = Date(timeIntervalSinceReferenceDate:
+            TimeInterval(birth.tv_sec - 978_307_200) + TimeInterval(birth.tv_nsec) / 1_000_000_000)
     }
 }
 
-public struct Skill: Identifiable, Sendable {
+public struct Skill: Identifiable, Equatable, Sendable {
     public let id: String
     public let locations: [SkillLocation]
     /// Set when another skill shares this name, such as `github.com/owner/repo`.

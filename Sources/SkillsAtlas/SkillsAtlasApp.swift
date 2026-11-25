@@ -12,6 +12,7 @@ struct SkillsAtlasApp: App {
     @Environment(\.openWindow) private var openWindow
 
     init() {
+        AtlasPerf.mark("app init")
         #if DEBUG
         let library = LibraryModel(library: SnapshotFixture.makeLibrary() ?? Library())
         #else
@@ -32,7 +33,10 @@ struct SkillsAtlasApp: App {
                 .frame(minWidth: 1015, minHeight: 560)
                 // Started once the window is up: a Sparkle prompt shown during launch kept SwiftUI
                 // from opening the library window at all.
-                .onAppear { updater.start() }
+                .onAppear {
+                    AtlasPerf.mark("first window appeared")
+                    AtlasPerf.measure("sparkle start") { updater.start() }
+                }
                 #if DEBUG
                 .fixtureStill()
                 #endif
@@ -246,7 +250,8 @@ final class LibraryModel {
         healthTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(500))
             guard !Task.isCancelled else { return }
-            guard let report = try? await library.health(for: catalog, context: context), !Task.isCancelled else { return }
+            guard let report = try? await AtlasPerf.measure("health pass", { try await library.health(for: catalog, context: context) }),
+                  !Task.isCancelled else { return }
             self?.healthReport = report
         }
     }
@@ -311,45 +316,64 @@ final class LibraryModel {
             return
         }
         loading = true
+        let reloadStart = ContinuousClock.now
+        defer { AtlasPerf.mark("reload total \(ContinuousClock.now - reloadStart)") }
         if !settingsLoaded {
+            let settingsStart = ContinuousClock.now
             agentSettingsProblem = await library.loadAgentSettings()?.localizedDescription
             if let problem = agentSettingsProblem { notification = problem }
             await loadProjects()
             await loadSavedActivity()
             settingsLoaded = true
+            AtlasPerf.mark("reload: settings, projects, saved activity \(ContinuousClock.now - settingsStart)")
         }
         repeat {
             reloadRequested = false
             let snapshot = project
             let includePluginCache = includesPluginCache
             let includeICloud = iCloudEnabled
-            let catalog = await library.scan(project: snapshot, includePluginCache: includePluginCache, iCloudEnabled: includeICloud)
+            let catalog = await AtlasPerf.measure("reload: scan") {
+                await library.scan(project: snapshot, includePluginCache: includePluginCache, iCloudEnabled: includeICloud)
+            }
             guard snapshot == project, includeICloud == iCloudEnabled else {
                 reloadRequested = true
                 continue
             }
             // Fetched before anything is published, so the sidebar's Agents list doesn't appear a
             // moment after the skills do.
-            let statuses = await library.agentStatuses()
+            let statuses = await AtlasPerf.measure("reload: agentStatuses") { await library.agentStatuses() }
             guard snapshot == project, includeICloud == iCloudEnabled else {
                 reloadRequested = true
                 continue
             }
-            agentStatuses = statuses
-            skillCountsByAgent = catalog.skills.reduce(into: [:]) { counts, skill in
-                let agents = Set(skill.locations.filter { $0.scope != .cache }.flatMap(\.agents))
-                for agent in agents { counts[agent, default: 0] += 1 }
+            let publishStart = ContinuousClock.now
+            // An idle rescan usually finds the same library. Assigning equal values still tells SwiftUI
+            // the model changed, so each property is written only when it differs, and the derived
+            // counts and the health pass only run when the catalog did change.
+            if statuses != agentStatuses { agentStatuses = statuses }
+            if catalog != self.catalog {
+                let counts = catalog.skills.reduce(into: [Agent: Int]()) { counts, skill in
+                    let agents = Set(skill.locations.filter { $0.scope != .cache }.flatMap(\.agents))
+                    for agent in agents { counts[agent, default: 0] += 1 }
+                }
+                if counts != skillCountsByAgent { skillCountsByAgent = counts }
+                if catalog.skills != skills {
+                    skills = catalog.skills
+                    updateActivitySummary()
+                }
+                if catalog.issues != issues { issues = catalog.issues }
+                self.catalog = catalog
+                refreshHealth()
+            } else {
+                AtlasPerf.mark("reload: catalog unchanged, nothing published")
             }
-            skills = catalog.skills
-            updateActivitySummary()
-            issues = catalog.issues
-            self.catalog = catalog
-            refreshHealth()
-            hasLoaded = true
-            hasLoadedPluginCache = includePluginCache
+            if !hasLoaded { AtlasPerf.mark("hasLoaded") }
+            if !hasLoaded { hasLoaded = true }
+            if hasLoadedPluginCache != includePluginCache { hasLoadedPluginCache = includePluginCache }
+            AtlasPerf.mark("reload: publish \(ContinuousClock.now - publishStart)")
         } while reloadRequested
         loading = false
-        await watchForChanges()
+        await AtlasPerf.measure("reload: watchForChanges") { await watchForChanges() }
     }
 
     private static let log = Logger(subsystem: "com.augustoffice.SkillsAtlas", category: "library")
@@ -360,7 +384,7 @@ final class LibraryModel {
     /// changes, such as after choosing a project or when a linked skill appears.
     private func watchForChanges() async {
         let linked = skills.flatMap(\.locations).filter(\.linked).map(\.resolvedFolder)
-        let targets = await library.watchTargets(project: project, includePluginCache: includesPluginCache, linkedFolders: linked)
+        let targets = library.watchTargets(project: project, includePluginCache: includesPluginCache, linkedFolders: linked)
         guard targets != watchTargets || watchTask == nil else { return }
         watchTargets = targets
         watchTask?.cancel()
@@ -368,12 +392,20 @@ final class LibraryModel {
             for await changed in FileWatcher.changes(in: targets) {
                 guard !Task.isCancelled else { return }
                 Self.log.debug("Rescanning after changes in \(changed.count) watched folders")
+                AtlasPerf.mark("fsevents: \(changed.count) folders changed")
                 await self?.reload()
             }
         }
     }
 
     func refresh() async {
+        // The first refresh scans before it syncs, so the library shows without waiting for an iCloud
+        // pass. The sync that follows reloads again only when it changed something.
+        if !hasLoaded {
+            await reload()
+            await syncICloud()
+            return
+        }
         await syncICloud(reloadCatalog: true)
     }
 
@@ -427,20 +459,29 @@ final class LibraryModel {
         }
         iCloudWorking = true
         defer { iCloudWorking = false }
-        iCloudError = nil
+        let syncStart = ContinuousClock.now
+        defer { AtlasPerf.mark("icloud sync \(ContinuousClock.now - syncStart)") }
         var shared = 0
+        // A pass every 30 seconds usually ends the way the last one did. Each result is written only
+        // when it differs, so a quiet pass doesn't tell SwiftUI that anything changed.
+        var error: String?
+        var skipped = iCloudSkipped
+        var report = iCloudReport
         do {
             if iCloudSyncsEverything {
                 let summary = try await library.addAllToICloud(skills, folder: iCloudFolder)
                 shared = summary.added
-                iCloudSkipped = summary.skipped
+                skipped = summary.skipped
             }
-            iCloudReport = try await library.syncICloud(folder: iCloudFolder)
-        } catch {
-            iCloudError = error.localizedDescription
+            report = try await library.syncICloud(folder: iCloudFolder)
+        } catch let failure {
+            error = failure.localizedDescription
             // The last pass's skipped list no longer describes anything; the error says what happened.
-            iCloudSkipped = []
+            skipped = []
         }
+        if iCloudError != error { iCloudError = error }
+        if iCloudSkipped != skipped { iCloudSkipped = skipped }
+        if iCloudReport != report { iCloudReport = report }
         if reloadCatalog || shared > 0 || iCloudReport?.libraryChanged == true { await reload() }
     }
 
