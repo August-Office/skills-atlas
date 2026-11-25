@@ -45,6 +45,14 @@ struct LibraryView: View {
         .font(AtlasFont.body)
         .toolbar { libraryToolbar }
         .task { await model.refresh() }
+        .task(id: model.hasLoaded) {
+            // Daily skill update check, when the person turned it on. Looks once an hour; checks once a day.
+            guard model.hasLoaded else { return }
+            while !Task.isCancelled {
+                await UpdatesStore.shared.checkIfDue(model)
+                try? await Task.sleep(for: .seconds(60 * 60))
+            }
+        }
         .task(id: model.iCloudEnabled) {
             guard model.iCloudEnabled else { return }
             while !Task.isCancelled {

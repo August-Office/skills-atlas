@@ -175,6 +175,7 @@ extension LibraryView {
     }
 
     private func sidebarCount(for filter: LibraryFilter) -> Int? {
+        if filter == .updates { return model.outdatedSkillIDs.isEmpty ? nil : model.outdatedSkillIDs.count }
         guard filter.showsSkills, model.hasLoaded else { return nil }
         if case .agent(let agent) = filter { return model.skillCountsByAgent[agent, default: 0] }
         if filter == .cache && !model.hasLoadedPluginCache { return nil }

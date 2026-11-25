@@ -12,7 +12,8 @@ enum RemoteAccess {
 }
 
 /// Update state shared across visits to the Updates screen, so a check isn't lost when the
-/// person looks at a skill and comes back. Nothing here goes online on its own.
+/// person looks at a skill and comes back. It goes online only from Check for Updates, or once a
+/// day while Atlas is open when the person turns on Check Daily.
 @MainActor
 @Observable
 final class UpdatesStore {
@@ -31,6 +32,23 @@ final class UpdatesStore {
     /// The update under review in the sheet.
     var reviewing: UpdatePlan?
 
+    static let dailyKey = "checkSkillUpdatesDaily"
+    static let lastCheckKey = "lastSkillUpdateCheck"
+    /// Off until the person turns it on: a daily check contacts GitHub without a click.
+    var checksDaily = UserDefaults.standard.bool(forKey: UpdatesStore.dailyKey) {
+        didSet { UserDefaults.standard.set(checksDaily, forKey: Self.dailyKey) }
+    }
+
+    /// Runs a check when Check Daily is on and the last one, manual or automatic, is a day old.
+    func checkIfDue(_ model: LibraryModel) async {
+        guard checksDaily, !checking, model.hasLoaded else { return }
+        let last = UserDefaults.standard.object(forKey: Self.lastCheckKey) as? Date
+        if let last, Date().timeIntervalSince(last) < 24 * 60 * 60 { return }
+        await loadCandidates(model)
+        await check()
+        publishOutdated(to: model)
+    }
+
     func loadCandidates(_ model: LibraryModel) async {
         candidates = await model.library.updateCandidates(in: model.skills, project: model.project)
         loadedCandidates = true
@@ -41,7 +59,7 @@ final class UpdatesStore {
         hasToken = RemoteAccess.token.token() != nil
     }
 
-    /// One GitHub request per repository. Only called from the Check for Updates button.
+    /// One GitHub request per repository. Called from Check for Updates, or by `checkIfDue`.
     func check() async {
         guard !checking, !candidates.isEmpty else { return }
         checking = true
@@ -51,6 +69,7 @@ final class UpdatesStore {
         statuses = Dictionary(results.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         updated = []
         checkedAt = Date()
+        UserDefaults.standard.set(checkedAt, forKey: Self.lastCheckKey)
         rateLimit = await RemoteAccess.client.rateLimit
     }
 
@@ -154,6 +173,9 @@ struct UpdatesView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
+            Toggle("Check Daily", isOn: $store.checksDaily)
+                .toggleStyle(.checkbox)
+                .help("While Atlas is open, check GitHub once a day. Atlas never installs an update without your review.")
             Button("GitHub Token…") { showingToken = true }
                 .help(store.hasToken ? "A GitHub token is saved in your Keychain" : "Add an optional token to raise GitHub’s request limit")
             Button { Task { await store.check(); store.publishOutdated(to: model) } } label: {
@@ -168,7 +190,9 @@ struct UpdatesView: View {
 
     private var subtitle: String {
         guard let checkedAt = store.checkedAt else {
-            return "Atlas contacts GitHub only when you check. It never replaces local changes without asking."
+            return store.checksDaily
+                ? "Atlas checks GitHub once a day while it’s open. It never replaces local changes without asking."
+                : "Atlas contacts GitHub only when you check. It never replaces local changes without asking."
         }
         var text = "Checked \(checkedAt.formatted(date: .omitted, time: .shortened))"
         if let limit = store.rateLimit {

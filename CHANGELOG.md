@@ -49,6 +49,8 @@ First public release (0.1.0). When it ships, this section becomes `## [0.1.0] - 
   `export inventory`. See [docs/USAGE.md](docs/USAGE.md#command-line).
 - Distribution: Developer ID signed and notarised DMG, Sparkle 2 updates from GitHub Releases
   (automatic checks only after you agree), and a Homebrew cask in `august-office/tap`.
+- **Check Daily** on the Updates screen checks your skills for updates once a day while Atlas is open,
+  and the sidebar shows how many have a newer version. It's off until you turn it on.
 
 ### Fixed
 

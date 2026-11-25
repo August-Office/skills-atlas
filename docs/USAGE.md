@@ -26,6 +26,14 @@ Choose **Remove Copies…** to pick what goes to Trash. If you select a linked c
 
 To remove many skills from one agent, select the agent in the sidebar, press **⌘A**, then **Delete**. Atlas lists the copies only that agent reads and moves them to Trash after you confirm. Folders that other agents share, such as `~/.agents/skills`, stay unless you choose **Also remove shared copies**, which removes those skills for the other agents too. ⇧-click and ⌘-click select several skills in any view.
 
+## Update skills
+
+Open **Library Tools → Updates** and choose **Check for Updates**. Atlas compares each skill installed from GitHub, through Discover or with the Skills CLI with its source, using one GitHub request per repository. Skills you copied in by hand or wrote yourself have no source to compare with.
+
+Turn on **Check Daily** to have Atlas check once a day while it's open. The **Updates** row in the sidebar then shows how many skills have a newer version. Atlas never installs an update by itself: choose **Review Update…** to see the changes, or **Update All Without Local Changes…** for every skill you haven't edited. Atlas backs up the current copy first; restore it from the skill's **Versions** tab.
+
+Without a token, GitHub allows 60 requests an hour. For a large library, add one with **GitHub Token…**. Atlas keeps it in your Keychain.
+
 ## Sync between Macs
 
 1. Turn on iCloud Drive and install Skills Atlas on each Mac. Use the same Apple Account.

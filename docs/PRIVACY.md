@@ -31,7 +31,7 @@ such as transcripts.
 |---|---|---|
 | Search or browse **Discover** | `skills.sh` | Your search text |
 | **Review…** / install from Discover | `skills.sh` | The skill's identifier |
-| Browse, review, check GitHub history or check a remote skill for updates | GitHub or the Git host you choose | Repository and file requests. If you add a GitHub token, Atlas sends it only to `api.github.com`. |
+| Browse, review, check GitHub history, or check skills for updates (by hand, or daily once you turn on **Check Daily**) | GitHub or the Git host you choose | Repository and file requests. If you add a GitHub token, Atlas sends it only to `api.github.com`. |
 | **Check for Updates…**, or automatic checks once you allow them | `github.com` (release appcast and download) | A standard HTTP request; Sparkle's anonymous system profile is off |
 | Opening a link (documentation, a GitHub profile) | Your browser | Whatever your browser sends |
 
