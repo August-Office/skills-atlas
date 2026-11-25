@@ -244,7 +244,7 @@ struct PlanReviewSheet: View {
                 Text(name).font(AtlasFont.rowTitle)
                 Text(detail).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+                    .copyable(detail)
             }
             Spacer()
         }

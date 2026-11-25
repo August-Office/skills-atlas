@@ -73,7 +73,7 @@ struct SkillDateDetails: View {
     private func row(_ label: String, _ value: String) -> some View {
         GridRow {
             Text(label).foregroundStyle(AtlasColor.muted)
-            Text(value).monospacedDigit().textSelection(.enabled)
+            Text(value).monospacedDigit().copyable(value)
         }
     }
 }

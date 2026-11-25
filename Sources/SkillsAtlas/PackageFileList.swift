@@ -49,7 +49,7 @@ struct PackageFileList: View {
                 .accessibilityHidden(true)
             Text(entry.path)
                 .font(AtlasFont.mono)
-                .textSelection(.enabled)
+                .copyable(entry.path)
                 .frame(maxWidth: .infinity, alignment: .leading)
             ForEach(flags(for: entry), id: \.self) { flag in
                 Text(flag)

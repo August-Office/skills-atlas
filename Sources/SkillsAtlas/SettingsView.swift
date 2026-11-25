@@ -227,7 +227,7 @@ private struct AgentStatusRow: View {
                 }
                 Text((status.personalInstall.path as NSString).abbreviatingWithTildeInPath)
                     .font(AtlasFont.mono).foregroundStyle(AtlasColor.muted)
-                    .textSelection(.enabled)
+                    .copyable(status.personalInstall.path)
             }
             Spacer()
             Text(state).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)

@@ -74,12 +74,12 @@ struct FindingRow: View {
                         .help(showingExcerpt ? "Hide the lines" : "Show the lines around this finding. Atlas only reads the file.")
                         .accessibilityLabel("\(location), \(showingExcerpt ? "Hide Lines" : "Show Lines")")
                     } else {
-                        Text(location).font(AtlasFont.metadata).textSelection(.enabled)
+                        Text(location).font(AtlasFont.metadata).copyable(location)
                     }
                 }
                 if let evidence = finding.evidence, !showingExcerpt {
                     Text(verbatim: evidence).font(AtlasFont.metadata).foregroundStyle(AtlasColor.muted)
-                        .lineLimit(2).textSelection(.enabled)
+                        .lineLimit(2).copyable(evidence)
                 }
                 if showingExcerpt, let excerpt { ExcerptView(excerpt: excerpt) }
                 Text(finding.explanation).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)

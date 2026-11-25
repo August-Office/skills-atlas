@@ -150,7 +150,7 @@ struct SkillInspector: View {
                 Text(skill.manifest.name)
                     .atlasTitle()
                     .lineLimit(2)
-                    .textSelection(.enabled)
+                    .copyable(skill.manifest.name)
                     .accessibilityAddTraits(.isHeader)
                 HStack(spacing: AtlasSpace.xs) {
                     if let author = (tab == .overview || tab == .activity) ? skill.author : location.author {
@@ -335,7 +335,7 @@ struct SkillInspector: View {
                             } else {
                                 Text(value)
                                     .multilineTextAlignment(.trailing)
-                                    .textSelection(.enabled)
+                                    .copyable(value)
                             }
                         }
                     }
@@ -362,7 +362,7 @@ struct SkillInspector: View {
                         HStack(alignment: .top, spacing: 10) {
                             Image(systemName: "cpu").foregroundStyle(AtlasColor.muted)
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(row.model).font(AtlasFont.rowTitle).textSelection(.enabled)
+                                Text(row.model).font(AtlasFont.rowTitle).copyable(row.model)
                                 Text("\(row.agent.name) · Last used \(formattedDate(row.lastUsed))"
                                      + (row.inferredCount > 0 ? " · \(row.inferredCount) inferred" : ""))
                                     .font(AtlasFont.caption)
@@ -469,7 +469,7 @@ private struct LocationRow: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(primaryPath)
                         .font(AtlasFont.mono)
-                        .textSelection(.enabled)
+                        .copyable(primaryPath)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(dateSummary)
                         .help(dateDetail)
@@ -482,7 +482,7 @@ private struct LocationRow: View {
                         .buttonStyle(.link)
                         .help("Open this source in Discover")
                     } else if let origin = location.origin {
-                        Text("Source \(origin)").lineLimit(2).textSelection(.enabled)
+                        Text("Source \(origin)").lineLimit(2).copyable("Source \(origin)")
                     }
                 }
             }
@@ -773,7 +773,7 @@ private struct SkillFiles: View {
                     Text("Fingerprint \(fingerprint.dropFirst("sha256:".count).prefix(12))")
                         .font(AtlasFont.mono)
                         .foregroundStyle(AtlasColor.muted)
-                        .textSelection(.enabled)
+                        .copyable(String(fingerprint.dropFirst("sha256:".count)))
                         .help("SHA-256 of every file and folder in the package. Copies with the same fingerprint are identical.")
                 }
             case .failure(let error):

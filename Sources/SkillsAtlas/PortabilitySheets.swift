@@ -499,7 +499,7 @@ struct ErrorLine: View {
         Label(message, systemImage: "exclamationmark.triangle")
             .font(AtlasFont.caption)
             .fixedSize(horizontal: false, vertical: true)
-            .textSelection(.enabled)
+            .copyable(message)
     }
 }
 
@@ -535,7 +535,7 @@ struct LabeledPath: View {
                 .font(AtlasFont.metadata)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .textSelection(.enabled)
+                .copyable(url.path)
                 .help(url.path)
         }
     }

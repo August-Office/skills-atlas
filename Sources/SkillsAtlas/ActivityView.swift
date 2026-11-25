@@ -239,7 +239,7 @@ struct ActivityView: View {
                     .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(ids.prefix(40).joined(separator: ", ") + (ids.count > 40 ? " …" : ""))
-                    .font(AtlasFont.metadata).textSelection(.enabled)
+                    .font(AtlasFont.metadata).copyable(ids.joined(separator: ", "))
             }
         }
     }

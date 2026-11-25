@@ -30,7 +30,7 @@ struct RemoveSkillSheet: View {
                     .accessibilityAddTraits(.isHeader)
                 Text(request.skill.manifest.name)
                     .foregroundStyle(AtlasColor.muted)
-                    .textSelection(.enabled)
+                    .copyable(request.skill.manifest.name)
             }
 
             Text("Choose which copies to remove from this Mac.")

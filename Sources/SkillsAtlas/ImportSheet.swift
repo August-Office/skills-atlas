@@ -271,7 +271,7 @@ struct ImportSheet: View {
                     DisclosureGroup("Install folder") {
                         Text((path as NSString).abbreviatingWithTildeInPath)
                             .font(AtlasFont.mono)
-                            .textSelection(.enabled)
+                            .copyable(path)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .font(AtlasFont.caption)

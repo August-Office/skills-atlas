@@ -203,7 +203,7 @@ struct PortabilitySheetFrame<Content: View, Buttons: View>: View {
                         .foregroundStyle(AtlasColor.muted)
                         .lineLimit(2)
                         .truncationMode(.middle)
-                        .textSelection(.enabled)
+                        .copyable(subtitle)
                 }
             }
             content

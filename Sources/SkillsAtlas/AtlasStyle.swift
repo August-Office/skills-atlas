@@ -106,13 +106,15 @@ enum AtlasColor {
 }
 
 extension View {
-    /// Keeps the arrow pointer over a region of non-editable chrome. `pointerStyle` needs macOS 15;
-    /// on macOS 14 the system default applies.
-    @ViewBuilder func arrowPointer() -> some View {
-        if #available(macOS 15, *) {
-            self.pointerStyle(.default)
-        } else {
-            self
+    /// Adds Copy to a short label's context menu. Short labels use this instead of text selection:
+    /// many small selectable labels next to plain text and links make the pointer switch between
+    /// the arrow and the I-beam as it crosses them. Text selection stays on documents and diffs.
+    func copyable(_ text: String) -> some View {
+        contextMenu {
+            Button("Copy") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+            }
         }
     }
 }

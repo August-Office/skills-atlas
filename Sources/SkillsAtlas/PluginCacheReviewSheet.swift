@@ -79,7 +79,7 @@ struct PluginCacheReviewSheet: View {
             }
             if !errors.isEmpty {
                 ScrollView {
-                    Text(errors.joined(separator: "\n")).textSelection(.enabled)
+                    Text(errors.joined(separator: "\n")).copyable(errors.joined(separator: "\n"))
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(maxHeight: 72)
             }

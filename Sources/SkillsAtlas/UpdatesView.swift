@@ -407,7 +407,7 @@ private struct UpdateReviewSheet: View {
             Text(InstructionView.shortPath(plan.location))
                 .font(AtlasFont.metadata)
                 .foregroundStyle(AtlasColor.muted)
-                .textSelection(.enabled)
+                .copyable(plan.location.folder.path)
             PackageDifferenceView(difference: plan.difference)
                 .frame(maxHeight: .infinity, alignment: .top)
             if plan.requiresDecision { decisions }

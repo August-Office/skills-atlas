@@ -267,7 +267,7 @@ private struct HealthItemRow: View {
                             ForEach(item.paths, id: \.self) { path in
                                 HStack {
                                     Text((path as NSString).abbreviatingWithTildeInPath)
-                                        .font(AtlasFont.mono).textSelection(.enabled)
+                                        .font(AtlasFont.mono).copyable(path)
                                         .lineLimit(1).truncationMode(.middle)
                                     Spacer(minLength: 4)
                                     RevealButton(url: URL(fileURLWithPath: path))

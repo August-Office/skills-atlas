@@ -225,7 +225,7 @@ struct SkillVersionsView: View {
         LabeledContent(title) {
             Text(value)
                 .multilineTextAlignment(.trailing)
-                .textSelection(.enabled)
+                .copyable(value)
                 .help(help ?? value)
         }
     }

@@ -321,7 +321,7 @@ struct LibraryView: View {
             } else if let error = model.iCloudError {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(AtlasColor.muted)
-                    .textSelection(.enabled)
+                    .copyable(error)
             } else if let report = model.iCloudReport {
                 Text("\(report.count) \(report.count == 1 ? "shared copy" : "shared copies") in iCloud Drive")
                     .font(AtlasFont.label)
@@ -334,7 +334,7 @@ struct LibraryView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             ForEach(report.issues, id: \.self) { issue in
                                 Label(issue, systemImage: "exclamationmark.triangle")
-                                    .textSelection(.enabled)
+                                    .copyable(issue)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -410,8 +410,6 @@ struct LibraryView: View {
             .ignoresSafeArea(.container, edges: .top)
         }
         .background(AtlasColor.inset)
-        // Labels aren't editable, so the sidebar always shows the arrow, never an I-beam.
-        .arrowPointer()
     }
 
     /// Clears the traffic lights and the unified toolbar, which sit over the top of the sidebar.
@@ -800,7 +798,7 @@ struct LibraryView: View {
                                         }
                                         Text(issue.message)
                                     }
-                                    .textSelection(.enabled)
+                                    .copyable([issue.title, issue.path, issue.message].compactMap { $0 }.joined(separator: "\n"))
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.bottom, 6)
                                 }
