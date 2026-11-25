@@ -412,6 +412,8 @@ private struct UpdateReviewSheet: View {
     @State private var decision: UpdateDecision
     @State private var working = false
     @State private var error: String?
+    /// Set when the update is applied but the Skills CLI lock couldn’t be updated.
+    @State private var lockNote: String?
 
     init(plan: UpdatePlan, model: LibraryModel, store: UpdatesStore) {
         self.plan = plan
@@ -439,6 +441,9 @@ private struct UpdateReviewSheet: View {
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true)
             }
+            if let lockNote {
+                Label("Updated. " + lockNote, systemImage: "info.circle").fixedSize(horizontal: false, vertical: true)
+            }
             AtlasDivider()
             HStack {
                 Text("Atlas backs up the current copy first. Restore it from the Versions tab.")
@@ -446,12 +451,12 @@ private struct UpdateReviewSheet: View {
                     .foregroundStyle(AtlasColor.muted)
                 Spacer()
                 if working { AtlasProgress("Updating") }
-                Button("Cancel", role: .cancel) { dismiss() }
+                Button(lockNote == nil ? "Cancel" : "Close", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button(applyTitle) { apply() }
                     .buttonStyle(AtlasButtonStyle(prominent: true))
                     .keyboardShortcut(.defaultAction)
-                    .disabled(plan.requiresDecision && decision == .update)
+                    .disabled(lockNote != nil || (plan.requiresDecision && decision == .update))
             }
             .buttonStyle(AtlasButtonStyle())
             .disabled(working)
@@ -536,11 +541,11 @@ private struct UpdateReviewSheet: View {
         Task {
             defer { working = false }
             do {
-                _ = try await model.library.applyUpdate(plan, decision: decision)
+                let outcome = try await model.library.applyUpdate(plan, decision: decision)
                 store.markUpdated(plan.location.id)
                 await model.reload()
                 store.publishOutdated(to: model)
-                dismiss()
+                if case .skipped = outcome.lock { lockNote = outcome.lock.note } else { dismiss() }
             } catch {
                 self.error = error.localizedDescription
             }
@@ -683,8 +688,12 @@ private struct BatchUpdateSheet: View {
         phase = .applying
         for plan in plans {
             do {
-                _ = try await model.library.applyUpdate(plan, decision: .update)
-                results[plan.location.id] = "Updated"
+                let outcome = try await model.library.applyUpdate(plan, decision: .update)
+                if case .skipped = outcome.lock, let note = outcome.lock.note {
+                    results[plan.location.id] = "Updated. " + note
+                } else {
+                    results[plan.location.id] = "Updated"
+                }
                 store.markUpdated(plan.location.id)
             } catch {
                 failures[plan.location.id] = error.localizedDescription

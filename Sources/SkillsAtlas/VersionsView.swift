@@ -289,8 +289,10 @@ struct SkillVersionsView: View {
         Task {
             defer { working = false }
             do {
-                let saved = try await model.library.rollback(location: location, to: version)
-                message = saved == nil ? "This copy already matched that version." : "Restored. The previous copy is listed above."
+                let outcome = try await model.library.rollbackReportingLock(location: location, to: version)
+                var text = outcome.backup == nil ? "This copy already matched that version." : "Restored. The previous copy is listed above."
+                if case .skipped = outcome.lock, let note = outcome.lock.note { text += " " + note }
+                message = text
                 history = await model.library.versionHistory(for: location)
                 await model.reload()
             } catch { self.error = error.localizedDescription }

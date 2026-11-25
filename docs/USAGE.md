@@ -40,7 +40,7 @@ To remove many skills from one agent, select the agent in the sidebar, press **�
 
 Open **Library Tools → Updates** and choose **Check for Updates**. Atlas compares each skill installed from GitHub, from Skills.sh or with the Skills CLI with its source, using one GitHub request per repository. Skills you copied in by hand or wrote yourself have no source to compare with.
 
-Turn on **Check Daily** to have Atlas check once a day while it's open. The **Updates** row in the sidebar then shows how many skills have a newer version. Atlas never installs an update by itself: choose **Review Update…** to see the changes, or **Update All Without Local Changes…** for every skill you haven't edited. Atlas backs up the current copy first; restore it from the skill's **Versions** tab.
+Turn on **Check Daily** to have Atlas check once a day while it's open. The **Updates** row in the sidebar then shows how many skills have a newer version. Atlas never installs an update by itself: choose **Review Update…** to see the changes, or **Update All Without Local Changes…** for every skill you haven't edited. Atlas backs up the current copy first; restore it from the skill's **Versions** tab. If the copy was installed by the Skills CLI, Atlas also updates its entry in the CLI's lock file (`~/.agents/.skill-lock.json` or the project's `skills-lock.json`), so `skills check` doesn't report an update you already applied. Restoring a version puts the entry back too. If the lock is damaged or has a version Atlas doesn't know, Atlas leaves it alone and says so after the update.
 
 Without a token, GitHub allows 60 requests an hour. For a large library, add one with **GitHub Token…**. Atlas keeps it in your Keychain.
 
