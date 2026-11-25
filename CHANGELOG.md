@@ -49,3 +49,13 @@ First public release (0.1.0). When it ships, this section becomes `## [0.1.0] - 
   `export inventory`. See [docs/USAGE.md](docs/USAGE.md#command-line).
 - Distribution: Developer ID signed and notarised DMG, Sparkle 2 updates from GitHub Releases
   (automatic checks only after you agree), and a Homebrew cask in `august-office/tap`.
+
+### Fixed
+
+- Skills folders that are links (such as `~/.claude/skills` pointing into a dotfiles repository) and
+  skills below a linked folder now appear. Each skills folder walks at most 20,000 folders.
+- A SKILL.md whose frontmatter has a list or map as a key (`[a]: b`) no longer crashes Atlas, and
+  frontmatter aliases can't expand without limit.
+- `atlas lock` and project scans no longer rescan the personal library for every nested project folder.
+- Folders Atlas can't read are reported instead of hiding their skills, and `atlas list` warnings name the file.
+- Duplicating a skill with Windows line endings works, and `---` lines with trailing spaces count as frontmatter everywhere.

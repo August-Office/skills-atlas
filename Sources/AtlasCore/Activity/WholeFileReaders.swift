@@ -116,7 +116,7 @@ enum GeminiReader {
 
     /// Maps each project slug in `~/.gemini/tmp` to its folder, from `~/.gemini/projects.json`.
     static func projectFolders(geminiHome: URL) -> [String: String] {
-        guard let data = readSmallFile(geminiHome.appending(path: "projects.json"), limit: 8 << 20),
+        guard let data = readConfigFile(geminiHome.appending(path: "projects.json"), limit: 8 << 20),
               let projects = data.jsonObject?["projects"] as? [String: String]
         else { return [:] }
         var folders: [String: String] = [:]

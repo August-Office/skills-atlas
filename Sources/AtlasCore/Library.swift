@@ -72,6 +72,13 @@ public actor Library {
     }
 
     public func scan(project: URL? = nil, includePluginCache: Bool = false, iCloudEnabled: Bool = false) -> Catalog {
+        scan(project: project, includePluginCache: includePluginCache, iCloudEnabled: iCloudEnabled) { _ in true }
+    }
+
+    /// Scans only the roots `including` accepts. Callers that scan many project scopes use it to
+    /// skip the personal roots they already have, which otherwise made each scope a full rescan.
+    func scan(project: URL?, includePluginCache: Bool = false, iCloudEnabled: Bool = false,
+              including: (SkillRoot) -> Bool) -> Catalog {
         var issues: [ScanIssue] = []
         var history = History()
         var canSave = true
@@ -90,7 +97,9 @@ public actor Library {
         let cloudPaths = Set((history.iCloud ?? [:]).values.filter { $0.removedLocally != true }.map(\.path))
         let directoryOrigins = discovery.directoryOrigins(project: project)
 
-        for root in discovery.roots(project: project, includePluginCache: includePluginCache) {
+        let roots = discovery.roots(project: project, includePluginCache: includePluginCache)
+        let skipsRoots = roots.contains { !including($0) }
+        for root in roots where including(root) {
             if exists(root.url), !FileManager.default.isReadableFile(atPath: root.url.path) {
                 issues.append(ScanIssue(.unreadableFolder, path: root.url.path,
                                         "Atlas doesn’t have permission to read this folder. Check its permissions in Finder."))
@@ -176,7 +185,8 @@ public actor Library {
             catch { issues.append(ScanIssue(.history, path: historyFile.path, "Atlas couldn’t save its history. \(error.localizedDescription)")) }
         }
 
-        scannedManifests = nextManifests
+        // A partial scan keeps the cached manifests of the roots it skipped.
+        scannedManifests = skipsRoots ? scannedManifests.merging(nextManifests) { $1 } : nextManifests
         return Catalog(skills: SkillGrouping.group(locations), issues: issues)
     }
 
@@ -412,13 +422,29 @@ public actor Library {
         return skillFolders(in: root, issues: &ignored)
     }
 
-    func skillFolders(in root: SkillRoot, issues: inout [ScanIssue]) -> [URL] {
+    /// Folders one root may walk. Roots are up to 8 levels deep and links are followed, so a link to
+    /// a large tree (`~/.agents/skills/all -> ~`) would otherwise make every scan crawl it.
+    static let maxFoldersPerRoot = 20_000
+
+    func skillFolders(in root: SkillRoot, issues: inout [ScanIssue], maxFolders: Int = maxFoldersPerRoot) -> [URL] {
         var found: [URL] = []
         var broken: [ScanIssue] = []
+        var budget = maxFolders
 
         func visit(_ folder: URL, depth: Int, ancestors: Set<String>) {
             let resolved = folder.resolvingSymlinksInPath().path
-            guard !ancestors.contains(resolved) else { return }
+            guard !ancestors.contains(resolved), budget > 0 else { return }
+            budget -= 1
+            if budget == 0 {
+                broken.append(ScanIssue(.tooManyFolders, path: root.url.path,
+                                        "Atlas stopped after \(maxFolders.formatted()) folders, so some skills here may be missing. Check for links to large folders, such as your home folder."))
+            }
+            // Without search permission SKILL.md can't even be seen, so the skill would vanish silently.
+            if depth > 0, access(folder.path, R_OK | X_OK) != 0 {
+                broken.append(ScanIssue(.unreadableFolder, path: folder.path,
+                                        "Atlas doesn’t have permission to read this folder, so any skill in it is missing from the library. Check its permissions in Finder."))
+                return
+            }
             if exists(folder.appending(path: "SKILL.md")) {
                 found.append(folder)
                 if depth > 0 { return }

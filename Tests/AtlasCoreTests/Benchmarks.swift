@@ -12,8 +12,8 @@ struct Benchmarks {
         let library = Library(stateDirectory: state)
         let clock = ContinuousClock()
         var catalog: Catalog?
-        let cold = try await clock.measure { catalog = await library.scan(includePluginCache: true) }
-        let warm = try await clock.measure { catalog = await library.scan(includePluginCache: true) }
+        let cold = await clock.measure { catalog = await library.scan(includePluginCache: true) }
+        let warm = await clock.measure { catalog = await library.scan(includePluginCache: true) }
         let skills = catalog?.skills ?? []
         let updates = await clock.measure { _ = await library.updateCandidates(in: skills) }
         print("BENCH updateCandidates=\(updates)")

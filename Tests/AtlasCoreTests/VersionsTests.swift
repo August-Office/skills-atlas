@@ -177,7 +177,7 @@ struct UpdateTests {
     @Test func failedUpdatesLeaveTheOriginalIntact() async throws {
         defer { home.cleanUp() }
         let (original, client) = try await installed()
-        let before = try await home.library.receipt(for: original)
+        let before = await home.library.receipt(for: original)
         github.set("skills/pdf/SKILL.md", skillText("pdf", body: "Version two"))
         let plan = try await UpdateChecker(client: client).plan(try await status(client))
 
@@ -186,7 +186,7 @@ struct UpdateTests {
         await #expect(throws: AtlasError.self) { try await home.library.applyUpdate(plan, decision: .update) }
         var current = try await location()
         #expect(current.fingerprint == original.fingerprint)
-        #expect(try await home.library.receipt(for: current) == before)
+        #expect(await home.library.receipt(for: current) == before)
 
         // The local copy changes after review.
         let fresh = try await UpdateChecker(client: client).plan(try await status(client))

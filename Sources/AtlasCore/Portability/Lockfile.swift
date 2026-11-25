@@ -65,7 +65,7 @@ extension Library {
         var seen = Set<String>()
         var copies: [SkillLocation] = []
         for scope in nestedScopes(root: root, maxDepth: nestedDepth) {
-            for location in scan(project: scope.url).skills.flatMap(\.locations)
+            for location in scan(project: scope.url, including: { $0.scope == .project }).skills.flatMap(\.locations)
             where location.scope == .project && location.folder.standardizedFileURL.path.hasPrefix(root.path + "/")
                 && seen.insert(location.id).inserted {
                 copies.append(location)

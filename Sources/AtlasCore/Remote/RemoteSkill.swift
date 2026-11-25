@@ -57,7 +57,6 @@ public enum RemoteOrigin: Sendable {
     case git(url: String, path: String)
     case zip(file: URL, path: String)
     case local(URL)
-    case skillsSh(DirectorySkill)
 }
 
 /// A skill offered by a source, before anything is installed.
@@ -81,9 +80,6 @@ public struct RemoteSkill: Identifiable, Sendable {
 
     /// `github.com/owner/repo` when known, matching `SkillLocation.provenance`.
     public var provenanceKey: String? {
-        if case .skillsSh(let skill) = origin, skill.source.split(separator: "/").count == 2 {
-            return "github.com/" + skill.source.lowercased()
-        }
         return provenance.github?.provenanceKey
     }
 

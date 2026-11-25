@@ -21,7 +21,7 @@ public struct SkillManifest: Sendable {
         let document = try ManifestDocument(data)
         let frontmatter = String(document.frontmatter)
         let root = try? Yams.compose(yaml: frontmatter)
-        let parsed = root?.any as? [String: Any]
+        let parsed = root.flatMap(SafeYAML.construct) as? [String: Any]
         // Keep scalars as written: `version: 1.10` must not become "1.1".
         let raw = root?.mapping
         let name = (parsed?["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -113,6 +113,13 @@ public struct SkillInstructions: Sendable {
     }
 }
 
+/// A `---` line, as agents and the health check read it: trailing spaces, tabs or a carriage return
+/// are allowed, and so is a byte order mark before the opening line.
+func isFrontmatterDelimiter<Line: StringProtocol>(_ line: Line) -> Bool {
+    let line = line.hasPrefix("\u{FEFF}") ? line.dropFirst() : line[...]
+    return line.hasPrefix("---") && line.dropFirst(3).allSatisfy { $0 == " " || $0 == "\t" || $0 == "\r" }
+}
+
 private struct ManifestDocument {
     let frontmatter: Substring
     let body: Substring
@@ -121,18 +128,19 @@ private struct ManifestDocument {
         guard let source = String(data: data, encoding: .utf8) else {
             throw AtlasError("Save SKILL.md as UTF-8 text and try again.")
         }
-        if let opening = source.firstIndex(where: \.isNewline), source[..<opening] == "---" {
+        let isDelimiter: (Substring) -> Bool = isFrontmatterDelimiter
+        if let opening = source.firstIndex(where: \.isNewline), isDelimiter(source[..<opening]) {
             let start = source.index(after: opening)
             var line = start
             while let newline = source[line...].firstIndex(where: \.isNewline) {
-                if source[line..<newline] == "---" {
+                if isDelimiter(source[line..<newline]) {
                     frontmatter = source[start..<line]
                     body = source[source.index(after: newline)...]
                     return
                 }
                 line = source.index(after: newline)
             }
-            if source[line...] == "---" {
+            if isDelimiter(source[line...]) {
                 frontmatter = source[start..<line]
                 body = ""
                 return
@@ -286,12 +294,6 @@ public struct Skill: Identifiable, Sendable {
         return locations.filter { seen.insert($0.manifest.digest).inserted }
     }
 
-    /// One copy per distinct package that differs from `location`, in library order.
-    public func otherPackages(than location: SkillLocation) -> [SkillLocation] {
-        var seen: Set<String> = [location.fingerprint ?? location.id]
-        return locations.filter { seen.insert($0.fingerprint ?? $0.id).inserted }
-    }
-
     public var isCacheOnly: Bool { locations.allSatisfy { $0.scope == .cache } }
 
     /// Name plus qualifier, for places that must tell same-named skills apart.
@@ -304,6 +306,8 @@ public struct Skill: Identifiable, Sendable {
 public struct ScanIssue: Identifiable, Hashable, Sendable {
     public enum Kind: String, Sendable {
         case unreadableFolder, brokenLink, invalidManifest, oversizedPackage, history
+        /// A skills folder holds more folders than Atlas walks, usually through a link to a large tree.
+        case tooManyFolders
     }
 
     public var id: String { "\(kind.rawValue):\(path ?? ""):\(message)" }
@@ -324,6 +328,7 @@ public struct ScanIssue: Identifiable, Hashable, Sendable {
         case .invalidManifest: "SKILL.md can’t be read"
         case .oversizedPackage: "Package too large to fingerprint"
         case .history: "Atlas history"
+        case .tooManyFolders: "Too many folders to search"
         }
     }
 }

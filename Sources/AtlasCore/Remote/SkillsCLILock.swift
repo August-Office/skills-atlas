@@ -114,10 +114,11 @@ enum SkillsCLILock {
                 let path = relative.isEmpty ? name : relative + "/" + name
                 let resolved = url.resolvingSymlinksInPath().standardizedFileURL
                 guard resolved.path == root.path || resolved.path.hasPrefix(root.path + "/") else { continue }
-                let isDirectory = (try? resolved.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-                if isDirectory {
+                let values = try? resolved.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
+                if values?.isDirectory == true {
                     if !skippedFolders.contains(name) { try walk(url, relative: path, depth: depth + 1) }
-                } else if name != "metadata.json" {
+                } else if values?.isRegularFile == true, name != "metadata.json" {
+                    // Reading a FIFO or socket would block the library forever.
                     files.append((path, resolved))
                 }
             }

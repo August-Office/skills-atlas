@@ -76,7 +76,10 @@ public enum AtlasCommandLine {
             defer { session.finish() }
             let catalog = await session.library.scan(project: try projectURL(project))
             // Scan problems go to stderr so stdout stays one document.
-            for issue in catalog.issues { streams.err("atlas: warning: \(issue.message)") }
+            for issue in catalog.issues {
+                // Many messages don't name the file ("SKILL.md is missing."), so lead with the path.
+                streams.err("atlas: warning: " + (issue.path.map { "\($0): " } ?? "") + issue.message)
+            }
             let rows = Reports.rows(catalog.skills)
             streams.out(json ? Format.listJSON(rows) : Format.listText(rows))
             return ExitCode.success

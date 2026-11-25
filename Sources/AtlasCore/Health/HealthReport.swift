@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Inputs from other subsystems that health checks can't work out on their own.
@@ -162,7 +163,11 @@ struct HealthAnalyzer: Sendable {
             guard let analysis = analyses[key] else { continue }
             for location in locations { locationFindings[location.id] = analysis.findings }
             let paths = locations.map(\.folder.path)
-            let packageID = String(key.split(separator: "|").first?.suffix(12) ?? Substring(key))
+            // A package without a fingerprint is keyed by its path, whose tail is often the same in
+            // every agent's folder (`/skills/name`), so hash the whole key instead.
+            let packageID = key.hasPrefix("path:")
+                ? "path-" + SHA256.hash(data: Data(key.utf8)).hex.prefix(12)
+                : String(key.split(separator: "|").first?.suffix(12) ?? Substring(key))
             var groups: [HealthItemKind: [Finding]] = [:]
             for finding in analysis.findings {
                 guard let kind = Self.kind(for: finding) else { continue }
@@ -317,7 +322,7 @@ struct HealthAnalyzer: Sendable {
         let kind: HealthItemKind = switch issue.kind {
         case .brokenLink: .brokenLink
         case .invalidManifest: .invalidManifest
-        case .unreadableFolder: .unreadableFolder
+        case .unreadableFolder, .tooManyFolders: .unreadableFolder
         case .oversizedPackage: .oversizedPackage
         case .history: .historyProblem
         }

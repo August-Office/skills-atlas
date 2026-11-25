@@ -239,7 +239,7 @@ struct Discovery {
         }
         var result: [String: Bool] = [:]
         for file in files {
-            guard let data = readSmallFile(file, limit: 1_048_576),
+            guard let data = readConfigFile(file, limit: 1_048_576),
                   let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                   let plugins = object["enabledPlugins"] as? [String: Any]
             else { continue }
@@ -341,11 +341,12 @@ struct Discovery {
     }
 }
 
+/// Visible entries of `directory`, as paths below it. `directory` may be a link to a folder:
+/// `contentsOfDirectory(at:)` fails on one with ENOTDIR, which hid every skill in a linked skills folder.
 func children(_ directory: URL) -> [URL] {
-    (try? FileManager.default.contentsOfDirectory(
-        at: directory, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
-        options: [.skipsHiddenFiles]
-    ))?.map { directory.appending(path: $0.lastPathComponent, directoryHint: .inferFromPath) }
+    (try? FileManager.default.contentsOfDirectory(atPath: directory.path))?
+        .filter { !$0.hasPrefix(".") }
+        .map { directory.appending(path: $0, directoryHint: .inferFromPath) }
         .sorted { $0.path < $1.path } ?? []
 }
 
@@ -355,6 +356,13 @@ func readSmallFile(_ url: URL, limit: Int) -> Data? {
           values.isRegularFile == true, values.isSymbolicLink == false, (values.fileSize ?? .max) <= limit
     else { return nil }
     return try? Data(contentsOf: url)
+}
+
+/// Reads an agent's own settings file, following a link to it: dotfile managers such as GNU Stow
+/// link files like `~/.claude/settings.json` into a repository. Files inside skill packages use
+/// `readSmallFile`, which doesn't follow links.
+func readConfigFile(_ url: URL, limit: Int) -> Data? {
+    readSmallFile(url.resolvingSymlinksInPath(), limit: limit)
 }
 
 func exists(_ url: URL) -> Bool {
