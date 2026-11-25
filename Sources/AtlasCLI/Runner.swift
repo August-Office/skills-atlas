@@ -65,7 +65,7 @@ public enum AtlasCommandLine {
     private static func execute(_ invocation: Invocation, streams: Streams, environment: Environment) async throws -> Int32 {
         switch invocation {
         case .list(let project, let json):
-            let session = ReadOnlySession(environment)
+            let session = await ReadOnlySession(environment, streams: streams)
             defer { session.finish() }
             let catalog = await session.library.scan(project: try projectURL(project))
             // Scan problems go to stderr so stdout stays one document.
@@ -78,7 +78,7 @@ public enum AtlasCommandLine {
             return ExitCode.success
 
         case .health(let project, let json, let failOn):
-            let session = ReadOnlySession(environment)
+            let session = await ReadOnlySession(environment, streams: streams)
             defer { session.finish() }
             let catalog = await session.library.scan(project: try projectURL(project))
             let report = try await session.library.health(for: catalog)
@@ -95,7 +95,7 @@ public enum AtlasCommandLine {
 
         case .lockVerify(let project, let json):
             let root = try projectURL(project, required: true)!
-            let session = ReadOnlySession(environment)
+            let session = await ReadOnlySession(environment, streams: streams)
             defer { session.finish() }
             let present = try await session.library.readLockfile(project: root) != nil
             let report = present ? try await session.library.verifyLockfile(project: root) : nil
@@ -105,7 +105,7 @@ public enum AtlasCommandLine {
 
         case .lockWrite(let project):
             let root = try projectURL(project, required: true)!
-            let session = ReadOnlySession(environment)
+            let session = await ReadOnlySession(environment, streams: streams)
             defer { session.finish() }
             let lockfile = await session.library.generateLockfile(project: root)
             let url = try await session.library.writeLockfile(lockfile, project: root)
@@ -124,10 +124,10 @@ public enum AtlasCommandLine {
             guard FileManager.default.fileExists(atPath: parent.path, isDirectory: &isDirectory), isDirectory.boolValue else {
                 throw RuntimeFailure(message: "The folder \(parent.path) doesn’t exist.")
             }
-            let session = ReadOnlySession(environment)
+            let session = await ReadOnlySession(environment, streams: streams)
             defer { session.finish() }
             let catalog = await session.library.scan(projects: [])
-            let inventory = LibraryInventory(catalog)
+            let inventory = LibraryInventory(catalog, registry: session.registry)
             let data = format == .json ? try inventory.json() : Data(inventory.markdown().utf8)
             do { try data.write(to: target, options: .withoutOverwriting) }
             catch { throw RuntimeFailure(message: "Couldn’t write \(target.path). \(error.localizedDescription)") }
@@ -153,19 +153,32 @@ public enum AtlasCommandLine {
 
 /// A `Library` whose state folder is a throwaway copy of the real one. Scanning updates the
 /// install history (when a skill was first seen), and the tool must not change the app's files,
-/// so those writes land in the copy and are deleted afterwards. Receipts still read from the copy.
+/// so those writes land in the copy and are deleted afterwards. Receipts and custom agent settings
+/// are read from the copy.
 final class ReadOnlySession: Sendable {
     let library: Library
+    let registry = AgentRegistry()
     private let folder: URL
 
-    init(_ environment: Environment) {
+    init(_ environment: Environment, streams: Streams) async {
         folder = FileManager.default.temporaryDirectory.appending(path: "atlas-cli-\(UUID().uuidString)", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let history = environment.libraryState.appending(path: "catalog.json")
         if FileManager.default.fileExists(atPath: history.path) {
             try? FileManager.default.copyItem(at: history, to: folder.appending(path: "catalog.json"))
         }
-        library = Library(home: environment.home, stateDirectory: folder, environment: environment.variables)
+        let settings = environment.libraryState.appending(path: "agents.json")
+        if FileManager.default.fileExists(atPath: settings.path) {
+            do {
+                try FileManager.default.copyItem(at: settings, to: folder.appending(path: "agents.json"))
+            } catch {
+                streams.err("atlas: warning: Couldn’t read agent settings. \(error.localizedDescription)")
+            }
+        }
+        library = Library(home: environment.home, stateDirectory: folder, environment: environment.variables, registry: registry)
+        if let problem = await library.loadAgentSettings() {
+            streams.err("atlas: warning: \(problem.localizedDescription)")
+        }
     }
 
     func finish() { try? FileManager.default.removeItem(at: folder) }

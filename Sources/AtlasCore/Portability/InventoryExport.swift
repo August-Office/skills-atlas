@@ -52,7 +52,7 @@ public struct LibraryInventory: Codable, Sendable {
     public let projects: [ProjectEntry]
     public let skills: [SkillEntry]
 
-    public init(_ catalog: ProjectCatalog, generatedAt: Date = Date()) {
+    public init(_ catalog: ProjectCatalog, generatedAt: Date = Date(), registry: AgentRegistry = .shared) {
         format = Self.format
         version = 1
         self.generatedAt = generatedAt
@@ -77,7 +77,9 @@ public struct LibraryInventory: Codable, Sendable {
                 copiesDiffer: skill.hasDifferentPackages, copies: copies
             )
         }
-        agents = agentIDs.sorted().map { AgentEntry(id: $0.rawValue, name: $0.name) }
+        agents = agentIDs.sorted().map {
+            AgentEntry(id: $0.rawValue, name: registry.definition($0.rawValue)?.name ?? $0.rawValue)
+        }
         projects = catalog.projects.map { project in
             ProjectEntry(id: project.id, name: project.name, path: abbreviate(project.path), available: true,
                          scopes: catalog.scopes.filter { $0.projectID == project.id }.map(\.relativePath))

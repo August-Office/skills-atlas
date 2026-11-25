@@ -250,7 +250,10 @@ actor ActivityIndex {
 
         var owned = previous?.owned ?? [:]
         let current = Dictionary(events.map { ($0.storageKey, $0) }, uniquingKeysWith: { first, _ in first })
-        for (id, record) in owned where current[id] == nil {
+        for (id, record) in owned {
+            if let event = current[id], event.outcome == record.outcome, bucketKey(for: event) == record.key {
+                continue
+            }
             remove(record)
             seen.remove(id)
             owned[id] = nil

@@ -185,4 +185,39 @@ struct RunnerTests {
         _ = await home.run(["list"])
         #expect(!FileManager.default.fileExists(atPath: home.environment.libraryState.path))
     }
+
+    @Test func listReadsSavedCustomFoldersWithoutChangingAppState() async throws {
+        let home = try Home()
+        defer { home.cleanUp() }
+        try home.skill("home/team/skills/team-review", name: "team-review")
+        try home.skill("home/bot/skills/bot-review", name: "bot-review")
+        let state = home.environment.libraryState
+        let settings = Data("""
+            {"customDirectories":[{"path":"~/team/skills","agents":["cursor"],"depth":1}],
+             "customAgents":[{"id":"custom-team-bot","name":"Team Bot","globalDirectories":["~/bot/skills"],"projectDirectories":[]}]}
+            """.utf8)
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        let file = state.appending(path: "agents.json")
+        try settings.write(to: file)
+
+        let result = await home.run(["list", "--json"])
+        #expect(result.code == ExitCode.success)
+        #expect(result.out.contains("team-review"))
+        #expect(result.out.contains("cursor"))
+        #expect(result.err.isEmpty)
+
+        let inventory = home.root.appending(path: "inventory.json")
+        let exported = await home.run(["export", "inventory", "--output", inventory.path])
+        #expect(exported.code == ExitCode.success)
+        let content = try String(contentsOf: inventory, encoding: .utf8)
+        #expect(content.contains("bot-review"))
+        #expect(content.contains("Team Bot"))
+        #expect(try Data(contentsOf: file) == settings)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: state.path) == ["agents.json"])
+        let otherHome = try Home()
+        defer { otherHome.cleanUp() }
+        try otherHome.skill("home/team/skills/team-review", name: "team-review")
+        let otherResult = await otherHome.run(["list", "--json"])
+        #expect(!otherResult.out.contains("team-review"))
+    }
 }

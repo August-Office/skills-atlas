@@ -124,6 +124,63 @@ struct ActivityReaderTests {
         #expect(snapshot.buckets.map(\.successes) == [1])
     }
 
+    @Test func skipsAnOversizedLineEvenWhenItsNewlineFitsInTheSameChunk() throws {
+        let fixture = try ActivityFixture()
+        defer { fixture.cleanUp() }
+        let file = fixture.url("log.jsonl")
+        var data = Data(repeating: 0x20, count: LineReader.maxLineLength + 1)
+        data.append(contentsOf: "\n{}\n".utf8)
+        try data.write(to: file)
+
+        var lines: [Data] = []
+        let result = try LineReader.read(file, from: 0) { lines.append($0) }
+        #expect(lines == [Data("{}".utf8)])
+        #expect(result.oversizedLines == 1)
+        #expect(result.end == UInt64(data.count))
+    }
+
+    @Test func keepsTheCursorAtARecordBoundaryUntilAnOversizedLineEnds() throws {
+        let fixture = try ActivityFixture()
+        defer { fixture.cleanUp() }
+        let file = fixture.url("log.jsonl")
+        let first = Data("{}\n".utf8)
+        var data = first
+        data.append(Data(repeating: 0x20, count: LineReader.maxLineLength + LineReader.chunkSize * 2))
+        try data.write(to: file)
+
+        var lines: [Data] = []
+        let before = try LineReader.read(file, from: 0) { lines.append($0) }
+        #expect(lines == [Data("{}".utf8)])
+        #expect(before.oversizedLines == 1)
+        #expect(before.end == UInt64(first.count))
+
+        try fixture.append("{\"ignored\":true}\n{\"next\":true}\n", to: "log.jsonl")
+        lines.removeAll()
+        let after = try LineReader.read(file, from: before.end) { lines.append($0) }
+        #expect(lines == [Data(#"{"next":true}"#.utf8)])
+        #expect(after.oversizedLines == 1)
+    }
+
+    @Test func geminiReplacesAnAlreadyCountedOutcomeWhenTheCallIsPatched() async throws {
+        let fixture = try ActivityFixture()
+        defer { fixture.cleanUp() }
+        let path = ".gemini/tmp/app/chats/session-patched.jsonl"
+        try fixture.write("""
+            {"sessionId":"g1"}
+            {"id":"m1","type":"gemini","timestamp":"2026-04-01T10:00:00Z","model":"gemini-3-pro","toolCalls":[{"id":"c1","name":"activate_skill","args":{"name":"pdf-tools"},"status":"success"}]}
+
+            """, to: path)
+
+        let before = try await fixture.library.refreshActivity(agents: [.gemini])
+        #expect(before.buckets.map(\.successes) == [1])
+        try fixture.append(#"{"$patch":{"id":"m1","toolCalls":[{"id":"c1","status":"error"}]}}"# + "\n", to: path)
+        let after = try await fixture.library.refreshActivity(agents: [.gemini])
+        #expect(after.buckets.map(\.successes) == [0])
+        #expect(after.buckets.map(\.failures) == [1])
+        let unchanged = try await fixture.library.refreshActivity(agents: [.gemini])
+        #expect(unchanged.buckets == after.buckets)
+    }
+
     @Test func geminiReadsJSONLAndLegacyChatsWithProjectsAndFailures() async throws {
         let fixture = try ActivityFixture()
         defer { fixture.cleanUp() }

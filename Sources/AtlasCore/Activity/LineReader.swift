@@ -7,7 +7,7 @@ enum LineReader {
     static let maxLineLength = 16 << 20
 
     struct Result {
-        /// The byte offset just past the last line that was handed to `body`.
+        /// The byte offset at the last processed record boundary, including skipped lines.
         var end: UInt64
         var oversizedLines = 0
     }
@@ -27,20 +27,27 @@ enum LineReader {
         while true {
             let chunk = try handle.read(upToCount: chunkSize) ?? Data()
             if chunk.isEmpty { break }
+            // The buffered prefix was searched in earlier chunks.
+            var searchStart = buffer.endIndex
             buffer.append(chunk)
             var lineStart = buffer.startIndex
-            while let newline = buffer[lineStart...].firstIndex(of: 0x0A) {
+            while let newline = buffer[searchStart...].firstIndex(of: 0x0A) {
                 if discarding {
                     discarding = false
+                } else if newline - lineStart > maxLineLength {
+                    result.oversizedLines += 1
                 } else if newline > lineStart {
                     body(Data(buffer[lineStart..<newline]))
                 }
                 lineStart = newline + 1
+                searchStart = lineStart
             }
             let consumed = lineStart - buffer.startIndex
-            bufferStart += UInt64(consumed)
-            result.end = bufferStart
-            buffer = Data(buffer[lineStart...])
+            if consumed > 0 {
+                bufferStart += UInt64(consumed)
+                result.end = bufferStart
+                buffer = Data(buffer[lineStart...])
+            }
             if buffer.count > maxLineLength {
                 if !discarding { result.oversizedLines += 1 }
                 discarding = true
