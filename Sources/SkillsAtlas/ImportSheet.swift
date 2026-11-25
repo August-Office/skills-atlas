@@ -18,6 +18,8 @@ struct ImportSheet: View {
     @State private var plannedKey: String?
     @State private var destinations: [Agent: URL] = [:]
     @State private var installed: Set<Agent> = []
+    /// Agents whose destination folder already exists. Checked off the main actor with `destinations`.
+    @State private var existing: Set<Agent> = []
     @State private var failures: [Agent: String] = [:]
 
     private var project: URL? { inProject ? model.project : nil }
@@ -31,9 +33,11 @@ struct ImportSheet: View {
     private var targets: [Agent] { plan.map(\.agent) }
     private var destinationKey: String { storedAgents + (project?.path ?? "") }
 
-    private func exists(_ agent: Agent) -> Bool {
-        guard let url = destinations[agent] else { return false }
-        return FileManager.default.fileExists(atPath: url.path)
+    private func exists(_ agent: Agent) -> Bool { existing.contains(agent) }
+
+    /// A nonisolated async function runs on the global executor in this language mode.
+    private nonisolated static func existingDestinations(_ paths: [Agent: URL]) async -> Set<Agent> {
+        Set(paths.filter { FileManager.default.fileExists(atPath: $0.value.path) }.keys)
     }
 
     private var pending: [Agent] { targets.filter { !installed.contains($0) && !exists($0) } }
@@ -118,10 +122,12 @@ struct ImportSheet: View {
             for target in planned {
                 paths[target.agent] = await model.library.destination(for: request.manifest.name, agent: target.agent, project: project)
             }
+            let found = await Self.existingDestinations(paths)
             guard !Task.isCancelled else { return }
             plannedKey = key
             plan = planned
             destinations = paths
+            existing = found
             installed = []
             failures = [:]
         }

@@ -63,7 +63,7 @@ struct FindingRow: View {
                         Button {
                             showingExcerpt.toggle()
                             if showingExcerpt, excerpt == nil, let file = finding.file {
-                                excerpt = FileExcerpt.read(file: file, in: folder, line: finding.line)
+                                Task { excerpt = await FileExcerpt.load(file: file, in: folder, line: finding.line) }
                             }
                         } label: {
                             Label(location, systemImage: showingExcerpt ? "chevron.down" : "chevron.right")
@@ -150,7 +150,13 @@ enum FileExcerpt {
     static let context = 4
     static let maxLineLength = 300
 
-    static func read(file: String, in folder: URL, line: Int?) -> FileExcerpt {
+    /// Reads the excerpt away from the main actor: the file can be up to `maxBytes`.
+    /// A nonisolated async function runs on the global executor in this language mode.
+    nonisolated static func load(file: String, in folder: URL, line: Int?) async -> FileExcerpt {
+        read(file: file, in: folder, line: line)
+    }
+
+    private static func read(file: String, in folder: URL, line: Int?) -> FileExcerpt {
         let root = folder.resolvingSymlinksInPath().standardizedFileURL.path
         let url = folder.appending(path: file).resolvingSymlinksInPath().standardizedFileURL
         guard url.path.hasPrefix(root + "/") else {
