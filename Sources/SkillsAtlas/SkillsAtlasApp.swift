@@ -19,6 +19,7 @@ struct SkillsAtlasApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("New Skill…") { library.creatingSkill = true }
                     .keyboardShortcut("n")
+                    .disabled(library.presentsSheet)
             }
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") { updater.checkForUpdates() }
@@ -27,7 +28,9 @@ struct SkillsAtlasApp: App {
             CommandGroup(after: .newItem) {
                 Button("Install Skill…") { library.chooseImport() }
                     .keyboardShortcut("i", modifiers: [.command, .shift])
+                    .disabled(library.presentsSheet)
                 Button("Review Plugin Cache…") { library.reviewingPluginCache = true }
+                    .disabled(library.presentsSheet)
                 Button("Refresh Library") { Task { await library.refresh() } }
                     .keyboardShortcut("r")
                     .disabled(library.loading)
@@ -107,6 +110,22 @@ final class LibraryModel {
     var showingCollections = false
     var showingMatrix = false
     var portabilitySheet: PortabilitySheet?
+    /// Opens the next sheet once the current one has gone. A window shows one sheet at a time, so
+    /// setting the next one while the first is still up is ignored.
+    var afterSheet: (() -> Void)?
+
+    /// True while one of the library window's sheets is up. Menu commands that open another sheet
+    /// are disabled meanwhile, so the same sheet can't be asked for twice.
+    var presentsSheet: Bool {
+        importing != nil || removing != nil || bulkRemoval != nil || editing != nil || creatingSkill
+            || planRequest != nil || reviewingPluginCache || showingCollections || showingMatrix || portabilitySheet != nil
+    }
+
+    func runAfterSheet() {
+        let next = afterSheet
+        afterSheet = nil
+        next?()
+    }
     private(set) var projects: [ProjectStatus] = []
     private(set) var activeProjectID: UUID?
     /// Activity counts from local agent history. Home, Activity and the inspector all read this.

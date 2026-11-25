@@ -153,9 +153,9 @@ struct LibraryView: View {
         .sheet(item: $model.editing) { SkillEditorView(request: $0, model: model) }
         .sheet(isPresented: $model.creatingSkill) { NewSkillSheet(model: model) }
         .sheet(item: $model.planRequest) { PlanReviewSheet(request: $0, model: model) }
-        .sheet(isPresented: $model.showingCollections) { CollectionsView(model: model) }
+        .sheet(isPresented: $model.showingCollections, onDismiss: model.runAfterSheet) { CollectionsView(model: model) }
         .sheet(isPresented: $model.showingMatrix) { AvailabilityMatrixView(model: model) }
-        .sheet(item: $model.portabilitySheet) { PortabilitySheetView(sheet: $0, model: model) }
+        .sheet(item: $model.portabilitySheet, onDismiss: model.runAfterSheet) { PortabilitySheetView(sheet: $0, model: model) }
         .alert("Rename Project", isPresented: Binding(get: { renamingProject != nil }, set: { if !$0 { renamingProject = nil } })) {
             TextField("Name", text: $projectName)
             Button("Rename") {

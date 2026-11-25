@@ -46,20 +46,25 @@ struct PortabilityCommands: Commands {
 
     var body: some Commands {
         CommandGroup(after: .importExport) {
-            Button("Collections…") { model.showingCollections = true }
-                .keyboardShortcut("k", modifiers: [.command, .shift])
-            Button("Import Collection…") { model.importCollection() }
-            Button("Compare Skills Across Projects…") { model.showingMatrix = true }
-            Divider()
-            Button("Export Library Inventory…") { model.exportInventory() }
-            Button("Export Skill…") {
-                if let skill = selectedSkill { model.portabilitySheet = .exportSkill(skill) }
-            }
-            .disabled(selectedSkill == nil)
-            Divider()
-            Button("Back Up Atlas-Installed Skills…") { model.backUpManagedSkills() }
-            Button("Restore from Backup…") { model.restoreBackup() }
+            portabilityCommands.disabled(model.presentsSheet)
         }
+    }
+
+    @ViewBuilder
+    private var portabilityCommands: some View {
+        Button("Collections…") { model.showingCollections = true }
+            .keyboardShortcut("k", modifiers: [.command, .shift])
+        Button("Import Collection…") { model.importCollection() }
+        Button("Compare Skills Across Projects…") { model.showingMatrix = true }
+        Divider()
+        Button("Export Library Inventory…") { model.exportInventory() }
+        Button("Export Skill…") {
+            if let skill = selectedSkill { model.portabilitySheet = .exportSkill(skill) }
+        }
+        .disabled(selectedSkill == nil)
+        Divider()
+        Button("Back Up Atlas-Installed Skills…") { model.backUpManagedSkills() }
+        Button("Restore from Backup…") { model.restoreBackup() }
     }
 }
 

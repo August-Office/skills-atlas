@@ -124,7 +124,8 @@ struct CollectionsView: View {
                         .help(selectedSkill.map { "Add \($0.manifest.name)" } ?? "Select a skill in the library first.")
                     Button("Apply To…") {
                         commitEdits()
-                        model.planRequest = .collection(collections.first { $0.id == collection.id } ?? collection)
+                        let chosen = collections.first { $0.id == collection.id } ?? collection
+                        model.afterSheet = { [model] in model.planRequest = .collection(chosen) }
                         dismiss()
                     }
                     .buttonStyle(AtlasButtonStyle(prominent: true))

@@ -236,8 +236,8 @@ struct AddToCollectionSheet: View {
             if let error { ErrorLine(message: error) }
         } buttons: {
             Button("Manage Collections…") {
+                model.afterSheet = { [model] in model.showingCollections = true }
                 dismiss()
-                model.showingCollections = true
             }
             Spacer()
             Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
