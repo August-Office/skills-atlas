@@ -56,6 +56,7 @@ enum AuthorCache {
     /// An avatar from disk when Atlas has it, otherwise from GitHub unless `cachedOnly`.
     static func avatar(of profile: GitHubProfile, size: Int, cachedOnly: Bool) async -> AvatarLookup {
         guard let url = profile.avatarURL(size: size) else { return .none }
+        if FixtureMode.isActive { return .notLoaded }
         let request = ImageRequest(url: url, options: cachedOnly ? [.returnCacheDataDontLoad] : [])
         guard let image = try? await avatars.image(for: request) else { return .notLoaded }
         return .found(image)

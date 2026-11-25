@@ -37,6 +37,11 @@ Tests use the Swift Testing framework and temporary home folders (`TestHome`); t
 real skills. CI (`.github/workflows/ci.yml`) runs the tests, checks `docs/AGENTS.md`, builds the
 universal app and makes a DMG.
 
+UI changes also get a screenshot check: `./scripts/snapshots.sh` compares the screens with
+`Tests/Snapshots`, and `./scripts/snapshots.sh --record` refreshes them after a change you meant to make.
+It uses a fixture library, never your own skills. See the "Screenshot checks" section of
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 ## Code style
 
 - Swift 6 language mode with strict concurrency. Filesystem work belongs in `AtlasCore`, inside the

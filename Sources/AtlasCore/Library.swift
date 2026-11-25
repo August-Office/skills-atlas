@@ -99,7 +99,7 @@ public actor Library {
         var locations: [SkillLocation] = []
         var seenPaths = Set<String>()
         var historyChanged = false
-        let now = Date()
+        let now = AtlasClock.now
         let cloudPaths = Set((history.iCloud ?? [:]).values.filter { $0.removedLocally != true }.map(\.path))
         let directoryOrigins = discovery.directoryOrigins(project: project)
 
@@ -780,7 +780,7 @@ extension Library {
         }
         let file = target.appending(path: "SKILL.md").path
         let previous = history.locations[file]
-        let now = Date()
+        let now = AtlasClock.now
         let installation = digest == nil
             ? Installation(date: now, source: "iCloud Drive", fingerprint: try? PackageScanner.inventory(of: target).fingerprint)
             : (oldIdentity == previous?.identity ? previous?.installation : nil)

@@ -26,7 +26,7 @@ private enum Entrance {
 }
 
 struct HomeDashboard: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.atlasReduceMotion) private var reduceMotion
     @AppStorage("showHomeActivity") private var showActivity = false
     let model: LibraryModel
     /// Skills.sh search, shared with the inspector's "find on Skills.sh" links.
@@ -386,7 +386,7 @@ struct HomeDashboard: View {
     private func recentCalls(_ summary: ActivitySummary) -> [DailyCalls] {
         let totals = Dictionary(summary.daily().map { ($0.day, $0.counts.observed) }, uniquingKeysWith: +)
         let calendar = Calendar.current
-        let today = calendar.startOfDay(for: .now)
+        let today = calendar.startOfDay(for: AtlasClock.now)
         return (-13...0).compactMap { offset in
             calendar.date(byAdding: .day, value: offset, to: today).map { DailyCalls(date: $0, count: totals[$0, default: 0]) }
         }
@@ -461,7 +461,7 @@ struct HomeDashboard: View {
                             }
                         }
                         Spacer(minLength: 2)
-                        Text(entry.date, format: .relative(presentation: .named))
+                        Text(AtlasClock.relative(entry.date))
                             .font(AtlasFont.caption)
                             .foregroundStyle(AtlasColor.muted)
                             .fixedSize()
@@ -555,7 +555,7 @@ private struct HomeSearchField: View {
     let focusTrigger: Int
     let submit: () -> Void
     @FocusState private var focused: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.atlasReduceMotion) private var reduceMotion
 
     private var prompt: String {
         switch scope {

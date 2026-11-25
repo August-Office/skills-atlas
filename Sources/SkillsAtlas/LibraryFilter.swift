@@ -88,6 +88,6 @@ extension Skill {
 
     /// Installed or first seen in the last two weeks: what All Skills shows under Recently Added.
     var isRecentlyAdded: Bool {
-        !isCacheOnly && (addedDate ?? .distantPast) > Date().addingTimeInterval(-14 * 86_400)
+        !isCacheOnly && (addedDate ?? .distantPast) > AtlasClock.now.addingTimeInterval(-14 * 86_400)
     }
 }

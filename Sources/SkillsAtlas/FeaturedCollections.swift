@@ -145,7 +145,7 @@ private struct CollectionCardStyle: ButtonStyle {
     private struct Card: View {
         @Environment(\.isEnabled) private var enabled
         @Environment(\.isFocused) private var focused
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.atlasReduceMotion) private var reduceMotion
         @State private var hovered = false
         let configuration: Configuration
 

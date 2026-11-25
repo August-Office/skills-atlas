@@ -25,7 +25,7 @@ enum InspectorTab: String, Identifiable, CaseIterable {
 }
 
 struct SkillInspector: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.atlasReduceMotion) private var reduceMotion
     let skill: Skill
     let model: LibraryModel
     let openDirectorySkill: (DirectorySkill) -> Void
@@ -630,7 +630,7 @@ struct InstructionView: View {
     let library: Library
     let skill: Skill
     let location: SkillLocation
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.atlasReduceMotion) private var reduceMotion
     @AppStorage(modeKey) private var storedMode = Mode.formatted.rawValue
     @State private var instructions: SkillInstructions?
     @State private var errorMessage: String?

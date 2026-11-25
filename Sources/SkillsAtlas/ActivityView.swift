@@ -259,7 +259,7 @@ struct ActivityView: View {
 
     private func rowDetail(_ row: ActivitySummary.SkillUsage) -> String {
         var parts: [String] = []
-        if let last = row.counts.lastUsed { parts.append("Last \(last.formatted(.relative(presentation: .named)))") }
+        if let last = row.counts.lastUsed { parts.append("Last \(AtlasClock.relative(last))") }
         // The model that used it most, with a count of the rest; hover lists them all.
         let names = models(for: row)
         if let first = names.first { parts.append(names.count > 1 ? "\(first) +\(names.count - 1)" : first) }

@@ -5,7 +5,7 @@ import SwiftUI
 struct LibraryView: View {
     let model: LibraryModel
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.atlasReduceMotion) var reduceMotion
     @State var filter: LibraryFilter? = .home
     @State var search = ""
     /// All Skills narrowed to skills installed or first seen in the last two weeks.

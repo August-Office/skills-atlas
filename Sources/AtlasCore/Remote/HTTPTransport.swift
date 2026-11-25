@@ -29,6 +29,7 @@ public struct URLSessionTransport: HTTPTransport {
     ]
 
     public func send(_ request: URLRequest, limit: Int) async throws -> (Data, HTTPURLResponse) {
+        try FixtureMode.requireNetwork()
         guard request.url?.scheme?.lowercased() == "https" else {
             throw AtlasError("Atlas only downloads over HTTPS.")
         }

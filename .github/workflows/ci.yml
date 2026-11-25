@@ -45,3 +45,42 @@ jobs:
         run: ./scripts/make-dmg.sh
       - name: Lint Homebrew cask template
         run: ruby -c packaging/homebrew/skills-atlas.rb
+
+  # Visual regression check: renders the app against Tests/Fixtures/SnapshotLibrary and compares
+  # with Tests/Snapshots (see scripts/snapshots.sh and docs/ARCHITECTURE.md).
+  #
+  # REPORT-ONLY for now (continue-on-error). The baselines were recorded on a developer's Mac, and
+  # font rendering and window chrome differ between macOS releases, so the first runs here may flag
+  # screens that did not change. A red build over that would teach people to ignore it. The job
+  # still runs, logs each screen's result and uploads the renders and diffs. When a run on this
+  # image passes, or the baselines are re-recorded from its "snapshots" artifact, delete the
+  # `continue-on-error` line so it gates merges.
+  snapshots:
+    runs-on: macos-15
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_16.4.app
+      - name: Cache SwiftPM
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .build
+          key: spm-snapshots-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
+      - name: Render and compare screenshots
+        run: ./scripts/snapshots.sh
+      - name: Upload renders and diffs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: snapshots
+          path: |
+            .build/snapshots/rendered
+            .build/snapshots/diffs
+            .build/snapshots/*.log
+          if-no-files-found: ignore
+          retention-days: 14
