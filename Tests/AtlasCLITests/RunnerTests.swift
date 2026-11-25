@@ -80,6 +80,17 @@ struct RunnerTests {
         #expect(review["copies"] as? Int == 2 && review["copiesDiffer"] as? Bool == true)
     }
 
+    @Test func listWarningsNameTheFolder() async throws {
+        let home = try Home()
+        defer { home.cleanUp() }
+        let folder = home.root.appending(path: "home/.claude/skills/dangling")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: folder.appending(path: "SKILL.md").path, withDestinationPath: "/nonexistent/SKILL.md")
+        let result = await home.run(["list"])
+        #expect(result.code == 0)
+        #expect(result.err.contains("dangling/SKILL.md: SKILL.md is a link"))
+    }
+
     @Test func healthJSONIsValidAndFailOnControlsExit() async throws {
         let home = try Home()
         defer { home.cleanUp() }
