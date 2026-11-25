@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -56,7 +57,10 @@ jobs:
   # still runs, logs each screen's result and uploads the renders and diffs. When a run on this
   # image passes, or the baselines are re-recorded from its "snapshots" artifact, delete the
   # `continue-on-error` line so it gates merges.
+  #
+  # It runs only when started by hand (Actions → CI → Run workflow), to save macOS runner minutes.
   snapshots:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     continue-on-error: true
     timeout-minutes: 30
