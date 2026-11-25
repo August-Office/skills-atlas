@@ -13,6 +13,9 @@ struct SkillsAtlasApp: App {
         Window("Skills Atlas", id: "library") {
             LibraryView(model: library)
                 .frame(minWidth: 920, minHeight: 560)
+                // Started once the window is up: a Sparkle prompt shown during launch kept SwiftUI
+                // from opening the library window at all.
+                .onAppear { updater.start() }
         }
         .defaultSize(width: 1180, height: 770)
         .commands {
@@ -64,13 +67,22 @@ final class AppUpdater {
             controller = nil
             return
         }
-        let controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+        let controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
         self.controller = controller
         // Sparkle's updater lives on the main thread, so its KVO notifications arrive there too.
         observation = controller.updater.observe(\.canCheckForUpdates, options: [.initial, .new]) { [weak self] _, change in
             let value = change.newValue ?? false
             MainActor.assumeIsolated { self?.canCheckForUpdates = value }
         }
+    }
+
+    private var started = false
+
+    /// Starts Sparkle once, after the library window appears.
+    func start() {
+        guard let controller, !started else { return }
+        started = true
+        controller.startUpdater()
     }
 
     func checkForUpdates() { controller?.checkForUpdates(nil) }
