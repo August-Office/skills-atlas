@@ -27,6 +27,38 @@ struct ScanRegressionTests {
         #expect(catalog.skills.map(\.id) == ["open"])
         #expect(catalog.issues.contains { $0.kind == .unreadableFolder && $0.path == locked.path })
     }
+
+    /// `contentsOfDirectory(at:)` fails on a link to a folder, so a linked skills folder looked empty.
+    @Test func linkedSkillsFolderAndNestedLinksAreScanned() async throws {
+        let fixture = try TestHome()
+        defer { fixture.cleanUp() }
+        try fixture.makeSkill(at: "dotfiles/skills/one", name: "one")
+        try fixture.makeSkill(at: "repo/group/two", name: "two")
+        let manager = FileManager.default
+        try manager.createDirectory(at: fixture.home.appending(path: ".claude"), withIntermediateDirectories: true)
+        try manager.createSymbolicLink(at: fixture.home.appending(path: ".claude/skills"),
+                                       withDestinationURL: fixture.home.appending(path: "dotfiles/skills"))
+        try manager.createDirectory(at: fixture.home.appending(path: ".agents/skills"), withIntermediateDirectories: true)
+        try manager.createSymbolicLink(at: fixture.home.appending(path: ".agents/skills/repo"),
+                                       withDestinationURL: fixture.home.appending(path: "repo"))
+        let catalog = await fixture.library.scan()
+        #expect(catalog.skills.map(\.id) == ["one", "two"])
+        let two = try #require(catalog.skills.last?.locations.first)
+        #expect(two.folder.path == fixture.home.appending(path: ".agents/skills/repo/group/two").path)
+        #expect(two.linked)
+    }
+
+    @Test func activityIsReadThroughALinkedHistoryFolder() async throws {
+        let fixture = try ActivityFixture()
+        defer { fixture.cleanUp() }
+        try fixture.write(#"{"type":"assistant","timestamp":"2026-04-01T10:00:00Z","message":{"content":[{"type":"tool_use","id":"t1","name":"Skill","input":{"skill":"example"}}]}}"# + "\n" +
+                          #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}"# + "\n",
+                          to: "dotfiles/claude-projects/p/s.jsonl")
+        try FileManager.default.createDirectory(at: fixture.url(".claude"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: fixture.url(".claude/projects"), withDestinationURL: fixture.url("dotfiles/claude-projects"))
+        let snapshot = try await fixture.library.refreshActivity(agents: [.claude])
+        #expect(snapshot.buckets.map(\.successes) == [1])
+    }
 }
 
 struct YAMLRegressionTests {

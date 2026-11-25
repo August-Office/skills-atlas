@@ -341,11 +341,12 @@ struct Discovery {
     }
 }
 
+/// Visible entries of `directory`, as paths below it. `directory` may be a link to a folder:
+/// `contentsOfDirectory(at:)` fails on one with ENOTDIR, which hid every skill in a linked skills folder.
 func children(_ directory: URL) -> [URL] {
-    (try? FileManager.default.contentsOfDirectory(
-        at: directory, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
-        options: [.skipsHiddenFiles]
-    ))?.map { directory.appending(path: $0.lastPathComponent, directoryHint: .inferFromPath) }
+    (try? FileManager.default.contentsOfDirectory(atPath: directory.path))?
+        .filter { !$0.hasPrefix(".") }
+        .map { directory.appending(path: $0, directoryHint: .inferFromPath) }
         .sorted { $0.path < $1.path } ?? []
 }
 
