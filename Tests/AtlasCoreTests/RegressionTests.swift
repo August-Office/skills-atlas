@@ -141,3 +141,26 @@ struct SpecialFileRegressionTests {
         #expect(try SkillsCLILock.computedHash(of: folder) == before)
     }
 }
+
+struct HealthRegressionTests {
+    /// Unfingerprinted packages were identified by the last 12 characters of their path, which is
+    /// `/skills/many` for every agent's copy, so two different copies got the same item ID.
+    @Test func oversizedCopiesGetDistinctItemIDs() async throws {
+        let fixture = try TestHome()
+        defer { fixture.cleanUp() }
+        for root in [".claude", ".cursor"] {
+            let folder = try fixture.makeSkill(at: "\(root)/skills/many", name: "many", body: "See [notes](missing.md) from \(root).")
+            let files = folder.appending(path: "files")
+            try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
+            for index in 0...PackageLimits.maxEntries {
+                FileManager.default.createFile(atPath: files.appending(path: "\(index)").path, contents: nil)
+            }
+        }
+        let catalog = await fixture.library.scan()
+        #expect(catalog.skills.first?.locations.allSatisfy { $0.fingerprint == nil } == true)
+        let report = try await fixture.library.health(for: catalog)
+        let ids = report.items.map(\.id)
+        #expect(ids.count == Set(ids).count)
+        #expect(report.items.filter { $0.kind == .missingReferencedFile }.count == 2)
+    }
+}
