@@ -8,11 +8,14 @@ struct Discovery {
     let geminiHome: URL
     let globalSkillLock: URL
     let registry: AgentRegistry
+    let applications: ApplicationLookup
 
-    init(home: URL, environment: [String: String], registry: AgentRegistry = .shared) {
+    init(home: URL, environment: [String: String], registry: AgentRegistry = .shared,
+         applications: ApplicationLookup = .system) {
         self.home = home.resolvingSymlinksInPath().standardizedFileURL
         self.environment = environment
         self.registry = registry
+        self.applications = applications
         codexHome = Self.resolve(.environment("CODEX_HOME", fallback: ".codex", path: ""), home: self.home, environment: environment)
         claudeHome = Self.resolve(.environment("CLAUDE_CONFIG_DIR", fallback: ".claude", path: ""), home: self.home, environment: environment)
         geminiHome = Self.resolve(.environment("GEMINI_CLI_HOME", fallback: "", path: ".gemini"), home: self.home, environment: environment)
@@ -68,9 +71,35 @@ struct Discovery {
         return registry.all.map(\.agent).filter { readers.contains($0) || $0 == agent }
     }
 
-    /// Whether an agent appears to be installed on this Mac.
+    /// Whether an agent appears to be installed on this Mac: a config folder or app exists, Launch
+    /// Services knows its bundle identifier, or its command is on the search path.
     func isDetected(_ definition: AgentDefinition) -> Bool {
-        definition.detection.contains { exists(resolve($0)) }
+        let detection = definition.detection
+        return detection.paths.contains { exists(resolve($0)) }
+            || detection.bundleIDs.contains { applications.find($0) != nil }
+            || detection.commands.contains { commandExists($0) }
+    }
+
+    /// Folders searched for command-line tools. A Finder-launched app gets a short `PATH`, so the usual
+    /// install folders are added. With no `PATH` at all (a test environment), nothing is searched.
+    var commandSearchPath: [URL] {
+        guard let path = environment["PATH"] else { return [] }
+        let listed = path.split(separator: ":").map(String.init).filter { $0.hasPrefix("/") }
+        let usual = ["/opt/homebrew/bin", "/usr/local/bin"]
+            + [".local/bin", ".bun/bin", ".npm-global/bin", ".cargo/bin"].map { home.appending(path: $0).path }
+        var seen = Set<String>()
+        return (listed + usual).filter { seen.insert($0).inserted }.map { URL(fileURLWithPath: $0, isDirectory: true) }
+    }
+
+    func commandExists(_ name: String) -> Bool {
+        commandSearchPath.contains { folder in
+            let file = folder.appending(path: name).path
+            return FileManager.default.isExecutableFile(atPath: file) && !isDirectory(URL(fileURLWithPath: file))
+        }
+    }
+
+    private func isDirectory(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
     }
 
     /// One root per physical folder, with every agent that reads it and how deep each one looks.
@@ -122,9 +151,14 @@ struct Discovery {
                 claudeNamespace: entry.namespace, excludedFolders: entry.excluded
             )
         }
-        roots += claudePlugins(project: project)
-        roots += geminiExtensions(project: project)
-        if includePluginCache { roots += codexCache() }
+        let layouts = Set(registry.all.flatMap(\.plugins).map(\.layout))
+        for layout in PluginSource.Layout.allCases where layouts.contains(layout) {
+            switch layout {
+            case .claudeInstalledPlugins: roots += claudePlugins(project: project)
+            case .geminiExtensions: roots += geminiExtensions(project: project)
+            case .codexCache: if includePluginCache { roots += codexCache() }
+            }
+        }
         return roots
     }
 

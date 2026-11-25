@@ -221,11 +221,24 @@ final class LibraryModel {
     private(set) var agentStatuses: [AgentStatus] = []
     private(set) var favourites = Set(UserDefaults.standard.stringArray(forKey: "favouriteSkills") ?? [])
 
-    /// Agents worth showing by default: the ones installed on this Mac. Most agents read the shared
-    /// ~/.agents/skills folder, so "has skills" would list nearly all of them.
+    /// Agents worth showing by default: the ones found on this Mac, plus custom agents the person
+    /// added. Most agents read the shared ~/.agents/skills folder, so "has skills" would list nearly
+    /// all of them. Agents that are only supported stay behind More Agents.
     var relevantAgents: [Agent] {
-        agentStatuses.filter(\.isDetected).map(\.definition.agent)
+        agentStatuses.filter { $0.state != .supported }.map(\.definition.agent)
     }
+
+    /// Agents Atlas supports that weren't found on this Mac.
+    var hiddenAgents: [AgentStatus] {
+        agentStatuses.filter { $0.state == .supported }
+    }
+
+    func agentState(_ agent: Agent) -> AgentState? {
+        agentStatuses.first { $0.definition.agent == agent }?.state
+    }
+
+    /// Set when `agents.json` is damaged. Settings shows it and refuses to save over the file.
+    private(set) var agentSettingsProblem: String?
 
     func toggleFavourite(_ id: String) {
         if favourites.contains(id) { favourites.remove(id) } else { favourites.insert(id) }
@@ -264,7 +277,8 @@ final class LibraryModel {
         }
         loading = true
         if !settingsLoaded {
-            await library.loadAgentSettings()
+            agentSettingsProblem = await library.loadAgentSettings()?.localizedDescription
+            if let problem = agentSettingsProblem { notification = problem }
             await loadProjects()
             await loadSavedActivity()
             settingsLoaded = true

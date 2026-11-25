@@ -53,14 +53,14 @@ extension LibraryView {
             sectionHeading("Agents", isExpanded: $showAgents, count: agentFilters.count)
             if showAgents {
                 ForEach(agentFilters, id: \.self) { filterRow($0) }
-                if model.agentStatuses.contains(where: { !$0.isDetected }) {
+                if !model.hiddenAgents.isEmpty {
                     SettingsLink {
                         Text("More Agents…").font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                     }
                     .buttonStyle(.plain)
                     .padding(.horizontal, AtlasSpace.s)
                     .padding(.top, 2)
-                    .help("See all supported agents in Settings")
+                    .help("\(model.hiddenAgents.count) more supported agents weren’t found on this Mac. See them in Settings.")
                 }
             }
         }
@@ -192,7 +192,14 @@ extension LibraryView {
     private func agentHelp(_ agent: Agent) -> String {
         let count = model.skillCountsByAgent[agent, default: 0]
         let skills = count == 0 ? "No skills yet" : "\(count) \(count == 1 ? "skill" : "skills")"
-        return [agent.name, agent.maker, skills].compactMap { $0 }.joined(separator: " · ")
+        let state = model.agentState(agent)
+        return ([agent.name, agent.maker, state?.title, skills].compactMap { $0 }.joined(separator: " · "))
+            + (state.map { "\n\($0.explanation)" } ?? "")
+    }
+
+    /// The row's second line: the agent's state, then who makes it.
+    private func agentSubtitle(_ agent: Agent) -> String? {
+        [model.agentState(agent)?.title, agent.maker].compactMap { $0 }.joined(separator: " · ")
     }
 
     private func sidebarCount(for filter: LibraryFilter) -> Int? {
@@ -216,7 +223,7 @@ extension LibraryView {
                 selected: selected,
                 // An installed agent no skill reaches yet reads quieter than the ones in use.
                 muted: agent != nil && count == 0 && !selected,
-                subtitle: agent.flatMap(\.maker)
+                subtitle: agent.flatMap(agentSubtitle)
             )
         }
         .help(agent.map(agentHelp) ?? "")

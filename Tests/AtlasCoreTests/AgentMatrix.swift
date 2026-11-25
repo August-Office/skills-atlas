@@ -50,6 +50,7 @@ struct AgentMatrix {
         var notes: [String] = []
         if rule.depth > 1 { notes.append("\(rule.depth) levels") }
         if rule.readsRootManifest { notes.append("root `SKILL.md`") }
+        if rule.walksParents { notes.append("parent folders") }
         if let scope = rule.scope { notes.append(scope.rawValue.lowercased()) }
         if !notes.isEmpty { text += " (" + notes.joined(separator: ", ") + ")" }
         return text

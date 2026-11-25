@@ -30,11 +30,12 @@ public struct ICloudSkillCopy: Identifiable, Sendable {
 public struct AgentStatus: Identifiable, Sendable {
     public var id: String { definition.id }
     public let definition: AgentDefinition
-    /// A config folder or app for this agent exists.
+    /// A config folder, app or command for this agent exists.
     public let isDetected: Bool
     /// At least one of the agent's personal skills folders exists.
     public let hasSkillFolder: Bool
     public let personalInstall: URL
+    public let state: AgentState
 }
 
 public struct InstallTarget: Hashable, Sendable {
@@ -69,9 +70,10 @@ public actor Library {
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
         stateDirectory: URL = URL.applicationSupportDirectory.appending(path: "Skills Atlas"),
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        registry: AgentRegistry = .shared
+        registry: AgentRegistry = .shared,
+        applications: ApplicationLookup = .system
     ) {
-        discovery = Discovery(home: home, environment: environment, registry: registry)
+        discovery = Discovery(home: home, environment: environment, registry: registry, applications: applications)
         self.stateDirectory = stateDirectory
         historyFile = stateDirectory.appending(path: "catalog.json")
         activityIndex = ActivityIndex(file: stateDirectory.appending(path: "activity.json"))
@@ -389,11 +391,14 @@ public actor Library {
     public func agentStatuses() -> [AgentStatus] {
         discovery.registry.all.map { definition in
             let roots = definition.globalRoots.map { discovery.resolve($0.location) }
+            let detected = discovery.isDetected(definition)
+            let install = discovery.installRoot(agent: definition.agent, project: nil)
             return AgentStatus(
                 definition: definition,
-                isDetected: discovery.isDetected(definition),
+                isDetected: detected,
                 hasSkillFolder: roots.contains { exists($0) },
-                personalInstall: discovery.installRoot(agent: definition.agent, project: nil)
+                personalInstall: install,
+                state: discovery.state(of: definition, detected: detected, hasSkillFolder: exists(install))
             )
         }
     }
