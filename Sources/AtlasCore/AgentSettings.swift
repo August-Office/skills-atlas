@@ -64,27 +64,57 @@ public struct AgentSettings: Codable, Equatable, Sendable {
         customDirectories = try values.decodeIfPresent([CustomDirectory].self, forKey: .customDirectories) ?? []
     }
 
-    /// The path as stored: standardised, with no trailing slash. `~/` paths are kept as written.
-    static func normalized(_ path: String) -> String {
+    /// The home folder with links resolved, which is how Discovery sees it.
+    public static var defaultHome: URL { FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath().standardizedFileURL }
+
+    /// The folder a stored path names. `~/` paths count from `home`; `..` is resolved.
+    static func expanded(_ path: String, home: URL) -> URL {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.hasPrefix("~/") { return trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed }
-        return URL(fileURLWithPath: trimmed).standardizedFileURL.path
+        if trimmed == "~" || trimmed.hasPrefix("~/") {
+            return home.appending(path: String(trimmed.dropFirst(trimmed == "~" ? 1 : 2)), directoryHint: .isDirectory).standardizedFileURL
+        }
+        return URL(fileURLWithPath: trimmed, isDirectory: true).standardizedFileURL
     }
 
-    private static func checkedFolder(_ path: String) throws -> String {
+    /// Whether `url` is the home folder, a folder that contains it, or the whole disk. Links are
+    /// followed, so a link to the home folder counts. Scanning one would crawl every personal file.
+    static func coversHome(_ url: URL, home: URL) -> Bool {
+        let path = url.resolvingSymlinksInPath().standardizedFileURL.path
+        let homePath = home.resolvingSymlinksInPath().standardizedFileURL.path
+        return path == "/" || path == homePath || homePath.hasPrefix(path + "/")
+    }
+
+    /// The path as stored: standardised, with no trailing slash and no `..`. Paths inside the home
+    /// folder keep the `~/` form they were written in.
+    static func normalized(_ path: String, home: URL = defaultHome) -> String {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        let url = expanded(trimmed, home: home)
+        guard trimmed.hasPrefix("~/") else { return url.path }
+        let prefix = home.path + "/"
+        return url.path.hasPrefix(prefix) ? "~/" + url.path.dropFirst(prefix.count) : url.path
+    }
+
+    /// Two spellings of one folder, such as `~/skills` and its full path, or a link and its target.
+    static func sameFolder(_ lhs: String, _ rhs: String, home: URL) -> Bool {
+        expanded(lhs, home: home).resolvingSymlinksInPath().path == expanded(rhs, home: home).resolvingSymlinksInPath().path
+    }
+
+    @discardableResult
+    static func checkedFolder(_ path: String, home: URL = defaultHome) throws -> String {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.hasPrefix("/") || trimmed.hasPrefix("~/") else {
             throw AtlasError("Use a full path for \(trimmed.isEmpty ? "the folder" : trimmed).")
         }
-        let folder = normalized(trimmed)
-        guard folder != "/" else { throw AtlasError("Choose a skills folder, not the whole disk.") }
-        return folder
+        guard !coversHome(expanded(trimmed, home: home), home: home) else {
+            throw AtlasError("Choose a skills folder, not your home folder or a folder that contains it.")
+        }
+        return normalized(trimmed, home: home)
     }
 
     /// Adds a folder that `agent` reads. A folder already in the list gains the agent.
-    public mutating func addFolder(_ path: String, readBy agent: Agent, depth: Int = 1) throws {
-        let folder = try Self.checkedFolder(path)
-        if let index = customDirectories.firstIndex(where: { $0.path == folder }) {
+    public mutating func addFolder(_ path: String, readBy agent: Agent, depth: Int = 1, home: URL = defaultHome) throws {
+        let folder = try Self.checkedFolder(path, home: home)
+        if let index = customDirectories.firstIndex(where: { Self.sameFolder($0.path, folder, home: home) }) {
             guard !customDirectories[index].agents.contains(agent.rawValue) else {
                 throw AtlasError("\(abbreviate(folder)) is already read by \(agent.name).")
             }
@@ -95,11 +125,11 @@ public struct AgentSettings: Codable, Equatable, Sendable {
     }
 
     /// Adds a custom agent that reads `folder`. Names must differ once reduced to an identifier.
-    public mutating func addCustomAgent(named name: String, folder: String) throws {
+    public mutating func addCustomAgent(named name: String, folder: String, home: URL = defaultHome) throws {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { throw AtlasError("Give the agent a name.") }
         guard AgentRegistry.customIdentifier(for: title) != "custom-" else { throw AtlasError("Use letters or numbers in the name.") }
-        let agent = CustomAgent(name: title, globalDirectories: [try Self.checkedFolder(folder)], projectDirectories: [])
+        let agent = CustomAgent(name: title, globalDirectories: [try Self.checkedFolder(folder, home: home)], projectDirectories: [])
         guard !customAgents.contains(where: { $0.id == agent.id }) else {
             throw AtlasError("A custom agent called “\(title)” already exists.")
         }
@@ -150,13 +180,10 @@ extension Library {
     /// Saves and applies agent settings. Takes effect on the next scan. Refuses to replace a damaged file.
     public func updateAgentSettings(_ settings: AgentSettings) throws {
         _ = try agentSettings()
-        for directory in settings.customDirectories where !directory.path.hasPrefix("/") && !directory.path.hasPrefix("~/") {
-            throw AtlasError("Use a full path for \(directory.path).")
-        }
+        let home = discovery.home
+        for directory in settings.customDirectories { try AgentSettings.checkedFolder(directory.path, home: home) }
         for agent in settings.customAgents {
-            for path in agent.globalDirectories where !path.hasPrefix("/") && !path.hasPrefix("~/") {
-                throw AtlasError("Use a full path for \(path).")
-            }
+            for path in agent.globalDirectories { try AgentSettings.checkedFolder(path, home: home) }
         }
         try PortableJSON.write(settings, to: settingsFile)
         discovery.registry.apply(settings)

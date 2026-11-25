@@ -168,4 +168,50 @@ struct CustomFolderTests {
         await #expect(throws: AtlasError.self) { try await library.updateAgentSettings(settings) }
         #expect(!FileManager.default.fileExists(atPath: settingsFile(fixture).path))
     }
+
+    @Test func theHomeFolderAndItsParentsAreRefused() throws {
+        let fixture = try TestHome()
+        defer { fixture.cleanUp() }
+        let home = fixture.home
+        var settings = AgentSettings()
+        for path in [home.path, home.path + "/", "~/", "~/.", home.deletingLastPathComponent().path, "~/skills/../.."] {
+            #expect(throws: AtlasError.self, "\(path)") { try settings.addFolder(path, readBy: .claude, home: home) }
+        }
+        #expect(throws: AtlasError.self) { try settings.addCustomAgent(named: "Bot", folder: "~/", home: home) }
+        // A link to the home folder is the home folder.
+        let link = home.deletingLastPathComponent().appending(path: "link-\(UUID().uuidString)")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: home)
+        defer { try? FileManager.default.removeItem(at: link) }
+        #expect(throws: AtlasError.self) { try settings.addFolder(link.path, readBy: .claude, home: home) }
+        #expect(settings.customDirectories.isEmpty && settings.customAgents.isEmpty)
+    }
+
+    @Test func spellingsOfOneFolderAreOneEntry() throws {
+        let fixture = try TestHome()
+        defer { fixture.cleanUp() }
+        let home = fixture.home
+        var settings = AgentSettings()
+        try settings.addFolder("~/shared/../shared", readBy: .claude, home: home)
+        try settings.addFolder(home.appending(path: "shared").path, readBy: .gemini, home: home)
+        #expect(settings.customDirectories.count == 1)
+        #expect(settings.customDirectories[0].path == "~/shared")
+        #expect(settings.customDirectories[0].agents == ["claude", "gemini"])
+        #expect(throws: AtlasError.self) { try settings.addFolder("~/shared/", readBy: .claude, home: home) }
+    }
+
+    @Test func aHandEditedFileCannotMakeTheScanCrawlTheHomeFolder() async throws {
+        let fixture = try TestHome()
+        defer { fixture.cleanUp() }
+        try fixture.makeSkill(at: "Documents/notes/stray", name: "stray")
+        try fixture.write(
+            #"{"version":1,"customAgents":[{"id":"custom-bot","name":"Bot","globalDirectories":["~/"],"projectDirectories":[]}],"customDirectories":[{"path":"~/","agents":["claude"],"depth":8}]}"#,
+            to: settingsFile(fixture))
+        let library = library(fixture)
+        #expect(await library.loadAgentSettings() == nil)
+        #expect(await library.scan().skills.isEmpty)
+        var settings = try await library.agentSettings()
+        await #expect(throws: AtlasError.self) { try await library.updateAgentSettings(settings) }
+        settings = AgentSettings()
+        try await library.updateAgentSettings(settings)
+    }
 }

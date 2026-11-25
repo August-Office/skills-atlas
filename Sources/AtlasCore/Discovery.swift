@@ -128,7 +128,10 @@ struct Discovery {
         }
         for definition in registry.all {
             for rule in definition.globalRoots {
-                add(rule, agent: definition.agent, url: resolve(rule.location), scope: .personal)
+                let url = resolve(rule.location)
+                // A hand-edited agents.json can name the home folder. Scanning it would crawl everything.
+                if definition.support == .custom, AgentSettings.coversHome(url, home: home) { continue }
+                add(rule, agent: definition.agent, url: url, scope: .personal)
             }
             if let project {
                 for rule in definition.projectRoots {
@@ -137,7 +140,8 @@ struct Discovery {
             }
         }
         for directory in registry.customDirectories {
-            let url = resolve(directory.path.hasPrefix("~/") ? .home(String(directory.path.dropFirst(2))) : .absolute(directory.path))
+            let url = AgentSettings.expanded(directory.path, home: home)
+            guard !AgentSettings.coversHome(url, home: home) else { continue }
             for id in directory.agents {
                 guard let agent = registry.definition(id)?.agent else { continue }
                 add(RootRule(.absolute(url.path), depth: directory.depth), agent: agent, url: url, scope: .personal)
