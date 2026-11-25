@@ -45,7 +45,7 @@ for arch in "${archs[@]}"; do
         path="$(swift build --configuration "$configuration" --arch "$arch" --show-bin-path)"
         # Xcode can reuse the same product path for both builds. Save each slice before the next build.
         binary="$work/SkillsAtlas-$arch"
-        lipo -verify_arch "$arch" "$path/SkillsAtlas" || fail "the build output is missing $arch"
+        lipo "$path/SkillsAtlas" -verify_arch "$arch" || fail "the build output is missing $arch"
         cp "$path/SkillsAtlas" "$binary"
         binaries+=("$binary")
         if [[ "$arch" == "$native" || -z "$bin" ]]; then bin="$path"; fi
