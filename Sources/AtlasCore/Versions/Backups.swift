@@ -35,6 +35,14 @@ public struct BackupPolicy: Sendable {
     public static let standard = BackupPolicy()
 }
 
+/// The result of a rollback.
+public struct RollbackOutcome: Sendable {
+    /// The copy that was replaced, saved first so the rollback can be undone. Nil when the copy
+    /// already matched the version.
+    public let backup: BackupVersion?
+    public let lock: SkillsCLILockSync
+}
+
 /// A saved copy of a package, taken before Atlas replaced it.
 public struct BackupVersion: Identifiable, Hashable, Sendable, Codable {
     public enum Reason: String, Hashable, Sendable, Codable {
@@ -55,13 +63,15 @@ public struct BackupVersion: Identifiable, Hashable, Sendable, Codable {
     /// The receipt of the copy when it was backed up, so a rollback can restore its provenance.
     public let receipt: InstallReceipt?
     public let version: String?
+    /// The `skills` CLI lock fields of the copy when it was backed up, so a rollback can restore them.
+    public let lock: SkillsCLILockSnapshot?
 
     /// Set when loaded from disk.
     public internal(set) var folder: URL = URL(fileURLWithPath: "/")
     public var packageFolder: URL { folder.appending(path: "package", directoryHint: .isDirectory) }
 
     enum CodingKeys: String, CodingKey {
-        case id, skillName, originalPath, fingerprint, createdAt, reason, pinned, totalBytes, receipt, version
+        case id, skillName, originalPath, fingerprint, createdAt, reason, pinned, totalBytes, receipt, version, lock
     }
 }
 
@@ -93,7 +103,7 @@ struct BackupStore {
 
     /// Copies `folder` into a new backup and checks the copy's fingerprint.
     func save(_ folder: URL, name: String, fingerprint: String, reason: BackupVersion.Reason, pinned: Bool,
-              receipt: InstallReceipt?, version: String?) throws -> BackupVersion {
+              receipt: InstallReceipt?, version: String?, lock: SkillsCLILockSnapshot? = nil) throws -> BackupVersion {
         let manager = FileManager.default
         let directory = root.appending(path: Self.key(for: name), directoryHint: .isDirectory)
         try manager.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -114,7 +124,7 @@ struct BackupStore {
         }
         var backup = BackupVersion(
             id: Self.key(for: name) + "/" + id, skillName: name, originalPath: folder.path, fingerprint: fingerprint,
-            createdAt: date, reason: reason, pinned: pinned, totalBytes: inventory.totalBytes, receipt: receipt, version: version
+            createdAt: date, reason: reason, pinned: pinned, totalBytes: inventory.totalBytes, receipt: receipt, version: version, lock: lock
         )
         try Self.encoder.encode(backup).write(to: temporary.appending(path: "manifest.json"))
         let final = directory.appending(path: id, directoryHint: .isDirectory)
@@ -190,7 +200,8 @@ extension Library {
         let inventory = try PackageScanner.inventory(of: folder)
         guard let fingerprint = inventory.fingerprint else { throw AtlasError("Atlas can’t fingerprint this copy, so it can’t back it up.") }
         let backup = try backups.save(folder, name: location.manifest.name, fingerprint: fingerprint, reason: .manual,
-                                      pinned: pinned, receipt: receipt(for: location), version: location.manifest.version)
+                                      pinned: pinned, receipt: receipt(for: location), version: location.manifest.version,
+                                      lock: cliLockSnapshot(for: folder))
         backups.prune(policy, keeping: [backup.id])
         return backup
     }
@@ -199,6 +210,15 @@ extension Library {
     /// rollback can itself be undone. The swap is atomic: on any failure the current folder stays.
     @discardableResult
     public func rollback(location: SkillLocation, to version: BackupVersion, policy: BackupPolicy = .standard) throws -> BackupVersion? {
+        try rollbackReportingLock(location: location, to: version, policy: policy).backup
+    }
+
+    /// Like `rollback`, and also says what happened to the `skills` CLI lock entry. A lock that can't
+    /// be updated never fails the restore; `lock` explains why it was left alone.
+    @discardableResult
+    public func rollbackReportingLock(
+        location: SkillLocation, to version: BackupVersion, policy: BackupPolicy = .standard
+    ) throws -> RollbackOutcome {
         let target = location.folder.standardizedFileURL
         guard (try? PackageScanner.inventory(of: version.packageFolder).fingerprint) == version.fingerprint else {
             throw AtlasError("This backup is damaged: its files no longer match its fingerprint.")
@@ -213,9 +233,10 @@ extension Library {
             let inventory = try PackageScanner.inventory(of: folder)
             guard let fingerprint = inventory.fingerprint else { throw AtlasError("Atlas can’t fingerprint the current copy.") }
             oldFingerprint = fingerprint
-            if fingerprint == version.fingerprint { return nil }
+            if fingerprint == version.fingerprint { return RollbackOutcome(backup: nil, lock: .notTracked) }
             current = try backups.save(folder, name: location.manifest.name, fingerprint: fingerprint, reason: .rollback,
-                                       pinned: false, receipt: receipt(for: location), version: location.manifest.version)
+                                       pinned: false, receipt: receipt(for: location), version: location.manifest.version,
+                                       lock: cliLockSnapshot(for: folder))
         }
         let now = Date()
         let installed = previous?.identity == FileIdentity(target) ? previous?.installation : nil
@@ -228,8 +249,9 @@ extension Library {
         try replacePackage(at: target, with: version.packageFolder, expectedNew: version.fingerprint,
                            expectedOld: oldFingerprint, installation: restored, firstSeen: previous?.firstSeen ?? now,
                            history: &history)
+        let lock = syncCLILock(afterRestoring: target, from: version)
         backups.prune(policy, keeping: Set([current?.id, version.id].compactMap { $0 }))
-        return current
+        return RollbackOutcome(backup: current, lock: lock)
     }
 
     /// The real folder to replace. Atlas never replaces a link; it asks for the original instead.

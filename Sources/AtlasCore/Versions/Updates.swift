@@ -65,6 +65,8 @@ public enum UpdateDecision: Sendable {
 public struct UpdateOutcome: Sendable {
     public let backup: BackupVersion
     public let receipt: InstallReceipt?
+    /// What happened to the `skills` CLI lock entry for this copy.
+    public let lock: SkillsCLILockSync
 }
 
 /// Checks GitHub-sourced copies for updates. Only runs when the person asks.
@@ -224,7 +226,7 @@ extension Library {
         }
         let backup = try backups.save(target, name: location.manifest.name, fingerprint: plan.localFingerprint, reason: reason,
                                       pinned: decision == .keepBoth, receipt: installed.map(InstallReceipt.init),
-                                      version: location.manifest.version)
+                                      version: location.manifest.version, lock: cliLockSnapshot(for: target))
         let now = Date()
         let installation = Installation(
             date: installed?.date ?? now, source: plan.staged.origin, fingerprint: plan.staged.fingerprint,
@@ -233,7 +235,8 @@ extension Library {
         try replacePackage(at: target, with: plan.staged.folder, expectedNew: plan.staged.fingerprint,
                            expectedOld: plan.localFingerprint, installation: installation,
                            firstSeen: previous?.firstSeen ?? now, history: &history)
+        let lock = syncCLILock(afterUpdating: target, plan: plan)
         backups.prune(policy, keeping: [backup.id])
-        return UpdateOutcome(backup: backup, receipt: InstallReceipt(installation))
+        return UpdateOutcome(backup: backup, receipt: InstallReceipt(installation), lock: lock)
     }
 }
