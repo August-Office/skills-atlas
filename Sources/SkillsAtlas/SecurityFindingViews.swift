@@ -67,14 +67,14 @@ struct FindingRow: View {
                             }
                         } label: {
                             Label(location, systemImage: showingExcerpt ? "chevron.down" : "chevron.right")
-                                .font(AtlasFont.metadata)
+                                .font(AtlasFont.mono)
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(AtlasColor.ink)
                         .help(showingExcerpt ? "Hide the lines" : "Show the lines around this finding. Atlas only reads the file.")
                         .accessibilityLabel("\(location), \(showingExcerpt ? "Hide Lines" : "Show Lines")")
                     } else {
-                        Text(location).font(AtlasFont.metadata).copyable(location)
+                        Text(location).font(AtlasFont.mono).copyable(location)
                     }
                 }
                 if let evidence = finding.evidence, !showingExcerpt {

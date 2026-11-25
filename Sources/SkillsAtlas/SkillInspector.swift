@@ -220,7 +220,7 @@ struct SkillInspector: View {
                         .font(AtlasFont.label)
                         .foregroundStyle(selected ? AtlasColor.ink : AtlasColor.muted)
                         .lineLimit(1)
-                        .padding(.horizontal, 9)
+                        .padding(.horizontal, AtlasSpace.s)
                         .frame(minHeight: 30)
                         .contentShape(Rectangle())
                         .background {
@@ -611,7 +611,7 @@ struct InstructionView: View {
                 case .source:
                     if !instructions.frontmatter.isEmpty {
                         DisclosureGroup("Skill file header") {
-                            documentText(instructions.frontmatter).padding(.top, 7)
+                            documentText(instructions.frontmatter).padding(.top, AtlasSpace.s)
                         }
                         .help("The YAML header between the --- lines. Agents read the name and description here to decide when to use the skill.")
                         AtlasDivider()
