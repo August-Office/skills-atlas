@@ -1096,6 +1096,32 @@ extension LibraryView {
             NSApp.terminate(nil)
             return
         }
+        if only == "sidebar" {
+            // A short window with every sidebar group open, so the sidebar has to scroll.
+            showLibraryTools = true
+            filter = .agent(.claude)
+            for height in [560.0, 760] {
+                SnapshotCapture.prepareWindow(width: 920, height: height)
+                await SnapshotCapture.settle(1)
+                SnapshotCapture.capture("sidebar-\(Int(height))")
+                SnapshotCapture.scrollLeadingScrollView(toBottom: true)
+                await SnapshotCapture.settle(1)
+                SnapshotCapture.capture("sidebar-\(Int(height))-scrolled")
+                SnapshotCapture.scrollLeadingScrollView(toBottom: false)
+                // The row under the pointer must be the one that gets selected.
+                await SnapshotCapture.settle(0.5)
+                SnapshotCapture.click(x: 100, yFromTop: 165)
+                await SnapshotCapture.settle(1)
+                SnapshotCapture.capture("sidebar-\(Int(height))-clicked-discover")
+                filter = .agent(.claude)
+            }
+            SnapshotCapture.prepareWindow(width: 920, height: 600)
+            filter = .discover
+            await SnapshotCapture.settle(1)
+            SnapshotCapture.capture("sidebar-discover-920")
+            NSApp.terminate(nil)
+            return
+        }
         if only == "narrow" {
             filter = .all
             model.selectedSkillID = model.skills.first?.id
