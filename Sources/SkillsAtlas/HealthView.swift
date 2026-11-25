@@ -13,7 +13,7 @@ struct HealthView: View {
     @State private var minimum: FindingSeverity = .warning
     @State private var refreshes = 0
     @AppStorage("showHealthChecks") private var showChecks = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.atlasReduceMotion) private var reduceMotion
 
     /// Changes whenever a scan produces different skills or different package contents.
     private var libraryKey: Int {
@@ -442,7 +442,7 @@ private struct SeverityTileStyle: ButtonStyle {
     }
 
     private struct Tile: View {
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.atlasReduceMotion) private var reduceMotion
         @Environment(\.isFocused) private var focused
         @State private var hovered = false
         let configuration: Configuration

@@ -1,5 +1,7 @@
 #if DEBUG
 import AppKit
+import AtlasCore
+import SwiftUI
 
 /// Debug-only: renders the app's own windows to PNG so screens can be reviewed
 /// without Screen Recording permission. Enabled by setting `ATLAS_SNAPSHOTS` to a folder.
@@ -10,7 +12,10 @@ enum SnapshotCapture {
 
     static func prepareWindow(width: CGFloat = 1240, height: CGFloat = 800, resize: Bool = true) {
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.sheetParent == nil }) else { return }
-        if resize { window.setContentSize(NSSize(width: width, height: height)) }
+        if resize {
+            // The library window can't go below its minimum, so ask for what it will actually be.
+            window.setContentSize(NSSize(width: max(width, window.contentMinSize.width), height: max(height, window.contentMinSize.height)))
+        }
         // Inactive windows draw sidebars and selection differently; capture what people see while using the app.
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
@@ -48,8 +53,23 @@ enum SnapshotCapture {
         try? await Task.sleep(for: .seconds(seconds))
     }
 
+    /// In a fixture run, waits until every window has held its size for a moment, so a capture never
+    /// catches the window part-way through a resize.
+    private static func waitForStableFrames() {
+        guard FixtureMode.isActive else { return }
+        var previous: [NSRect] = []
+        var steady = 0
+        for _ in 0..<60 where steady < 4 {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            let frames = NSApp.windows.filter(\.isVisible).map(\.frame)
+            steady = frames == previous ? steady + 1 : 0
+            previous = frames
+        }
+    }
+
     static func capture(_ name: String) {
         guard let folder else { return }
+        waitForStableFrames()
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let windows = NSApp.windows.filter { $0.isVisible && $0.className != "NSStatusBarWindow" }
         for (index, window) in windows.enumerated() {
@@ -66,6 +86,31 @@ enum SnapshotCapture {
                   let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
             view.cacheDisplay(in: view.bounds, to: rep)
             try? rep.representation(using: .png, properties: [:])?.write(to: url)
+        }
+    }
+}
+
+extension SnapshotFixture {
+    /// A library that reads only the fixture home and keeps its state in a fresh scratch folder.
+    /// Saved preferences are cleared by scripts/snapshots.sh before each run (`defaults delete`).
+    /// Returns nil when `ATLAS_SNAPSHOT_FIXTURE` is not set.
+    static func makeLibrary() -> Library? {
+        guard let home = FixtureMode.home else { return nil }
+        let state = FileManager.default.temporaryDirectory
+            .appending(path: "skills-atlas-fixture-\(ProcessInfo.processInfo.processIdentifier)", directoryHint: .isDirectory)
+        try? FileManager.default.removeItem(at: state)
+        return Library(home: home, stateDirectory: state, environment: [:])
+    }
+}
+
+extension View {
+    /// In a fixture run, turns every animation off so a frame is the same each time: no springs, no
+    /// entrance stagger. Reduce Motion reads as on (`atlasReduceMotion`), so the orb stays at rest.
+    @ViewBuilder func fixtureStill() -> some View {
+        if FixtureMode.isActive {
+            transaction { $0.disablesAnimations = true }
+        } else {
+            self
         }
     }
 }

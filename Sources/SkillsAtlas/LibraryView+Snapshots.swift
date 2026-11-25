@@ -92,10 +92,14 @@ extension LibraryView {
 
     /// Walks every screen and writes PNGs when `ATLAS_SNAPSHOTS` is set. `ATLAS_SNAPSHOT_ONLY`
     /// picks one mode: promo, health, settings, command, cache-review, bulk, sidebar, narrow, portability or
-    /// light. Quits when done.
+    /// light. Quits when done. `scripts/snapshots.sh` runs a fixed set of them against a fixture library.
     func runSnapshots() async {
         guard SnapshotCapture.folder != nil else { return }
         let only = ProcessInfo.processInfo.environment["ATLAS_SNAPSHOT_ONLY"]
+        // Modes that draw one appearance start in the one `ATLAS_SNAPSHOT_APPEARANCE` names (light or dark).
+        if let name = ProcessInfo.processInfo.environment["ATLAS_SNAPSHOT_APPEARANCE"] {
+            NSApp.appearance = NSAppearance(named: name == "dark" ? .darkAqua : .aqua)
+        }
         if only == "promo" {
             // No programmatic resize: on a fresh window it can leave the sidebar undrawn.
             SnapshotCapture.prepareWindow(resize: false)

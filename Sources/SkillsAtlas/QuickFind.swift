@@ -275,7 +275,7 @@ private struct QuickFindView: View {
     let controller: QuickFind
     @FocusState private var focused: Bool
     @State private var shown = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.atlasReduceMotion) private var reduceMotion
 
     var body: some View {
         let results = QuickFindSearch.results(model.skills, query: state.query, recent: model.recentlyOpened)

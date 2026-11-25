@@ -113,7 +113,7 @@ struct VersionResolver: View {
     private func detail(for group: SkillVersionGroup) -> String {
         var parts = ["\(group.locations.count) \(group.locations.count == 1 ? "copy" : "copies")"]
         if let date = group.modifiedAt {
-            parts.append("changed \(date.formatted(.relative(presentation: .named)))")
+            parts.append("changed \(AtlasClock.relative(date))")
         }
         if group.locations.contains(where: \.hasLocalModifications) { parts.append("has local edits") }
         return parts.joined(separator: " · ")

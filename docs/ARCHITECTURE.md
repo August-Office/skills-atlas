@@ -300,3 +300,25 @@ After an update or a rollback replaces a copy in `~/.agents/skills/<name>` or `<
 - A lock that is damaged, has duplicate keys, or has a version Atlas doesn't write is never changed.
 - Every backup saves the entry's old values (`lock` in `manifest.json`), so a rollback restores them, `updatedAt` included, and undoing a rollback does the same. Backups from before this change have no snapshot: the hash is worked out from the backup's files and the commit comes from its receipt, or is removed.
 
+## Screenshot checks
+
+`scripts/snapshots.sh` renders the app's screens and compares them with the PNGs in `Tests/Snapshots`. It builds the debug app and runs the debug snapshot modes (`ATLAS_SNAPSHOTS`, `ATLAS_SNAPSHOT_ONLY`; see `LibraryView+Snapshots.swift`) for home, quickfind, highlight, health, activity, narrow and sidebar. Modes that draw both appearances run once. Narrow and sidebar draw one, so they run twice with `ATLAS_SNAPSHOT_APPEARANCE=light` and `dark`. The animated modes (orb, breath) and the ones that need the network or a project folder (routes, command, portability, promo) are left out. Tour repeats other modes, so it is left out too.
+
+Nothing reads the real home folder. `ATLAS_SNAPSHOT_FIXTURE` points at a copy of `Tests/Fixtures/SnapshotLibrary`, which holds a fake `home/` with a few skills for Claude Code and `.agents/skills`, plus a Claude transcript for the Activity screens. In that mode (debug builds only, see `FixtureMode.swift`):
+
+- `Library` scans the fixture home and keeps its state in a scratch folder.
+- `AtlasClock.now` is fixed at noon UTC on 15 June 2026, and the script sets `TZ=UTC`. Relative dates ("2 weeks ago") are measured from it.
+- Every network request fails: the shared transport, Skills.sh and avatars all check `FixtureMode.requireNetwork()`.
+- Animations are off. `atlasReduceMotion` reads as on, which keeps the orb at rest, and a root transaction disables SwiftUI animations.
+
+The script copies the fixture to `/private/tmp/skills-atlas-fixture` and sets one modification time on it, because the inspector shows folder paths and file dates. It also runs `defaults delete SkillsAtlas` before each render, which clears the debug app's saved preferences (including its Quick Find shortcut).
+
+`scripts/snapshot-diff.swift` does the comparison. Baselines are stored at half of 1x so the set stays near 5 MB. A render is scaled to the same size, cut into 4 by 4 pixel blocks, and a block counts as changed when its mean colour difference is over 7%. A screen fails when more than 1% of its blocks changed, or its size differs by more than 2 pixels. Failures write `<name>-diff.png` (the render with changed blocks in red) under `.build/snapshots/diffs`. A few frames that depend on the pointer position or on the failed Skills.sh search are dropped before comparing (the `ignored` list in the script).
+
+```sh
+./scripts/snapshots.sh                 # build, render, compare; non-zero on a regression
+./scripts/snapshots.sh --record        # replace the baselines after an intended UI change
+./scripts/snapshots.sh home health     # only some modes
+```
+
+Review the changed PNGs before committing a new set. Fonts and window chrome differ between macOS releases, so record on the release CI uses when you can. The CI job is report-only until the baselines match its runner; see the comment in `.github/workflows/ci.yml`.

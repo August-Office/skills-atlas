@@ -6,7 +6,7 @@ public struct ActivitySnapshot: Sendable {
     public let coverage: [Agent: ActivityCoverage]
     /// True when counts are saved to disk because the person turned that on.
     public let isPersistent: Bool
-    public let generatedAt = Date()
+    public let generatedAt = AtlasClock.now
 
     /// Agents whose history Atlas found and read at least once.
     public var scannedAgents: Set<Agent> {

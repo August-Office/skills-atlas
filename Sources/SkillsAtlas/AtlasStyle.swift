@@ -1,4 +1,5 @@
 import AppKit
+import AtlasCore
 import CoreText
 import SwiftUI
 
@@ -302,7 +303,7 @@ struct AtlasButtonStyle: ButtonStyle {
     private struct Control: View {
         @Environment(\.isEnabled) private var enabled
         @Environment(\.isFocused) private var focused
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.atlasReduceMotion) private var reduceMotion
         @State private var hovered = false
         let label: ButtonStyle.Configuration.Label
         let pressed: Bool
@@ -383,7 +384,7 @@ struct AtlasSegmentedControl<Value: Hashable>: View {
     let label: (Value) -> String
     var help: (Value) -> String? = { _ in nil }
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.atlasReduceMotion) private var reduceMotion
     @Namespace private var indicator
 
     var body: some View {
@@ -424,4 +425,10 @@ struct AtlasSegmentedControl<Value: Hashable>: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
     }
+}
+
+extension EnvironmentValues {
+    /// Reduce Motion, or a snapshot fixture run, which has to hold still. Read this instead of
+    /// `accessibilityReduceMotion`.
+    var atlasReduceMotion: Bool { accessibilityReduceMotion || FixtureMode.isActive }
 }

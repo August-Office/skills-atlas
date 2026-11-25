@@ -12,7 +12,11 @@ struct SkillsAtlasApp: App {
     @Environment(\.openWindow) private var openWindow
 
     init() {
+        #if DEBUG
+        let library = LibraryModel(library: SnapshotFixture.makeLibrary() ?? Library())
+        #else
         let library = LibraryModel()
+        #endif
         _library = State(initialValue: library)
         // The Quick Find shortcut works from any app, so it's registered at launch, not with a window.
         QuickFind.shared.register(model: library)
@@ -29,6 +33,9 @@ struct SkillsAtlasApp: App {
                 // Started once the window is up: a Sparkle prompt shown during launch kept SwiftUI
                 // from opening the library window at all.
                 .onAppear { updater.start() }
+                #if DEBUG
+                .fixtureStill()
+                #endif
         }
         .defaultSize(width: 1180, height: 770)
         .commands {

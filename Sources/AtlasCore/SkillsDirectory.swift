@@ -97,6 +97,7 @@ public enum SkillsDirectory {
     }
 
     private static func fetch(_ url: URL, limit: Int) async throws -> Data {
+        try FixtureMode.requireNetwork()
         var request = URLRequest(url: url)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let (bytes, response) = try await session.bytes(for: request)

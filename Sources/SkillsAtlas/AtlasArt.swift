@@ -270,7 +270,7 @@ struct AtlasOrbLayer: NSViewRepresentable, Animatable {
     func updateNSView(_ view: OrbLayerView, context: Context) {
         view.show(OrbLayerView.State(direction: direction, glow: glow, lean: CGVector(dx: lean.dx.rounded(), dy: lean.dy.rounded()),
                                      dark: context.environment.colorScheme == .dark),
-                  breathing: breathing && !context.environment.accessibilityReduceMotion)
+                  breathing: breathing && !context.environment.atlasReduceMotion)
     }
 }
 
