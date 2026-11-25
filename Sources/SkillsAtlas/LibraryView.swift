@@ -1133,6 +1133,15 @@ extension LibraryView {
                     SnapshotCapture.capture("narrow-\(Int(width))-\(tab.rawValue)")
                 }
             }
+            // Full-width pages at the narrowest window, with activity scanned so its tables show.
+            await model.scanActivity()
+            UserDefaults.standard.set(true, forKey: "showHomeActivity")
+            SnapshotCapture.prepareWindow(width: 920, height: 700)
+            for page in [LibraryFilter.home, .discover, .activity, .updates, .health] {
+                filter = page
+                await SnapshotCapture.settle(page == .health ? 4 : 1)
+                SnapshotCapture.capture("narrow-920-\(page.title.lowercased())")
+            }
             NSApp.terminate(nil)
             return
         }
