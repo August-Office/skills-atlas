@@ -415,4 +415,10 @@ struct SkillsCLILockSyncTests {
         #expect(mode == 0o600)
         #expect(try FileManager.default.contentsOfDirectory(atPath: target.deletingLastPathComponent().path) == ["skill-lock.json"])
     }
+
+    @Test func aRepositoryNameContainingDotGitIsNotMangled() throws {
+        let entry = try OrderedJSON.parse(Data(#"{"sourceType":"github","source":"","sourceUrl":"https://github.com/octo/site.github.io.git"}"#.utf8))
+        #expect(Library.cliLockSourceProblem(entry, owner: "octo", repo: "site.github.io") == nil)
+        #expect(Library.cliLockSourceProblem(entry, owner: "octo", repo: "site") != nil)
+    }
 }

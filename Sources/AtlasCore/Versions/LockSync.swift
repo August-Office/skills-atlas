@@ -68,7 +68,10 @@ extension Library {
     static func cliLockSourceProblem(_ entry: OrderedJSON, owner: String, repo: String) -> String? {
         let wanted = "\(owner)/\(repo)".lowercased()
         let source = entry.string("source")?.lowercased() ?? ""
-        let url = (entry.string("sourceUrl") ?? "").lowercased().replacingOccurrences(of: ".git", with: "")
+        var url = (entry.string("sourceUrl") ?? "").lowercased()
+        // Only a trailing ".git" is a suffix. A repository such as `octo/site.github.io` has ".git" inside its name.
+        while url.hasSuffix("/") { url.removeLast() }
+        if url.hasSuffix(".git") { url.removeLast(4) }
         guard entry.string("sourceType") == "github" else {
             return "The Skills CLI lock lists this skill with a source type Atlas doesn’t update, so it was left alone."
         }
