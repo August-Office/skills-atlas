@@ -288,9 +288,7 @@ public actor Library {
         let name = manifest.name
         guard manifest.warning == nil, isInstallableSkillName(name)
         else { throw AtlasError("Check the name and description in SKILL.md. Use up to 64 lowercase letters, numbers, and hyphens for the name.") }
-        if agent == .claude && ["synced", "anthropic-skills"].contains(name) {
-            throw AtlasError("Claude Code reserves the name “\(name)”.")
-        }
+        try checkNameNotReserved(name, for: agent)
 
         let manager = FileManager.default
         let target = destination(for: name, agent: agent, project: project).standardizedFileURL
@@ -484,8 +482,7 @@ public actor Library {
             let next = ancestors.union([resolved])
             for child in children(folder) {
                 if depth == 0 && root.excludedFolders.contains(child.lastPathComponent.lowercased()) { continue }
-                guard (try? child.resolvingSymlinksInPath().resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-                else {
+                guard isFolder(child.resolvingSymlinksInPath()) else {
                     if let target = try? FileManager.default.destinationOfSymbolicLink(atPath: child.path),
                        !FileManager.default.fileExists(atPath: child.resolvingSymlinksInPath().path) {
                         broken.append(ScanIssue(.brokenLink, path: child.path,
@@ -574,7 +571,7 @@ extension Library {
     public func prepareICloudFolder(_ folder: URL) throws {
         let manager = FileManager.default
         let drive = folder.deletingLastPathComponent()
-        guard (try? drive.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
+        guard isFolder(drive) else {
             throw AtlasError("Turn on iCloud Drive in System Settings, then try again.")
         }
         if !exists(folder) {

@@ -94,7 +94,7 @@ public enum AtlasCommandLine {
             return ExitCode.success
 
         case .lockVerify(let project, let json):
-            let root = try projectURL(project, required: true)!
+            let root = try projectURL(project)!
             let session = await ReadOnlySession(environment, streams: streams)
             defer { session.finish() }
             let present = try await session.library.readLockfile(project: root) != nil
@@ -104,7 +104,7 @@ public enum AtlasCommandLine {
             return summary.drift ? ExitCode.checkFailed : ExitCode.success
 
         case .lockWrite(let project):
-            let root = try projectURL(project, required: true)!
+            let root = try projectURL(project)!
             let session = await ReadOnlySession(environment, streams: streams)
             defer { session.finish() }
             let lockfile = await session.library.generateLockfile(project: root)
@@ -140,7 +140,7 @@ public enum AtlasCommandLine {
         URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: false).standardizedFileURL
     }
 
-    static func projectURL(_ path: String?, required: Bool = false) throws -> URL? {
+    static func projectURL(_ path: String?) throws -> URL? {
         guard let path else { return nil }
         let url = resolve(path)
         var isDirectory: ObjCBool = false

@@ -141,9 +141,8 @@ public struct SkillTemplate: Identifiable, Hashable, Sendable {
 public struct EditableSkill: Sendable, Equatable {
     public let file: URL
     public var text: String
-    /// Contents and modification date when loaded or last saved.
+    /// Contents when loaded or last saved.
     public let baseline: String
-    let baselineDate: Date?
 
     public var hasChanges: Bool { text != baseline }
 }
@@ -158,8 +157,7 @@ extension Library {
     public func edit(_ file: URL) throws -> EditableSkill {
         let readable = try readableManifest(file)
         let text = try String(contentsOf: readable, encoding: .utf8)
-        let date = try? readable.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-        return EditableSkill(file: readable, text: text, baseline: text, baselineDate: date)
+        return EditableSkill(file: readable, text: text, baseline: text)
     }
 
     /// Writes the edited text atomically. Refuses if the file changed on disk since it was loaded,

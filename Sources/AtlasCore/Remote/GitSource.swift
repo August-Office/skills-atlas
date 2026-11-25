@@ -102,8 +102,8 @@ public struct GitSource: SkillSource {
         guard files.contains(where: { $0.path == prefix + "SKILL.md" }) else {
             throw AtlasError("The folder “\(path.isEmpty ? "/" : path)” has no SKILL.md.")
         }
-        guard files.count <= GitHubSource.maxFiles,
-              files.reduce(0, { $0 + ($1.size ?? 0) }) <= GitHubSource.maxBytes
+        guard files.count <= PackageLimits.maxDownloadFiles,
+              files.reduce(0, { $0 + ($1.size ?? 0) }) <= PackageLimits.maxDownloadBytes
         else { throw AtlasError("This skill is too large to install.") }
         let blobs = try await checkout.blobs(files.map(\.sha))
         let tree = path.isEmpty ? checkout.rootTree : all.first { $0.type == "tree" && $0.path == path }?.sha

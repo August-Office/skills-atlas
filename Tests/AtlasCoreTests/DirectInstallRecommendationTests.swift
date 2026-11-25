@@ -3,6 +3,48 @@ import Testing
 @testable import AtlasCore
 
 struct DirectInstallRecommendationTests {
+    @Test func reinstallRecordsAnExistingLocalCopyAndKeepsABackup() async throws {
+        let home = try TestHome()
+        defer { home.cleanUp() }
+        let folder = try home.makeSkill(at: ".claude/skills/example")
+        let supportingFile = folder.appending(path: "guide.md")
+        try Data("Local edits".utf8).write(to: supportingFile)
+        let original = try #require(await home.library.scan().skills.first?.locations.first)
+        let fingerprint = try #require(original.fingerprint)
+        #expect(original.canReinstallInPlace)
+
+        try await home.library.reinstall(original, reviewedFingerprint: fingerprint)
+
+        let current = try #require(await home.library.scan().skills.first?.locations.first)
+        #expect(current.id == original.id)
+        #expect(current.fingerprint == fingerprint)
+        #expect(current.firstSeen == original.firstSeen)
+        #expect(try String(contentsOf: supportingFile, encoding: .utf8) == "Local edits")
+        let details = await home.library.installationDetails(for: [current])[current.id]
+        #expect(details?.attribution == .atlas)
+        #expect(details?.recommendation == nil)
+        let backup = try #require(await home.library.versionHistory(for: current).first)
+        #expect(backup.fingerprint == fingerprint)
+        #expect(try String(contentsOf: backup.packageFolder.appending(path: "guide.md"), encoding: .utf8) == "Local edits")
+    }
+
+    @Test func reinstallRefusesCopiesThatChangedAfterReview() async throws {
+        let home = try TestHome()
+        defer { home.cleanUp() }
+        let folder = try home.makeSkill(at: ".claude/skills/example")
+        let original = try #require(await home.library.scan().skills.first?.locations.first)
+        let fingerprint = try #require(original.fingerprint)
+        let newFile = folder.appending(path: "new.md")
+        try Data("Changed after review".utf8).write(to: newFile)
+
+        await #expect(throws: AtlasError.self) {
+            try await home.library.reinstall(original, reviewedFingerprint: fingerprint)
+        }
+        #expect(try String(contentsOf: newFile, encoding: .utf8) == "Changed after review")
+        #expect(await home.library.versionHistory(for: original).isEmpty)
+        #expect(await home.library.receipt(for: original) == nil)
+    }
+
     @Test func recommendsReinstallingDiscoveredAndLinkedCopiesWhileRecognizingBothInstallers() async throws {
         let home = try TestHome()
         defer { home.cleanUp() }
@@ -60,6 +102,7 @@ struct DirectInstallRecommendationTests {
 
         let sharedDirect = await first.library.scan(iCloudEnabled: true).skills.flatMap(\.locations)
         let restored = try #require(await second.library.scan(iCloudEnabled: true).skills.first?.locations.first)
+        #expect(!restored.canReinstallInPlace)
         let sharedDetails = await first.library.installationDetails(for: sharedDirect)
         #expect(sharedDetails[original.id]?.recommendation == nil)
         #expect(sharedDetails[original.id]?.attribution == .atlas)

@@ -65,19 +65,25 @@ private struct SkillRow: View {
                     if showProfiles, let login = author.login { await AuthorProfiles.shared.load(login, allowNetwork: false) }
                 }
         } else {
-            Image(systemName: "shippingbox")
-                .font(.system(size: 13))
-                .foregroundStyle(AtlasColor.muted)
-                .frame(width: 30, height: 30)
-                .background(AtlasColor.fill, in: Circle())
-                .accessibilityHidden(true)
+            UncreditedMark()
         }
     }
 
     private func avatar(_ author: SkillAuthor) -> NSImage? {
-        guard showProfiles, let login = author.login,
-              case .loaded(_, let image) = AuthorProfiles.shared.entry(for: login) else { return nil }
-        return image
+        guard showProfiles, let login = author.login else { return nil }
+        return AuthorProfiles.shared.loadedAvatar(for: login)
+    }
+}
+
+/// Stands in for the author's avatar on a row when no one is credited.
+struct UncreditedMark: View {
+    var body: some View {
+        Image(systemName: "shippingbox")
+            .font(AtlasFont.system(.body))
+            .foregroundStyle(AtlasColor.muted)
+            .frame(width: 30, height: 30)
+            .background(AtlasColor.fill, in: Circle())
+            .accessibilityHidden(true)
     }
 }
 
@@ -158,10 +164,9 @@ struct PackageIcon: View {
     let size: CGFloat
 
     var body: some View {
-        // Glyph and corner scale with the tile, so a small tile isn't crowded by a fixed 22 pt glyph.
         let shape = RoundedRectangle(cornerRadius: (size * 0.23).rounded())
         Image(systemName: "shippingbox")
-            .font(.system(size: (size * 0.46).rounded(), weight: .regular))
+            .font(AtlasFont.system(size >= 40 ? .heading : .body))
             .foregroundStyle(AtlasColor.ink)
             .frame(width: size, height: size)
             .background(AtlasColor.inset, in: shape)

@@ -7,6 +7,8 @@ public enum SourceKind: String, Codable, Hashable, Sendable {
     case git
     case zip
     case local
+    /// A website's `/.well-known/agent-skills/` index.
+    case wellKnown = "well-known"
     case iCloud = "icloud"
     /// Installed by the `skills` CLI; read from its lock file, not from an Atlas receipt.
     case skillsCLI = "skills-cli"
@@ -16,7 +18,8 @@ public enum SourceKind: String, Codable, Hashable, Sendable {
 /// field is optional except the kind, and new fields must stay optional to keep old receipts readable.
 public struct ProvenanceRecord: Codable, Hashable, Sendable {
     public var kind: SourceKind
-    /// `https://github.com/owner/repo`, a git URL with credentials removed, a ZIP file path, or a folder.
+    /// `https://github.com/owner/repo`, a git URL with credentials removed, a ZIP file path, a folder,
+    /// or a website (`https://example.com`) that publishes a discovery index.
     public var repository: String?
     /// Folder inside the repository or archive, `""` for the root.
     public var path: String?
@@ -57,6 +60,7 @@ public enum RemoteOrigin: Sendable {
     case git(url: String, path: String)
     case zip(file: URL, path: String)
     case local(URL)
+    case wellKnown(WellKnownArtifact)
 }
 
 /// A skill offered by a source, before anything is installed.
@@ -78,8 +82,9 @@ public struct RemoteSkill: Identifiable, Sendable {
     public var origin: RemoteOrigin
     public var provenance: ProvenanceRecord
 
-    /// `github.com/owner/repo` when known, matching `SkillLocation.provenance`.
+    /// `github.com/owner/repo`, or a website's host, when known. Matches `SkillLocation.provenance`.
     public var provenanceKey: String? {
+        if case .wellKnown(let artifact) = origin { return Provenance.key(origin: artifact.origin, scope: .personal) }
         return provenance.github?.provenanceKey
     }
 

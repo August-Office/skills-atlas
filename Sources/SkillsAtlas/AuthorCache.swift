@@ -1,6 +1,5 @@
 import AppKit
 import AtlasCore
-import Foundation
 import Nuke
 import os
 

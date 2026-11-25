@@ -7,8 +7,10 @@ import SwiftUI
  * toward its light. On its own it only breathes.
  *
  *   always      the aura breathes: reach ±1 px, brightness ±10%,
- *               one slow cycle every 3.6 s, drawn at 24 fps and
- *               paused while the window isn't in front
+ *               one slow cycle every 3.6 s, played by Core Animation
+ *               as about 13 frames a second, and paused wherever it
+ *               can't be seen: window hidden, minimised, covered or on
+ *               another Space, or Home scrolled past the orb
  *   rest        lit from below: dark cap on top, glowing rim, aura
  *               strongest round the bottom
  *   pointer in  the lit side and the aura turn to face the pointer
@@ -35,8 +37,6 @@ enum OrbMotion {
     static let nearDistance: CGFloat = 360
     /// One breath of the aura, in seconds.
     static let pulsePeriod: Double = 3.6
-    /// The breath is drawn at this rate: enough for a slow swell, and it keeps the redraw cheap.
-    static let pulseFrameRate: Double = 24
     /// How far the orb leans toward the pointer, in bitmap pixels.
     static let maxLean: CGFloat = 4
     /// The pointer distance, in points, at which the lean reaches its maximum.
@@ -210,32 +210,30 @@ struct AtlasOrb: View, Animatable {
         var cells = [UInt8](repeating: 0, count: grid * grid)
         for row in 0..<grid {
             for column in 0..<grid {
-                do {
-                    let dx = (Double(column) + 0.5 - cx) / r0
-                    let dy = (Double(row) + 0.5 - cy) / r0
-                    let r = (dx * dx + dy * dy).squareRoot()
-                    let t = dx * lx + dy * ly                       // position along the light
-                    var light: Double
+                let dx = (Double(column) + 0.5 - cx) / r0
+                let dy = (Double(row) + 0.5 - cy) / r0
+                let r = (dx * dx + dy * dy).squareRoot()
+                let t = dx * lx + dy * ly                       // position along the light
+                var light: Double
+                if r <= 1 {
+                    let body = smooth(Look.cap - Look.soft / 2, Look.cap + Look.soft / 2, t)
+                        * (0.5 + 0.3 * smooth(0, 0.9, t))
+                    let side = 0.45 + 0.55 * smooth(-0.9, 0.6, t)
+                    light = min(1, body + exp(-(1 - r) * r0 / 3.2) * side)
+                } else {
+                    light = exp(-(r - 1) * r0 / halo) * (0.3 + 0.7 * smooth(-1, 0.7, t)) * haloGain
+                }
+                // A thin crescent wrapping over the far side, just outside the edge.
+                let ax = dx + 0.07 * lx, ay = dy + 0.07 * ly
+                let crescent = exp(-abs((ax * ax + ay * ay).squareRoot() - 1) * r0 / 2.2) * smooth(0.25, -0.8, t)
+                light = min(1, max(light, crescent))
+                // The floor trims stray pixels far out in the aura; inside, the gradient runs all the way.
+                if r <= 1 || light >= 0.05, light > bayer[(row % 8) * 8 + column % 8] {
                     if r <= 1 {
-                        let body = smooth(Look.cap - Look.soft / 2, Look.cap + Look.soft / 2, t)
-                            * (0.5 + 0.3 * smooth(0, 0.9, t))
-                        let side = 0.45 + 0.55 * smooth(-0.9, 0.6, t)
-                        light = min(1, body + exp(-(1 - r) * r0 / 3.2) * side)
+                        cells[row * grid + column] = 1
                     } else {
-                        light = exp(-(r - 1) * r0 / halo) * (0.3 + 0.7 * smooth(-1, 0.7, t)) * haloGain
-                    }
-                    // A thin crescent wrapping over the far side, just outside the edge.
-                    let ax = dx + 0.07 * lx, ay = dy + 0.07 * ly
-                    let crescent = exp(-abs((ax * ax + ay * ay).squareRoot() - 1) * r0 / 2.2) * smooth(0.25, -0.8, t)
-                    light = min(1, max(light, crescent))
-                    // The floor trims stray pixels far out in the aura; inside, the gradient runs all the way.
-                    if r <= 1 || light >= 0.05, light > bayer[(row % 8) * 8 + column % 8] {
-                        if r <= 1 {
-                            cells[row * grid + column] = 1
-                        } else {
-                            let distance = (r - 1) * r0
-                            cells[row * grid + column] = UInt8(2 + (Look.bands.firstIndex { distance < $0 } ?? Look.bands.count))
-                        }
+                        let distance = (r - 1) * r0
+                        cells[row * grid + column] = UInt8(2 + (Look.bands.firstIndex { distance < $0 } ?? Look.bands.count))
                     }
                 }
             }
@@ -243,7 +241,6 @@ struct AtlasOrb: View, Animatable {
         return cells
     }
 }
-
 
 // MARK: - Home's live orb
 
@@ -254,7 +251,6 @@ struct AtlasOrbLayer: NSViewRepresentable, Animatable {
     var direction: CGVector = OrbMotion.restDirection
     var glow: CGFloat = 0
     var lean: CGVector = .zero
-    var breathing = true
 
     nonisolated var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>>> {
         get { AnimatablePair(AnimatablePair(direction.dx, direction.dy), AnimatablePair(glow, AnimatablePair(lean.dx, lean.dy))) }
@@ -270,7 +266,7 @@ struct AtlasOrbLayer: NSViewRepresentable, Animatable {
     func updateNSView(_ view: OrbLayerView, context: Context) {
         view.show(OrbLayerView.State(direction: direction, glow: glow, lean: CGVector(dx: lean.dx.rounded(), dy: lean.dy.rounded()),
                                      dark: context.environment.colorScheme == .dark),
-                  breathing: breathing && !context.environment.atlasReduceMotion)
+                  breathing: !context.environment.atlasReduceMotion)
     }
 }
 
@@ -290,6 +286,9 @@ final class OrbLayerView: NSView {
     private var state: State?
     private var breathing = false
     private var build: Task<Void, Never>?
+    /// Whether any of the orb can be seen. The breath only plays while it can.
+    private var onScreen = false
+    private var observers: [any NSObjectProtocol] = []
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -303,6 +302,73 @@ final class OrbLayerView: NSView {
     override var intrinsicContentSize: NSSize {
         NSSize(width: CGFloat(AtlasOrb.grid) * 1.5, height: CGFloat(AtlasOrb.grid) * 1.5)
     }
+
+    // MARK: Visibility
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        if let window {
+            // Occlusion covers hidden and minimised windows, other Spaces and windows covered by others.
+            observe(NSWindow.didChangeOcclusionStateNotification, from: window)
+            if let clip = enclosingScrollView?.contentView {
+                clip.postsBoundsChangedNotifications = true
+                observe(NSView.boundsDidChangeNotification, from: clip)
+            }
+        }
+        updateVisibility()
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        updateVisibility()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        updateVisibility()
+    }
+
+    private func observe(_ name: Notification.Name, from object: AnyObject) {
+        observers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateVisibility() }
+        })
+    }
+
+    private func updateVisibility() {
+        let visible = window?.occlusionState.contains(.visible) == true && !isHiddenOrHasHiddenAncestor && isScrolledIntoView
+        guard visible != onScreen else { return }
+        onScreen = visible
+        visible ? resumeBreath() : pauseBreath()
+    }
+
+    /// Whether any of the orb is inside its scroll view's visible area. `visibleRect` can't say:
+    /// SwiftUI's hosting views don't clip, so it reaches past what the scroll view shows.
+    private var isScrolledIntoView: Bool {
+        guard let clip = enclosingScrollView?.contentView else { return true }
+        return clip.bounds.intersects(convert(bounds, to: clip))
+    }
+
+    /// Freezes the layer's clock, so the render server stops drawing new frames until it resumes.
+    private func pauseBreath() {
+        guard let layer, layer.speed != 0 else { return }
+        let now = layer.convertTime(CACurrentMediaTime(), from: nil)
+        layer.speed = 0
+        layer.timeOffset = now
+    }
+
+    /// Restarts the clock where it stopped, so the breath picks up mid-swell instead of jumping.
+    private func resumeBreath() {
+        guard let layer, layer.speed == 0 else { return }
+        let paused = layer.timeOffset
+        layer.speed = 1
+        layer.timeOffset = 0
+        layer.beginTime = 0
+        layer.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) - paused
+    }
+
+    // MARK: State
 
     func show(_ next: State, breathing breathe: Bool) {
         guard next != state || breathe != breathing else { return }

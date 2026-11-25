@@ -243,8 +243,7 @@ struct UpdatesView: View {
             }
         }
         .padding(AtlasSpace.m)
-        .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: AtlasRadius.tile, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: AtlasRadius.tile, style: .continuous).strokeBorder(AtlasColor.border))
+        .atlasCallout()
     }
 
     private var totals: some View {

@@ -9,15 +9,10 @@ import Foundation
 /// Accepted runners: `npx`, `pnpx`, `bunx`, `pnpm dlx`, `yarn dlx`, `bun x`, or a bare `skills`.
 /// Accepted sources follow the CLI: `owner/repo`, `owner/repo/path`, `github:owner/repo`,
 /// `owner/repo@skill`, `owner/repo@v1.2.3` or `@<commit>` (a pin), `owner/repo#ref`,
-/// GitHub URLs, and other git URLs. Local paths are not accepted; choose the folder instead.
+/// GitHub URLs, websites with a discovery index, and other git URLs. Local paths are not accepted;
+/// choose the folder instead.
 public struct SkillsCLICommand: Hashable, Sendable {
-    public enum Source: Hashable, Sendable {
-        case github(GitHubReference)
-        /// Any other git URL, for `GitSource`.
-        case git(String)
-    }
-
-    public let source: Source
+    public let source: SourceAddress
     /// Skill names from `--skill`/`-s` or `owner/repo@skill`. Empty, or `*`, means every skill.
     public let skills: [String]
     /// Agents from `--agent`/`-a` that Atlas manages.
@@ -43,7 +38,7 @@ public struct SkillsCLICommand: Hashable, Sendable {
             case .shellSyntax: "Paste only the skills add command, without other shell commands."
             case .missingSource: "This command doesn’t name a source. Add one, for example npx skills add owner/repo."
             case .localPath: "Atlas can’t read a local path from a command. Use Choose Folder… instead."
-            case .unsupportedSource(let source): "Atlas can’t read “\(source)”. Use a GitHub repository or a git URL."
+            case .unsupportedSource(let source): "Atlas can’t read “\(source)”. Use a GitHub repository, a website or a git URL."
             case .missingValue(let option): "\(option) needs a value."
             }
         }
@@ -157,7 +152,7 @@ public struct SkillsCLICommand: Hashable, Sendable {
     ]
 
     /// Reads the source the way the CLI does, returning a skill named with `@` when there is one.
-    static func source(_ text: String) throws(ParseError) -> (Source, String?) {
+    static func source(_ text: String) throws(ParseError) -> (SourceAddress, String?) {
         if text.hasPrefix(".") || text.hasPrefix("/") || text.hasPrefix("~") { throw .localPath }
         var text = text
         if text.lowercased().hasPrefix("github:") { text.removeFirst("github:".count) }
@@ -183,12 +178,15 @@ public struct SkillsCLICommand: Hashable, Sendable {
                 return (.github(Self.pinned(reference, ref: ref)), skill)
             }
             if lower.contains("github.com/") { throw .unsupportedSource(text) }
-            return (.git(text), skill)
+            return (WellKnownSource.matches(text) ? .website(text) : .git(text), skill)
         }
         if lower.hasPrefix("git@") || lower.hasPrefix("ssh://") || lower.hasPrefix("gitlab:") {
             if lower.hasPrefix("gitlab:") { return (.git("https://gitlab.com/" + text.dropFirst("gitlab:".count)), skill) }
             return (.git(text), skill)
         }
+
+        // A bare site such as example.com. Shorthand always has a "/", and its owner has no dot.
+        if WellKnownSource.matches(text) { return (.website(text), skill) }
 
         // Shorthand: owner/repo, owner/repo/path, owner/repo@skill or @pin.
         guard let match = text.wholeMatch(of: /([^\/@]+)\/([^\/@]+)(?:\/([^@]+)|@(.+))?/) else { throw .unsupportedSource(text) }

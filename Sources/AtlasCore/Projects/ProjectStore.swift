@@ -1,7 +1,7 @@
 import Foundation
 
 /// A project folder the person added to Atlas. Projects persist in `projects.json` in the Atlas
-/// state folder, in the order the person arranged them.
+/// state folder, in the order they were added.
 public struct Project: Identifiable, Hashable, Codable, Sendable {
     public let id: UUID
     public var name: String
@@ -64,8 +64,7 @@ public enum ProjectAvailability: Hashable, Sendable {
         case .available: []
         case .moved(let url): [.useMovedLocation(url), .locate, .remove]
         case .volumeUnmounted: [.connectVolume, .locate, .remove]
-        case .missing, .notAFolder: [.locate, .remove]
-        case .unreadable: [.locate, .remove]
+        case .missing, .notAFolder, .unreadable: [.locate, .remove]
         }
     }
 }
@@ -107,7 +106,7 @@ extension Library {
         try PortableJSON.write(list, to: projectsFile)
     }
 
-    /// Saved projects in the person's order. Throws when `projects.json` exists but can't be read,
+    /// Saved projects in the order they were added. Throws when `projects.json` exists but can't be read,
     /// so a damaged file is never silently replaced.
     public func projects() throws -> [Project] {
         try loadProjectList().projects
@@ -176,16 +175,6 @@ extension Library {
         try saveProjectList(list)
     }
 
-    /// Puts projects in the given order. Ids not listed keep their relative order after the listed ones.
-    public func reorderProjects(_ ids: [UUID]) throws {
-        var list = try loadProjectList()
-        let rank = Dictionary(ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-        list.projects = list.projects.enumerated().sorted { lhs, rhs in
-            (rank[lhs.element.id] ?? ids.count + lhs.offset) < (rank[rhs.element.id] ?? ids.count + rhs.offset)
-        }.map(\.element)
-        try saveProjectList(list)
-    }
-
     /// Points a project at a new folder, keeping its id, name and settings.
     public func relocateProject(_ id: UUID, to folder: URL, bookmark: Data? = nil) throws {
         var list = try loadProjectList()
@@ -195,7 +184,7 @@ extension Library {
         if let other = list.projects.first(where: { $0.id != id && $0.url.resolvingSymlinksInPath().path == key }) {
             throw AtlasError("“\(other.name)” already uses this folder.")
         }
-        guard (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
+        guard isFolder(url) else {
             throw AtlasError("Choose a folder that exists.")
         }
         list.projects[index].path = url.path
@@ -236,8 +225,7 @@ extension Library {
             return .volumeUnmounted(name: components[2])
         }
         if let bookmark = project.bookmark, let moved = Self.resolve(bookmark),
-           moved.standardizedFileURL.path != url.path,
-           (try? moved.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+           moved.standardizedFileURL.path != url.path, isFolder(moved) {
             return .moved(to: moved.standardizedFileURL)
         }
         return .missing

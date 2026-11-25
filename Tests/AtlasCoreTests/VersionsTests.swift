@@ -109,7 +109,7 @@ struct MatchCopiesTests {
         #expect(sharedBackup.lock?.skillFolderHash == lockHash)
         let updated = await home.library.scan()
         let matchedSharedCopy = try #require(updated.skills.flatMap(\.locations).first { $0.folder.path == sharedFolder.path })
-        try await home.library.rollback(location: matchedSharedCopy, to: sharedBackup)
+        try await home.library.rollbackReportingLock(location: matchedSharedCopy, to: sharedBackup)
         let lockEntry = try #require(await home.library.skillsCLIEntries().first { $0.name == "pdf" })
         #expect(lockEntry.skillFolderHash == lockHash)
     }
@@ -286,7 +286,7 @@ struct UpdateTests {
 
         try home.write(skillText("pdf", body: "A checkout with changes"), to: original.file)
         try home.write("ref: refs/heads/main", to: gitHead)
-        await #expect(throws: AtlasError.self) { try await home.library.rollback(location: try await location(), to: saved) }
+        await #expect(throws: AtlasError.self) { try await home.library.rollbackReportingLock(location: try await location(), to: saved) }
         #expect(FileManager.default.fileExists(atPath: gitHead.path))
     }
 
@@ -302,7 +302,7 @@ struct UpdateTests {
         #expect(history.map(\.id) == [outcome.backup.id])
         #expect(try await home.library.compare(updated, with: outcome.backup).modified.map(\.path) == ["SKILL.md"])
 
-        let undo = try #require(try await home.library.rollback(location: updated, to: outcome.backup))
+        let undo = try #require(try await home.library.rollbackReportingLock(location: updated, to: outcome.backup).backup)
         let restored = try await location()
         #expect(restored.fingerprint == original.fingerprint)
         #expect(try String(contentsOf: restored.file, encoding: .utf8).contains("Version one"))
@@ -314,7 +314,7 @@ struct UpdateTests {
         #expect(undo.reason == .rollback)
         #expect(undo.fingerprint == updated.fingerprint)
 
-        try await home.library.rollback(location: restored, to: undo)
+        try await home.library.rollbackReportingLock(location: restored, to: undo)
         #expect(try String(contentsOf: try await location().file, encoding: .utf8).contains("Version two"))
     }
 
@@ -335,7 +335,7 @@ struct UpdateTests {
         // A size cap removes the oldest unpinned backups first, never the newest.
         let tight = BackupPolicy(maxVersionsPerSkill: 10, maxTotalBytes: pinned.totalBytes + made[3].totalBytes)
         let newest = try await home.library.backUp(try await location(), policy: tight)
-        let remaining = await home.library.allBackups().map(\.id)
+        let remaining = await home.library.backups.allVersions().map(\.id)
         #expect(Set(remaining) == [pinned.id, newest.id])
     }
 
@@ -347,6 +347,6 @@ struct UpdateTests {
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: original.folder)
         let linked = try #require(await home.library.scan().skills.first?.locations.first { $0.linked })
         let backup = try await home.library.backUp(original)
-        await #expect(throws: AtlasError.self) { try await home.library.rollback(location: linked, to: backup) }
+        await #expect(throws: AtlasError.self) { try await home.library.rollbackReportingLock(location: linked, to: backup) }
     }
 }

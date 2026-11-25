@@ -59,6 +59,7 @@ struct VersionResolver: View {
     let model: LibraryModel
     let compare: (SkillLocation) -> Void
     @State private var confirming: SkillVersionGroup?
+    @State private var removalRequest: RemovalRequest?
     @State private var working = false
     @State private var result: String?
     @State private var error: String?
@@ -86,6 +87,9 @@ struct VersionResolver: View {
                     .font(AtlasFont.caption)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+        .sheet(item: $removalRequest) { request in
+            RemoveSkillSheet(request: request, model: model, onlyRequestedCopy: true)
         }
         .alert(confirmTitle, isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } })) {
             if let group = confirming, !replaceable(for: group).isEmpty {
@@ -159,8 +163,7 @@ struct VersionResolver: View {
         }
         .padding(AtlasSpace.m)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: AtlasRadius.tile, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: AtlasRadius.tile, style: .continuous).strokeBorder(AtlasColor.border))
+        .atlasCallout()
     }
 
     private func copyRow(_ location: SkillLocation, preferred: Bool, keeper: SkillLocation?) -> some View {
@@ -177,6 +180,15 @@ struct VersionResolver: View {
                     .fixedSize()
                     .help(advice.detail)
                     .accessibilityHint(advice.detail)
+                if location.canRemove {
+                    Button("Remove Copy…", role: .destructive) {
+                        removalRequest = RemovalRequest(skill: skill, location: location)
+                    }
+                    .buttonStyle(AtlasButtonStyle())
+                    .fixedSize()
+                    .disabled(working)
+                    .help("Move this copy to the Trash")
+                }
             }
             if !agents.isEmpty {
                 Text(agents).foregroundStyle(AtlasColor.muted).lineLimit(1).help(agents)
@@ -191,7 +203,7 @@ struct VersionResolver: View {
         }
         if let skip = Skill.matchSkip(location) {
             let title: String = switch skip {
-            case .iCloud: "Keep iCloud Copy"
+            case .iCloud: "iCloud Copy"
             case .managed: "Keep Managed Copy"
             case .link: "Keep Link"
             case .unreadable: "Keep Unchecked Copy"
@@ -248,9 +260,8 @@ struct VersionResolver: View {
     }
 
     /// Copies outside `group` that Atlas can replace.
-    private func replaceable(for group: SkillVersionGroup?) -> [SkillLocation] {
-        guard let group else { return [] }
-        return skill.activeLocations.filter { $0.fingerprint != group.fingerprint && Skill.matchSkip($0) == nil }
+    private func replaceable(for group: SkillVersionGroup) -> [SkillLocation] {
+        skill.activeLocations.filter { $0.fingerprint != group.fingerprint && Skill.matchSkip($0) == nil }
     }
 
     private var confirmTitle: String {

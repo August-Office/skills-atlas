@@ -107,7 +107,7 @@ struct HealthView: View {
         return AtlasCard(fill: AtlasColor.inset) {
             HStack(spacing: AtlasSpace.m) {
                 Image(systemName: icon)
-                    .font(.system(size: 22, weight: .medium))
+                    .font(AtlasFont.system(.heading, weight: .medium))
                     .foregroundStyle(colour)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
@@ -163,7 +163,7 @@ struct HealthView: View {
     }
 
     private func select(_ severity: FindingSeverity) {
-        withAnimation(AtlasMotion.selection) { minimum = severity }
+        withAnimation(reduceMotion ? AtlasMotion.reducedSelection : AtlasMotion.selection) { minimum = severity }
     }
 
     /// Reference, not news: folded until asked for, and the choice is remembered.
@@ -171,7 +171,7 @@ struct HealthView: View {
         AtlasCard {
             VStack(alignment: .leading, spacing: 0) {
                 Button {
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { showChecks.toggle() }
+                    withAnimation(reduceMotion ? nil : AtlasMotion.disclosure) { showChecks.toggle() }
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "checklist").frame(width: 16).foregroundStyle(AtlasColor.muted).accessibilityHidden(true)
@@ -237,13 +237,7 @@ struct HealthView: View {
                 .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                 .fixedSize(horizontal: false, vertical: true)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 16, alignment: .topLeading)], alignment: .leading, spacing: 10) {
-                ForEach(SecurityCheck.all) { check in
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(check.id.title).font(AtlasFont.label)
-                        Text(check.summary).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
+                ForEach(SecurityCheck.all) { SecurityCheckRow(check: $0) }
             }
             Text(SecurityReview.limitations).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -434,9 +428,9 @@ private struct HealthItemRow: View {
                 Button { openSkill(skill.id, nil, nil) } label: {
                     Text(skill.displayName).underline().lineLimit(1)
                 }
-                    .buttonStyle(.plain)
-                    .font(AtlasFont.caption)
-                    .help("Open \(skill.displayName) in the library")
+                .buttonStyle(.plain)
+                .font(AtlasFont.caption)
+                .help("Open \(skill.displayName) in the library")
             }
             if skills.count > shown.count {
                 Text("and \(skills.count - shown.count) more").font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
@@ -462,7 +456,7 @@ struct SkillSecurityView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text((location.folder.path as NSString).abbreviatingWithTildeInPath)
+            Text(abbreviatedPath(location.folder))
                 .font(AtlasFont.metadata).foregroundStyle(AtlasColor.muted)
                 .lineLimit(1).truncationMode(.middle)
                 .help("The copy Atlas checked")
@@ -529,7 +523,6 @@ private struct SeverityTileStyle: ButtonStyle {
     }
 
     private struct Tile: View {
-        @Environment(\.atlasReduceMotion) private var reduceMotion
         @Environment(\.isFocused) private var focused
         @State private var hovered = false
         let configuration: Configuration
@@ -541,7 +534,7 @@ private struct SeverityTileStyle: ButtonStyle {
                 .opacity(listed ? 1 : 0.45)
                 .overlay(shape.strokeBorder(focused ? AtlasColor.focus : (hovered ? AtlasColor.border : .clear)))
                 .animation(AtlasMotion.hover(hovered), value: hovered)
-                .animation(reduceMotion ? nil : AtlasMotion.press) { $0.scaleEffect(configuration.isPressed ? 0.98 : 1) }
+                .atlasPressScale(configuration.isPressed, to: 0.98)
                 .contentShape(shape)
                 .onHover { hovered = $0 }
         }

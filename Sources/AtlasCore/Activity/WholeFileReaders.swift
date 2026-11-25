@@ -130,7 +130,6 @@ enum OpenCodeReader {
     struct Output {
         var events: [ActivityEvent] = []
         var busy = false
-        var tablesFound = false
     }
 
     struct Row {
@@ -198,7 +197,6 @@ enum OpenCodeReader {
             for query in queries {
                 switch run(query, in: database) {
                 case .rows(let found):
-                    output.tablesFound = true
                     rows += found
                 case .busy:
                     output.busy = true

@@ -145,8 +145,7 @@ extension Library {
                 throw AtlasError("The package path for “\(entry.name)” is invalid.")
             }
             let folder = root.appending(path: relative, directoryHint: .isDirectory).standardizedFileURL
-            guard folder.path.hasPrefix(root.standardizedFileURL.path + "/"), !isSymbolicLink(folder),
-                  (try? folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            guard folder.path.hasPrefix(root.standardizedFileURL.path + "/"), !isSymbolicLink(folder), isFolder(folder)
             else { throw AtlasError("The bundled package for “\(entry.name)” is missing.") }
             let inventory = try PackageScanner.inventory(of: folder)
             if let limit = inventory.limitMessage { throw AtlasError(limit) }
@@ -211,9 +210,7 @@ extension Library {
         let names = try FileManager.default.contentsOfDirectory(atPath: staging.path).filter { $0 != "__MACOSX" && $0 != ".DS_Store" }
         guard names.count == 1 else { throw AtlasError("The archive should contain one folder.") }
         let folder = staging.appending(path: names[0], directoryHint: .isDirectory)
-        guard (try? folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
-            throw AtlasError("The archive should contain one folder.")
-        }
+        guard isFolder(folder) else { throw AtlasError("The archive should contain one folder.") }
         return folder
     }
 }

@@ -5,17 +5,20 @@ struct RemoveSkillSheet: View {
     @Environment(\.dismiss) private var dismiss
     let request: RemovalRequest
     let model: LibraryModel
+    private let onlyRequestedCopy: Bool
     @State private var copies: [SkillLocation]
     @State private var selected: Set<String>
     @State private var failures: [SkillRemovalFailure] = []
     @State private var removing = false
 
-    init(request: RemovalRequest, model: LibraryModel) {
+    init(request: RemovalRequest, model: LibraryModel, onlyRequestedCopy: Bool = false) {
         self.request = request
         self.model = model
-        let copies = request.skill.locations.filter(\.canRemove)
+        self.onlyRequestedCopy = onlyRequestedCopy
+        let copies = request.skill.locations.filter { $0.canRemove && (!onlyRequestedCopy || $0.id == request.location?.id) }
         _copies = State(initialValue: copies)
-        _selected = State(initialValue: Set([request.location?.id ?? (copies.count == 1 ? copies.first?.id : nil)].compactMap { $0 }))
+        let selectedCopy = copies.first { $0.id == request.location?.id } ?? (request.location == nil && copies.count == 1 ? copies.first : nil)
+        _selected = State(initialValue: Set([selectedCopy?.id].compactMap { $0 }))
     }
 
     private var chosenCopies: [SkillLocation] {
@@ -25,7 +28,7 @@ struct RemoveSkillSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Move Skill Copies to Trash")
+                Text(onlyRequestedCopy ? "Move Skill Copy to Trash" : "Move Skill Copies to Trash")
                     .atlasHeading()
                     .accessibilityAddTraits(.isHeader)
                 Text(request.skill.manifest.name)
@@ -33,19 +36,22 @@ struct RemoveSkillSheet: View {
                     .copyable(request.skill.manifest.name)
             }
 
-            Text("Choose which copies to remove from this Mac.")
-
-            HStack {
-                Text("\(selected.count) of \(copies.count) selected")
-                    .font(AtlasFont.caption)
-                    .foregroundStyle(AtlasColor.muted)
-                Spacer()
-                if copies.count > 1 {
-                    Button(selected.count == copies.count ? "Clear Selection" : "Select All") {
-                        selected = selected.count == copies.count ? [] : Set(copies.map(\.id))
+            if onlyRequestedCopy {
+                Text("Remove this copy from this Mac.")
+            } else {
+                Text("Choose which copies to remove from this Mac.")
+                HStack {
+                    Text("\(selected.count) of \(copies.count) selected")
+                        .font(AtlasFont.caption)
+                        .foregroundStyle(AtlasColor.muted)
+                    Spacer()
+                    if copies.count > 1 {
+                        Button(selected.count == copies.count ? "Clear Selection" : "Select All") {
+                            selected = selected.count == copies.count ? [] : Set(copies.map(\.id))
+                        }
+                        .buttonStyle(AtlasButtonStyle())
+                        .disabled(removing)
                     }
-                    .buttonStyle(AtlasButtonStyle())
-                    .disabled(removing)
                 }
             }
 
@@ -101,31 +107,22 @@ struct RemoveSkillSheet: View {
     private var choices: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(copies) { copy in
-                Toggle(isOn: Binding(
-                    get: { selected.contains(copy.id) },
-                    set: { isSelected in
-                        if isSelected { selected.insert(copy.id) }
-                        else { selected.remove(copy.id) }
-                    }
-                )) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(copyTitle(copy)).font(AtlasFont.label)
-                        let path = (copy.folder.path as NSString).abbreviatingWithTildeInPath
-                        Text(path)
-                            .font(AtlasFont.mono)
-                            .foregroundStyle(AtlasColor.muted)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .help(path)
-                        if let failure = failures.first(where: { $0.id == copy.id }) {
-                            Label(failure.message, systemImage: "exclamationmark.triangle")
-                                .font(AtlasFont.caption)
-                                .fixedSize(horizontal: false, vertical: true)
+                Group {
+                    if onlyRequestedCopy {
+                        copyDetails(copy)
+                    } else {
+                        Toggle(isOn: Binding(
+                            get: { selected.contains(copy.id) },
+                            set: { isSelected in
+                                if isSelected { selected.insert(copy.id) }
+                                else { selected.remove(copy.id) }
+                            }
+                        )) {
+                            copyDetails(copy)
                         }
+                        .toggleStyle(.checkbox)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .toggleStyle(.checkbox)
                 .padding(.horizontal, AtlasSpace.m)
                 .padding(.vertical, 10)
                 .background(selected.contains(copy.id) ? AtlasColor.fill : AtlasColor.canvas)
@@ -133,6 +130,25 @@ struct RemoveSkillSheet: View {
                 if copy.id != copies.last?.id { AtlasDivider().padding(.horizontal, AtlasSpace.m) }
             }
         }
+    }
+
+    private func copyDetails(_ copy: SkillLocation) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(copyTitle(copy)).font(AtlasFont.label)
+            let path = abbreviatedPath(copy.folder)
+            Text(path)
+                .font(AtlasFont.mono)
+                .foregroundStyle(AtlasColor.muted)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(path)
+            if let failure = failures.first(where: { $0.id == copy.id }) {
+                Label(failure.message, systemImage: "exclamationmark.triangle")
+                    .font(AtlasFont.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func copyTitle(_ copy: SkillLocation) -> String {

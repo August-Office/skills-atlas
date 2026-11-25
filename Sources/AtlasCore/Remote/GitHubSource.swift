@@ -11,8 +11,6 @@ public struct GitHubSource: SkillSource {
     public let client: GitHubClient
     /// Most manifests to download while listing. Skills past this are listed by folder name only.
     public var manifestLimit = 60
-    public static let maxFiles = 1_000
-    public static let maxBytes: Int64 = 32 * 1024 * 1024
 
     public init(reference: GitHubReference, client: GitHubClient) {
         self.reference = reference
@@ -97,9 +95,9 @@ public struct GitHubSource: SkillSource {
         guard blobs.contains(where: { $0.path == "SKILL.md" }) else {
             throw AtlasError("The folder “\(target.path)” has no SKILL.md.")
         }
-        guard blobs.count <= maxFiles else { throw AtlasError("This skill has more than \(maxFiles) files.") }
-        guard blobs.reduce(0, { $0 + ($1.size ?? 0) }) <= maxBytes else {
-            throw AtlasError("This skill is larger than \(ByteCountFormatter.string(fromByteCount: maxBytes, countStyle: .file)).")
+        guard blobs.count <= PackageLimits.maxDownloadFiles else { throw AtlasError("This skill has more than \(PackageLimits.maxDownloadFiles) files.") }
+        guard blobs.reduce(0, { $0 + ($1.size ?? 0) }) <= PackageLimits.maxDownloadBytes else {
+            throw AtlasError("This skill is larger than \(ByteCountFormatter.string(fromByteCount: PackageLimits.maxDownloadBytes, countStyle: .file)).")
         }
 
         let commit = try await client.lastCommit(target, path: target.path)
@@ -115,25 +113,15 @@ public struct GitHubSource: SkillSource {
         let origin = target.webURL(ref: pinned).absoluteString
         return try await StagedPackage.make(provenance: provenance, origin: origin, remote: remote) { folder in
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-            try await withThrowingTaskGroup(of: (GitTree.Entry, Data).self) { group in
-                var next = 0
-                func add() {
-                    let entry = blobs[next]
-                    next += 1
-                    let path = target.path.isEmpty ? entry.path : target.path + "/" + entry.path
-                    group.addTask {
-                        let limit = Int(min(entry.size ?? maxBytes, maxBytes))
-                        return (entry, try await client.raw(target, ref: pinned, path: path, limit: limit))
-                    }
+            try await forEachConcurrently(blobs) { entry in
+                let path = target.path.isEmpty ? entry.path : target.path + "/" + entry.path
+                let limit = Int(min(entry.size ?? PackageLimits.maxDownloadBytes, PackageLimits.maxDownloadBytes))
+                return try await client.raw(target, ref: pinned, path: path, limit: limit)
+            } each: { entry, data in
+                guard GitHash.blob(data) == entry.sha else {
+                    throw AtlasError("“\(entry.path)” changed on GitHub while Atlas was downloading it. Try again.")
                 }
-                while next < min(6, blobs.count) { add() }
-                for try await (entry, data) in group {
-                    guard GitHash.blob(data) == entry.sha else {
-                        throw AtlasError("“\(entry.path)” changed on GitHub while Atlas was downloading it. Try again.")
-                    }
-                    try writeContained(data, path: entry.path, under: folder, executable: entry.mode == "100755")
-                    if next < blobs.count { add() }
-                }
+                try writeContained(data, path: entry.path, under: folder, executable: entry.mode == "100755")
             }
         }
     }

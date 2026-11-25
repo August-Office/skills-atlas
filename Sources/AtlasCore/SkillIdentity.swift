@@ -138,6 +138,14 @@ enum Provenance {
             if repository.hasSuffix(".git") { repository.removeLast(4) }
             return "github.com/" + repository
         }
+        // A website's discovery index (`…/.well-known/agent-skills/index.json#name`): the site published it.
+        if url.path.contains("/.well-known/") { return siteKey(url) }
         return nil
+    }
+
+    /// A website's identity: its host, plus the port when there is one.
+    static func siteKey(_ url: URL) -> String? {
+        guard let host = url.host()?.lowercased() else { return nil }
+        return url.port.map { "\(host):\($0)" } ?? host
     }
 }

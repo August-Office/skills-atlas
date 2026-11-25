@@ -61,8 +61,6 @@ struct PackageAnalysis: Sendable {
     let findings: [Finding]
     let notes: [String]
     let fingerprint: String?
-    let totalBytes: Int64
-    let fileCount: Int
 
     static func analyze(folder: URL, checkFolderName: Bool = true) throws -> PackageAnalysis {
         let inventory = try PackageScanner.inventory(of: folder)
@@ -98,8 +96,7 @@ struct PackageAnalysis: Sendable {
         if !inventory.excluded.isEmpty {
             notes.append("Atlas skipped \(inventory.excluded.count) excluded item\(inventory.excluded.count == 1 ? "" : "s") (.git, .DS_Store, __MACOSX), which it never installs.")
         }
-        return PackageAnalysis(findings: findings.normalized(), notes: notes, fingerprint: inventory.fingerprint,
-                               totalBytes: inventory.totalBytes, fileCount: inventory.files.count)
+        return PackageAnalysis(findings: findings.normalized(), notes: notes, fingerprint: inventory.fingerprint)
     }
 
     func review(folder: URL) -> SecurityReview {

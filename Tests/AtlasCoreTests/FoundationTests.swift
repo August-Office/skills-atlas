@@ -18,7 +18,7 @@ struct FoundationTests {
         try fixture.write("SECRET=1", to: folder.appending(path: ".env"))
         let withHidden = try PackageScanner.inventory(of: folder)
         #expect(withHidden.fingerprint != withReference.fingerprint)
-        #expect(withHidden.hiddenFiles.map(\.path) == [".env"])
+        #expect(withHidden.files.filter(\.isHidden).map(\.path) == [".env"])
 
         try fixture.write("ref: main", to: folder.appending(path: ".git/HEAD"))
         try fixture.write("x", to: folder.appending(path: ".DS_Store"))

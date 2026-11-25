@@ -129,7 +129,6 @@ public struct DirectoryPackage: Sendable {
     public let instructions: SkillInstructions
     /// The skills.sh content hash (same algorithm as the `skills` CLI's `computedHash`), when sent.
     public let hash: String?
-    public var filePaths: [String] { files.map(\.path) }
     /// Downloaded packages hold text files only, so every entry is a regular, non-executable file.
     public var entries: [PackageEntry] {
         files.map { PackageEntry(path: $0.path, kind: .file, size: Int64($0.contents.utf8.count), isExecutable: false, linkTarget: nil) }

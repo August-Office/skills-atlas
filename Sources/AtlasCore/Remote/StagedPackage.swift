@@ -75,6 +75,26 @@ public final class StagedPackage: Sendable {
     }
 }
 
+/// Runs `work` on up to `width` items at once and hands each result to `each` as it arrives, on the
+/// calling task, so `each` can write files without locking. Order isn't kept.
+func forEachConcurrently<Item: Sendable, Output: Sendable>(
+    _ items: [Item], width: Int = 6, _ work: @escaping @Sendable (Item) async throws -> Output,
+    each: (Item, Output) throws -> Void
+) async throws {
+    try await withThrowingTaskGroup(of: (Item, Output).self) { group in
+        var pending = items[...]
+        func addNext() {
+            guard let item = pending.popFirst() else { return }
+            group.addTask { (item, try await work(item)) }
+        }
+        for _ in 0..<width { addNext() }
+        while let (item, output) = try await group.next() {
+            try each(item, output)
+            addNext()
+        }
+    }
+}
+
 /// A new folder only this user can read, under the temporary directory.
 func makePrivateDirectory(prefix: String) throws -> URL {
     let base = FileManager.default.temporaryDirectory.appending(path: "SkillsAtlas", directoryHint: .isDirectory)

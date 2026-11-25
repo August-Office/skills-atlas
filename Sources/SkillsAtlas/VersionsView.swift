@@ -313,6 +313,7 @@ struct SkillVersionsView: View {
         case .git: "Git"
         case .zip: "ZIP Archive"
         case .local: "Folder"
+        case .wellKnown: "Website"
         case .iCloud: "iCloud Drive"
         case .skillsCLI: "Skills CLI"
         }

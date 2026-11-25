@@ -80,24 +80,18 @@ public enum FileWatcher {
 /// through its nearest existing ancestor below the home folder and matches once it appears.
 /// Atlas never watches the home folder itself: it changes constantly, and the library refreshes
 /// when the app becomes active anyway.
-final class EventFilter: @unchecked Sendable {
-    private struct Target {
-        let path: String
-        var missing: Bool
-    }
-
-    private var targets: [Target]
-    private let lock = NSLock()
+struct EventFilter: Sendable {
+    private let targets: [String]
     let watchPaths: [String]
 
     init(targets urls: [URL], home: URL = FileManager.default.homeDirectoryForCurrentUser) {
         let home = canonicalPath(home.path)
-        var targets: [Target] = []
+        var targets: [String] = []
         var watch = Set<String>()
         for path in Set(urls.map { canonicalPath($0.path) }).sorted() {
             var isDirectory: ObjCBool = false
             if FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) {
-                targets.append(Target(path: path, missing: false))
+                targets.append(path)
                 // FSEvents watches folders, so a file is watched through its parent.
                 watch.insert(isDirectory.boolValue ? path : (path as NSString).deletingLastPathComponent)
                 continue
@@ -107,7 +101,7 @@ final class EventFilter: @unchecked Sendable {
                 ancestor = (ancestor as NSString).deletingLastPathComponent
             }
             guard ancestor.hasPrefix(home + "/") else { continue }
-            targets.append(Target(path: path, missing: true))
+            targets.append(path)
             watch.insert(ancestor)
         }
         self.targets = targets
@@ -116,16 +110,13 @@ final class EventFilter: @unchecked Sendable {
     }
 
     func relevant(_ paths: [String]) -> Set<String> {
-        lock.withLock {
-            var hits = Set<String>()
-            for path in paths {
-                for index in targets.indices where path == targets[index].path || path.hasPrefix(targets[index].path + "/") {
-                    targets[index].missing = false
-                    hits.insert(targets[index].path)
-                }
+        var hits = Set<String>()
+        for path in paths {
+            for target in targets where path == target || path.hasPrefix(target + "/") {
+                hits.insert(target)
             }
-            return hits
         }
+        return hits
     }
 }
 

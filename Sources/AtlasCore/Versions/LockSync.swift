@@ -20,21 +20,10 @@ extension Library {
     func syncCLILock(afterUpdating folder: URL, plan: UpdatePlan) -> SkillsCLILockSync {
         guard let target = cliLockTarget(for: folder) else { return .notTracked }
         let reference = plan.status.candidate.reference
-        let commit = plan.staged.provenance.commit
-        var changes: [(String, String?)]
-        switch target.scope {
-        case .global:
-            guard let tree = plan.staged.provenance.tree ?? plan.status.remoteTree else {
-                return .skipped("GitHub didn’t report a folder hash for the new version.")
-            }
-            changes = [("skillFolderHash", tree), ("commit", commit), ("updatedAt", SkillsCLILockWriter.timestamp(Date()))]
-        case .project:
-            guard let hash = try? SkillsCLILock.computedHash(of: folder) else {
-                return .skipped("Atlas couldn’t hash the new files.")
-            }
-            changes = [("computedHash", hash), ("commit", commit)]
-        }
-        return SkillsCLILockWriter.edit(target, changes: changes) { entry in
+        return Self.writeCLILock(target, folder: folder, commit: plan.staged.provenance.commit,
+                                 tree: plan.staged.provenance.tree ?? plan.status.remoteTree,
+                                 noTree: "GitHub didn’t report a folder hash for the new version.",
+                                 noHash: "Atlas couldn’t hash the new files.") { entry in
             Self.cliLockSourceProblem(entry, owner: reference.owner, repo: reference.repo)
         }
     }
@@ -46,21 +35,31 @@ extension Library {
         if let snapshot = version.lock, snapshot.scope == target.scope.rawValue {
             return SkillsCLILockWriter.edit(target, changes: SkillsCLILockWriter.changes(restoring: snapshot, scope: target.scope))
         }
-        let commit = version.receipt?.provenance?.commit
-        var changes: [(String, String?)]
+        return Self.writeCLILock(target, folder: folder, commit: version.receipt?.provenance?.commit,
+                                 tree: try? GitHash.tree(of: version.packageFolder),
+                                 noTree: "Atlas couldn’t work out the folder hash of the restored files.",
+                                 noHash: "Atlas couldn’t hash the restored files.")
+    }
+
+    /// Writes the lock fields for the files now at `folder`: the folder hash and update time in the
+    /// global lock, the file hash in a project lock, and the commit in both. When the hash can't be
+    /// worked out, nothing is written and the matching reason is returned.
+    private static func writeCLILock(
+        _ target: SkillsCLILockTarget, folder: URL, commit: String?, tree: @autoclosure () -> String?,
+        noTree: String, noHash: String, check: (OrderedJSON) -> String? = { _ in nil }
+    ) -> SkillsCLILockSync {
+        let snapshot: SkillsCLILockSnapshot
         switch target.scope {
         case .global:
-            guard let tree = (try? GitHash.tree(of: version.packageFolder)) ?? nil else {
-                return .skipped("Atlas couldn’t work out the folder hash of the restored files.")
-            }
-            changes = [("skillFolderHash", tree), ("commit", commit), ("updatedAt", SkillsCLILockWriter.timestamp(Date()))]
+            guard let tree = tree() else { return .skipped(noTree) }
+            snapshot = SkillsCLILockSnapshot(scope: target.scope.rawValue, name: target.name, skillFolderHash: tree,
+                                             computedHash: nil, commit: commit, updatedAt: SkillsCLILockWriter.timestamp(Date()))
         case .project:
-            guard let hash = try? SkillsCLILock.computedHash(of: folder) else {
-                return .skipped("Atlas couldn’t hash the restored files.")
-            }
-            changes = [("computedHash", hash), ("commit", commit)]
+            guard let hash = try? SkillsCLILock.computedHash(of: folder) else { return .skipped(noHash) }
+            snapshot = SkillsCLILockSnapshot(scope: target.scope.rawValue, name: target.name, skillFolderHash: nil,
+                                             computedHash: hash, commit: commit, updatedAt: nil)
         }
-        return SkillsCLILockWriter.edit(target, changes: changes)
+        return SkillsCLILockWriter.edit(target, changes: SkillsCLILockWriter.changes(restoring: snapshot, scope: target.scope), check: check)
     }
 
     /// Why Atlas shouldn't write the new hashes into `entry`: it has to be a GitHub entry for the

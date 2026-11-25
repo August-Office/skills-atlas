@@ -46,13 +46,12 @@ extension LibraryView {
             switch mode {
             case "typing":
                 var times: [Double] = []
-                for round in 0..<3 {
+                for _ in 0..<3 {
                     for query in ["", "d", "de", "dep", "depl", "deplo", "deploy", "deploy w", "deploy wi", "deploy wid", "deploy widg", "deploy widge",
                                   "deploy widget", "deploy widget 1", "deploy widget 12", "deploy widget 1", "deploy widget", "deploy", "de", "d", ""] {
                         times.append(frame { search = query })
                         await SnapshotCapture.settle(0.02)
                     }
-                    _ = round
                 }
                 summary("typing (per keystroke, 1 frame)", times)
             case "filter":

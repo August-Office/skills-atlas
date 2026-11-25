@@ -55,15 +55,15 @@ struct ProjectStoreTests {
         var pinned = api
         pinned.isPinned = true
         try await fixture.library.updateProject(pinned)
-        try await fixture.library.reorderProjects([docs.id, web.id])
         try await fixture.library.removeProject(api.id)
         await #expect(throws: AtlasError.self) { try await fixture.library.renameProject(web.id, to: "  ") }
 
         let reopened = fixture.reopened()
         let projects = try await reopened.projects()
-        #expect(projects.map(\.name) == ["docs", "Website"])
-        #expect(projects[1].group == "Client" && projects[1].tags == ["ts"])
-        #expect(projects[1].id == web.id && projects[1].addedAt == web.addedAt)
+        #expect(projects.map(\.name) == ["Website", "docs"])
+        #expect(projects[1].id == docs.id)
+        #expect(projects[0].group == "Client" && projects[0].tags == ["ts"])
+        #expect(projects[0].id == web.id && projects[0].addedAt == web.addedAt)
         #expect(FileManager.default.fileExists(atPath: fixture.state.appending(path: "projects.json").path))
     }
 

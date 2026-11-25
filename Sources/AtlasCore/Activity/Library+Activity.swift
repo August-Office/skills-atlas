@@ -35,15 +35,6 @@ extension Library {
         try await activityIndex.clear()
     }
 
-    /// Reads one agent's history and reports it in the older per-agent shape.
-    public func readActivity(source: Agent) async throws -> ActivityReport {
-        guard activityLocation(for: source) != nil else {
-            throw AtlasError("Atlas can’t read activity for \(source.name) yet.")
-        }
-        let snapshot = try await refreshActivity(agents: [source])
-        return ActivityReport(snapshot: snapshot, agent: source)
-    }
-
     func activityLocation(for agent: Agent) -> ActivityLocation? {
         guard let source = discovery.registry.definition(agent.rawValue)?.activity else { return nil }
         let env = discovery.environment

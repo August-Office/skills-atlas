@@ -103,7 +103,7 @@ enum DittoArchive {
         }
         let zip: ZipArchive
         do {
-            let limits = ZipArchive.Limits(archiveBytes: Int(maxArchiveBytes), entries: maxEntries, expandedBytes: maxExtractedBytes)
+            let limits = ArchiveLimits(archiveBytes: Int(maxArchiveBytes), entries: maxEntries, expandedBytes: maxExtractedBytes)
             zip = try ZipArchive(Data(contentsOf: archive, options: .alwaysMapped), limits: limits)
         } catch let error as AtlasError {
             throw AtlasError("\(archive.lastPathComponent) can’t be opened safely. \(error.localizedDescription)")

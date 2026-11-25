@@ -327,7 +327,7 @@ extension LibraryView {
             selectAllSkills()
             await SnapshotCapture.settle(0.8)
             SnapshotCapture.capture("bulk-selection")
-            reviewBulkRemoval(visibleSortedSkills)
+            reviewBulkRemoval(visible.skills)
             await SnapshotCapture.settle(1.2)
             SnapshotCapture.capture("bulk-sheet")
             model.bulkRemoval = nil

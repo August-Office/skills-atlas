@@ -147,7 +147,7 @@ struct LibraryTests {
         ]])
         let package = try DirectoryPackage(data: data, page: page, fallbackName: "directory-skill")
         #expect(package.instructions.body == "Review these instructions.")
-        #expect(package.filePaths == ["SKILL.md", "references/note.md"])
+        #expect(package.entries.map(\.path) == ["SKILL.md", "references/note.md"])
         #expect(try await fixture.library.install(package, agent: .codex, project: nil) == "directory-skill")
         let catalog = await fixture.library.scan()
         let installed = try #require(catalog.skills.first?.locations.first)
@@ -463,15 +463,16 @@ struct LibraryTests {
             """
         try fixture.write(log, to: fixture.home.appending(path: ".claude/projects/project/history.jsonl"))
         try fixture.write(log, to: fixture.home.appending(path: ".claude/projects/project/fork.jsonl"))
-        let report = try await fixture.library.readActivity(source: .claude)
+        let snapshot = try await fixture.library.refreshActivity(agents: [.claude])
         let scan = await fixture.library.scan()
         let skill = try #require(scan.skills.first)
-        let models = report.activity(for: skill)
-        #expect(report.scanned == 2)
-        #expect(models.map(\.model) == ["claude-opus", "claude-sonnet"])
-        #expect(models.map(\.count) == [1, 1])
-        #expect(report.totalCalls == 2)
-        #expect(report.callsByDay.values.sorted() == [1, 1])
+        let summary = snapshot.summary(for: scan.skills)
+        let models = summary.breakdown(by: .model, skill: skill.id)
+        let coverage = try #require(snapshot.coverage[.claude])
+        #expect(coverage.files - coverage.skipped == 2)
+        #expect(models.map(\.id) == ["claude-opus", "claude-sonnet"])
+        #expect(models.map(\.counts.observed) == [1, 1])
+        #expect(summary.daily(skill: skill.id).map(\.counts.observed) == [1, 1])
     }
 
     @Test func readsGeminiCallsWithModelAndIgnoresRewoundOrFailedCalls() async throws {
@@ -488,16 +489,17 @@ struct LibraryTests {
             {"messages":[{"id":"legacy","type":"gemini","timestamp":"2026-04-01T10:00:00Z","model":"gemini-flash","toolCalls":[{"name":"activate_skill","id":"legacy","status":"success","args":{"name":"example"}}]}]}
             """
         try fixture.write(legacy, to: fixture.home.appending(path: ".gemini/tmp/project/chats/session-2.json"))
-        let report = try await fixture.library.readActivity(source: .gemini)
+        let snapshot = try await fixture.library.refreshActivity(agents: [.gemini])
         let scan = await fixture.library.scan()
         let skill = try #require(scan.skills.first)
-        let models = report.activity(for: skill)
-        #expect(report.scanned == 2)
-        #expect(models.map(\.agent) == [.gemini])
-        #expect(models.map(\.model) == ["gemini-flash"])
-        #expect(models.map(\.count) == [2])
-        #expect(report.totalCalls == 2)
-        #expect(Array(report.callsByDay.values) == [2])
+        let summary = snapshot.summary(for: scan.skills)
+        let models = summary.breakdown(by: .model, skill: skill.id)
+        let coverage = try #require(snapshot.coverage[.gemini])
+        #expect(coverage.files - coverage.skipped == 2)
+        #expect(summary.breakdown(by: .agent, skill: skill.id).map(\.id) == [Agent.gemini.rawValue])
+        #expect(models.map(\.id) == ["gemini-flash"])
+        #expect(models.map(\.counts.observed) == [2])
+        #expect(summary.daily(skill: skill.id).map(\.counts.observed) == [2])
     }
 
     struct Fixture {

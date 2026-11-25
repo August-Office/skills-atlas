@@ -29,7 +29,7 @@ struct SkillsAtlasApp: App {
         let _ = QuickFind.shared.openWindow = openWindow
         Window("Skills Atlas", id: "library") {
             LibraryView(model: library)
-                // 95 pt wider than before, matching the wider sidebar, so the list and inspector keep their room.
+                // Room for the sidebar, the list and the inspector side by side.
                 .frame(minWidth: 1015, minHeight: 560)
                 // Started once the window is up: a Sparkle prompt shown during launch kept SwiftUI
                 // from opening the library window at all.
@@ -246,8 +246,6 @@ final class LibraryModel {
         return (counts[.critical] ?? 0) + (counts[.warning] ?? 0)
     }
 
-    var hasCriticalHealthFinding: Bool { (healthReport?.countsBySeverity[.critical] ?? 0) > 0 }
-
     /// Runs one health pass for the current catalog, off the main actor. A newer request cancels
     /// the one waiting or running, so bursts of reloads (file changes, iCloud) cost one pass. The
     /// package results come from the health cache, so an unchanged library is cheap to check again.
@@ -285,9 +283,6 @@ final class LibraryModel {
     func agentState(_ agent: Agent) -> AgentState? {
         agentStatuses.first { $0.definition.agent == agent }?.state
     }
-
-    /// Set when `agents.json` is damaged. Settings shows it and refuses to save over the file.
-    private(set) var agentSettingsProblem: String?
 
     func toggleFavourite(_ id: String) {
         if favourites.contains(id) { favourites.remove(id) } else { favourites.insert(id) }
@@ -329,8 +324,8 @@ final class LibraryModel {
         defer { AtlasPerf.mark("reload total \(ContinuousClock.now - reloadStart)") }
         if !settingsLoaded {
             let settingsStart = ContinuousClock.now
-            agentSettingsProblem = await library.loadAgentSettings()?.localizedDescription
-            if let problem = agentSettingsProblem { notification = problem }
+            // A damaged agents.json leaves only the built-in agents; the alert says why.
+            if let problem = await library.loadAgentSettings() { notification = problem.localizedDescription }
             await loadProjects()
             await loadSavedActivity()
             settingsLoaded = true
@@ -376,8 +371,10 @@ final class LibraryModel {
             } else {
                 AtlasPerf.mark("reload: catalog unchanged, nothing published")
             }
-            if !hasLoaded { AtlasPerf.mark("hasLoaded") }
-            if !hasLoaded { hasLoaded = true }
+            if !hasLoaded {
+                AtlasPerf.mark("hasLoaded")
+                hasLoaded = true
+            }
             if hasLoadedPluginCache != includePluginCache { hasLoadedPluginCache = includePluginCache }
             AtlasPerf.mark("reload: publish \(ContinuousClock.now - publishStart)")
         } while reloadRequested
@@ -604,12 +601,16 @@ final class LibraryModel {
         reviewImport(folder: url)
     }
 
-    func reviewImport(folder: URL) {
+    func reviewImport(folder: URL, reinstalling location: SkillLocation? = nil) {
         Task {
             do {
                 let manifest = try await library.inspect(folder: folder)
                 let inventory = try await library.inventory(folder: folder)
-                importing = ImportRequest(folder: folder, manifest: manifest, inventory: inventory)
+                if let location, inventory.fingerprint != location.fingerprint {
+                    notification = "This copy changed on disk. Refresh the library and try again."
+                    return
+                }
+                importing = ImportRequest(folder: folder, manifest: manifest, inventory: inventory, reinstallLocation: location)
             } catch {
                 notification = error.localizedDescription
             }
@@ -721,10 +722,12 @@ struct ImportRequest: Identifiable {
     var suggestedAgents: [Agent] = []
     /// Starting location: true for personal folders, false for the current project, nil to keep the default.
     var suggestedPersonal: Bool?
+    let reinstallLocation: SkillLocation?
 
-    init(folder: URL, manifest: SkillManifest, inventory: PackageInventory) {
+    init(folder: URL, manifest: SkillManifest, inventory: PackageInventory, reinstallLocation: SkillLocation? = nil) {
         source = .folder(folder)
         self.manifest = manifest
+        self.reinstallLocation = reinstallLocation
         entries = inventory.entries
         excluded = inventory.excluded
         fingerprint = inventory.fingerprint
@@ -739,6 +742,7 @@ struct ImportRequest: Identifiable {
 
     init(staged: StagedPackage) {
         source = .staged(staged)
+        reinstallLocation = nil
         manifest = staged.manifest
         entries = staged.inventory.entries
         excluded = staged.inventory.excluded
@@ -754,6 +758,7 @@ struct ImportRequest: Identifiable {
 
     init(package: DirectoryPackage) {
         source = .directory(package)
+        reinstallLocation = nil
         manifest = package.manifest
         entries = package.entries
         excluded = []

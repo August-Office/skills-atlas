@@ -69,7 +69,7 @@ enum QuickFindSearch {
 final class QuickFindState {
     var query = "" { didSet { if query != oldValue { selection = 0 } } }
     var selection = 0
-    /// Bumped on every show, so the view refocuses the field and replays its entrance.
+    /// Bumped on every show, so the view refocuses the field.
     private(set) var presentation = 0
 
     func reset(query: String) {
@@ -93,8 +93,6 @@ final class QuickFind: NSObject, NSWindowDelegate {
     let state = QuickFindState()
     private var panel: QuickFindPanel?
     private var previousKeyWindow: NSWindow?
-    /// Guards the delayed order-out after the close fade, in case the panel is shown again meanwhile.
-    private var generation = 0
 
     static let width: CGFloat = 640
     /// Room around the card for its shadow: the window is transparent there.
@@ -102,7 +100,7 @@ final class QuickFind: NSObject, NSWindowDelegate {
     /// Tall enough for the field, the full list of results and the hints.
     static let height: CGFloat = 560
 
-    var isShown: Bool { panel?.isVisible == true && panel?.alphaValue ?? 0 > 0 }
+    var isShown: Bool { panel?.isVisible == true }
 
     /// Registers the shortcut. Called once from the app's init.
     func register(model: LibraryModel) {
@@ -123,16 +121,13 @@ final class QuickFind: NSObject, NSWindowDelegate {
 
     func show(query: String = "") {
         guard let model else { return }
-        generation += 1
         state.reset(query: query)
         let panel = self.panel ?? makePanel(model: model)
         self.panel = panel
-        // Also when reopened during the close fade, which has already let go of the previous window.
         if previousKeyWindow == nil, let key = NSApp.keyWindow, key !== panel { previousKeyWindow = key }
         position(panel)
         // No fade: it opens from a keyboard shortcut many times a day, and any animation there
         // reads as lag. Becomes key without activating Atlas, so typing works in another app.
-        panel.alphaValue = 1
         panel.makeKeyAndOrderFront(nil)
     }
 
@@ -140,10 +135,7 @@ final class QuickFind: NSObject, NSWindowDelegate {
     /// false when closing because another window took key status, so that window keeps it.
     func close(restoreFocus: Bool = true) {
         guard let panel, panel.isVisible else { return }
-        generation += 1
-        let current = generation
         // Instant, like opening.
-        _ = current
         panel.orderOut(nil)
         let previous = previousKeyWindow
         previousKeyWindow = nil
@@ -274,8 +266,6 @@ private struct QuickFindView: View {
     @Bindable var state: QuickFindState
     let controller: QuickFind
     @FocusState private var focused: Bool
-    @State private var shown = false
-    @Environment(\.atlasReduceMotion) private var reduceMotion
 
     var body: some View {
         let results = QuickFindSearch.results(model.skills, query: state.query, recent: model.recentlyOpened)
@@ -312,7 +302,7 @@ private struct QuickFindView: View {
         let shape = Capsule()
         return HStack(spacing: AtlasSpace.s) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 15, weight: .medium))
+                .font(AtlasFont.system(.detail, weight: .medium))
                 .foregroundStyle(AtlasColor.muted)
                 .frame(width: 28)
                 .accessibilityHidden(true)
@@ -380,7 +370,7 @@ private struct QuickFindView: View {
             Spacer()
             hint("Choose") { Image(systemName: "arrow.up"); Image(systemName: "arrow.down") }
             hint("Open in Library") { Image(systemName: "return") }
-            hint("Close") { Text("esc").font(AtlasFont.metadata) }
+            hint("Close") { Text("esc").font(AtlasFont.compactLabel) }
         }
         .font(AtlasFont.caption)
         .foregroundStyle(AtlasColor.muted)
@@ -393,7 +383,7 @@ private struct QuickFindView: View {
     private func hint(_ action: String, @ViewBuilder key: () -> some View) -> some View {
         HStack(spacing: 5) {
             HStack(spacing: 1) { key() }
-                .font(.system(size: 9, weight: .semibold))
+                .font(AtlasFont.system(.compact, weight: .semibold))
                 .foregroundStyle(AtlasColor.ink)
                 .padding(.horizontal, 5)
                 .frame(minWidth: 20, minHeight: 18)
@@ -433,7 +423,7 @@ private struct QuickFindRow: View {
             }
             Spacer(minLength: AtlasSpace.s)
             Image(systemName: "return")
-                .font(.system(size: 11, weight: .semibold))
+                .font(AtlasFont.system(.caption, weight: .semibold))
                 .foregroundStyle(AtlasColor.muted)
                 .opacity(selected ? 1 : 0)
                 .accessibilityHidden(true)
@@ -448,19 +438,10 @@ private struct QuickFindRow: View {
     @ViewBuilder
     private func mark(_ author: SkillAuthor?) -> some View {
         if let author {
-            let image: NSImage? = {
-                guard showProfiles, let login = author.login,
-                      case .loaded(_, let image) = AuthorProfiles.shared.entry(for: login) else { return nil }
-                return image
-            }()
+            let image = showProfiles ? author.login.flatMap { AuthorProfiles.shared.loadedAvatar(for: $0) } : nil
             AuthorAvatar(name: author.name, image: image, size: 30)
         } else {
-            Image(systemName: "shippingbox")
-                .font(.system(size: 13))
-                .foregroundStyle(AtlasColor.muted)
-                .frame(width: 30, height: 30)
-                .background(AtlasColor.fill, in: Circle())
-                .accessibilityHidden(true)
+            UncreditedMark()
         }
     }
 }

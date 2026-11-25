@@ -56,9 +56,7 @@ public struct HealthReport: Sendable {
     public let packageCount: Int
     public let cachedPackageCount: Int
 
-    public func items(for skillID: String) -> [HealthItem] { items.filter { $0.skillIDs.contains(skillID) } }
     public func items(of kind: HealthItemKind) -> [HealthItem] { items.filter { $0.kind == kind } }
-    public var countsByKind: [HealthItemKind: Int] { items.reduce(into: [:]) { $0[$1.kind, default: 0] += 1 } }
     public var countsBySeverity: [FindingSeverity: Int] { items.reduce(into: [:]) { $0[$1.severity, default: 0] += 1 } }
 }
 
@@ -67,18 +65,10 @@ public struct HealthReport: Sendable {
 final class HealthCache: @unchecked Sendable {
     private var values: [String: PackageAnalysis] = [:]
     private let lock = NSLock()
-    private(set) var hits = 0
-    private(set) var misses = 0
 
     static func key(fingerprint: String, folderName: String) -> String { fingerprint + "|" + folderName }
 
-    func value(for key: String) -> PackageAnalysis? {
-        lock.withLock {
-            let value = values[key]
-            if value == nil { misses += 1 } else { hits += 1 }
-            return value
-        }
-    }
+    func value(for key: String) -> PackageAnalysis? { lock.withLock { values[key] } }
 
     func store(_ analysis: PackageAnalysis, for key: String) { lock.withLock { values[key] = analysis } }
 

@@ -105,7 +105,7 @@ struct HomeDashboard: View {
             .padding(.top, AtlasSpace.xl)
             .padding(.bottom, AtlasSpace.page)
             .frame(maxWidth: .infinity)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: model.activitySummary == nil)
+            .animation(reduceMotion ? nil : AtlasMotion.easeOut(0.22), value: model.activitySummary == nil)
         }
         .background(AtlasColor.canvas)
         // Results and the source field sit below the fold: bring them up when they're asked for.
@@ -558,7 +558,6 @@ private struct HomeSearchField: View {
     let focusTrigger: Int
     let submit: () -> Void
     @FocusState private var focused: Bool
-    @Environment(\.atlasReduceMotion) private var reduceMotion
 
     private var prompt: String {
         switch scope {
@@ -580,13 +579,13 @@ private struct HomeSearchField: View {
                 .accessibilityLabel(scope == .directory ? "Search Skills.sh" : "Search Library")
             Button(action: submit) {
                 Image(systemName: "arrow.up")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(AtlasFont.system(.body, weight: .semibold))
                     .foregroundStyle(AtlasColor.canvas)
                     .frame(width: 34, height: 34)
                     .background(AtlasColor.ink, in: Circle())
                     .contentShape(Circle())
             }
-            .buttonStyle(SendButtonStyle(reduceMotion: reduceMotion))
+            .buttonStyle(SendButtonStyle())
             .disabled(!canSubmit)
             .opacity(canSubmit ? 1 : 0.25)
             .animation(AtlasMotion.press, value: canSubmit)
@@ -640,11 +639,8 @@ private struct HomeSearchField: View {
     }
 
     private struct SendButtonStyle: ButtonStyle {
-        let reduceMotion: Bool
         func makeBody(configuration: Configuration) -> some View {
-            configuration.label
-                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.95 : 1)
-                .animation(AtlasMotion.press, value: configuration.isPressed)
+            configuration.label.atlasPressScale(configuration.isPressed, to: 0.95)
         }
     }
 }

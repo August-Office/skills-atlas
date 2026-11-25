@@ -22,9 +22,10 @@ struct HealthRealLibraryTests {
         #expect(again.cachedPackageCount == again.packageCount)
 
         print("HEALTH skills=\(catalog.skills.count) packages=\(report.packageCount) cold=\(cold) warm=\(warm)")
-        for (kind, count) in report.countsByKind.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
-            let severities = report.items(of: kind).reduce(into: [FindingSeverity: Int]()) { $0[$1.severity, default: 0] += 1 }
-            print("HEALTH item \(kind.rawValue)=\(count) \(severities.sorted { $0.key < $1.key }.map { "\($0.key.title)=\($0.value)" })")
+        for kind in Set(report.items.map(\.kind)).sorted(by: { $0.rawValue < $1.rawValue }) {
+            let items = report.items(of: kind)
+            let severities = items.reduce(into: [FindingSeverity: Int]()) { $0[$1.severity, default: 0] += 1 }
+            print("HEALTH item \(kind.rawValue)=\(items.count) \(severities.sorted { $0.key < $1.key }.map { "\($0.key.title)=\($0.value)" })")
         }
         // Count each package once.
         var seen: Set<String> = []

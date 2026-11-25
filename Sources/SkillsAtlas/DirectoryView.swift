@@ -72,7 +72,6 @@ final class DirectorySearch {
 
     /// What Home's search does on Skills.sh: a pasted `npx skills add …` goes to Install From a Source,
     /// which reads it without running it; anything else searches. Returns true when it went to sources.
-    @discardableResult
     func submitFromField() -> Bool {
         if SkillsCLICommand.looksLikeCommand(query) {
             let sources = SourceBrowser.shared

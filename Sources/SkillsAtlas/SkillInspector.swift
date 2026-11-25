@@ -186,8 +186,7 @@ struct SkillInspector: View {
     @ViewBuilder
     private var headerIcon: some View {
         if let author = skill.author, showAuthorProfiles, let login = author.login {
-            let image: NSImage? = if case .loaded(_, let avatar) = AuthorProfiles.shared.entry(for: login) { avatar } else { nil }
-            AuthorAvatar(name: author.name, image: image, size: 44)
+            AuthorAvatar(name: author.name, image: AuthorProfiles.shared.loadedAvatar(for: login), size: 44)
                 .task(id: login) { await AuthorProfiles.shared.load(login) }
         } else {
             PackageIcon(size: 44)
@@ -241,12 +240,24 @@ struct SkillInspector: View {
         }
     }
 
+    /// A click slides the pill to the new tab. ⌘1–⌘6 is used constantly, so from the keyboard it
+    /// jumps: an animation there only puts a delay between the key and the result.
+    private func select(_ option: InspectorTab) {
+        guard NSApp.currentEvent?.type == .keyDown else {
+            tab = option
+            return
+        }
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) { tab = option }
+    }
+
     private var tabBar: some View {
         let shape = RoundedRectangle(cornerRadius: 11)
         return HStack(spacing: 4) {
             ForEach(Array(InspectorTab.allCases.enumerated()), id: \.element) { index, option in
                 let selected = tab == option
-                Button { tab = option } label: {
+                Button { select(option) } label: {
                     Text(option.rawValue)
                         .font(AtlasFont.label)
                         .foregroundStyle(selected ? AtlasColor.ink : AtlasColor.muted)
@@ -318,8 +329,7 @@ struct SkillInspector: View {
                 }
                 .help("Agents may behave differently depending on which copy they load")
                 .padding(AtlasSpace.m)
-                .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: AtlasRadius.tile, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: AtlasRadius.tile, style: .continuous).strokeBorder(AtlasColor.border))
+                .atlasCallout()
             }
 
             if let warning = skill.manifest.warning {
@@ -349,7 +359,8 @@ struct SkillInspector: View {
                         addToICloud: { cloudAction = .add(row, $0) },
                         stopSyncing: { cloudAction = .stop(row) },
                         openDirectorySkill: openDirectorySkill,
-                        reviewInstall: { model.reviewImport(folder: row.folder) }
+                        reviewInstall: { model.reviewImport(folder: row.folder) },
+                        reviewReinstall: { model.reviewImport(folder: row.folder, reinstalling: row) }
                     )
                     if row.id != skill.locations.last?.id { AtlasDivider().padding(.vertical, AtlasSpace.xs) }
                 }
@@ -361,17 +372,17 @@ struct SkillInspector: View {
 
             // Only when there's something to show: a cached plugin copy often has no dates and no source.
             if Self.hasDates(location) {
-            DetailGroup(title: "Skill Dates") {
-                if skill.locations.count > 1 {
-                    Picker("Dates for", selection: Binding(get: { location.id }, set: { locationID = $0 })) {
-                        ForEach(skill.locations) { row in
-                            Text(InstructionView.shortPath(row)).tag(row.id)
+                DetailGroup(title: "Skill Dates") {
+                    if skill.locations.count > 1 {
+                        Picker("Dates for", selection: Binding(get: { location.id }, set: { locationID = $0 })) {
+                            ForEach(skill.locations) { row in
+                                Text(InstructionView.shortPath(row)).tag(row.id)
+                            }
                         }
                     }
+                    SkillDateDetails(location: location, library: model.library, project: model.project)
+                        .id(location.id)
                 }
-                SkillDateDetails(location: location, library: model.library, project: model.project)
-                    .id(location.id)
-            }
             }
 
             if !skill.manifest.metadata.isEmpty {
@@ -468,8 +479,9 @@ private struct LocationRow: View {
     let stopSyncing: () -> Void
     let openDirectorySkill: (DirectorySkill) -> Void
     let reviewInstall: () -> Void
+    let reviewReinstall: () -> Void
 
-    private var primaryPath: String { (location.folder.path as NSString).abbreviatingWithTildeInPath }
+    private var primaryPath: String { abbreviatedPath(location.folder) }
 
     private var scopeLabel: String {
         let scope = if location.isICloudManaged {
@@ -565,26 +577,30 @@ private struct LocationRow: View {
     }
 
     private func reinstallAdvice(_ recommendation: DirectInstallRecommendation) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let canReinstall = recommendation == .unrecorded && location.canReinstallInPlace
+        return VStack(alignment: .leading, spacing: 4) {
             Label("Reinstall Recommended", systemImage: "arrow.down.circle")
                 .font(AtlasFont.label)
-            Text(recommendation.reinstallMessage)
+            Text(canReinstall ? "Atlas found this folder without an install record. Reinstall these files to manage this copy in Atlas." : recommendation.reinstallMessage)
                 .font(AtlasFont.caption)
                 .foregroundStyle(AtlasColor.muted)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: AtlasSpace.s) {
+                if canReinstall {
+                    Button("Reinstall…", action: reviewReinstall)
+                        .help("Review the local files and reinstall in this folder")
+                } else if location.fingerprint != nil, location.manifest.warning == nil {
+                    Button("Install Copy…", action: reviewInstall)
+                        .help("Review this copy and choose an install destination")
+                }
                 if let source = location.directorySkill {
                     Button("Open Original Source") { openDirectorySkill(source) }
                 } else if let origin = location.origin, GitHubReference(origin) != nil,
                           let url = URL(string: origin), url.scheme == "https" {
                     Link("Open Original Source", destination: url)
                 }
-                if location.fingerprint != nil, location.manifest.warning == nil {
-                    Button("Install Copy…", action: reviewInstall)
-                        .help("Review this copy and choose an install destination")
-                }
             }
-            .buttonStyle(.link)
+            .buttonStyle(AtlasButtonStyle())
             .font(AtlasFont.caption)
         }
     }
@@ -885,7 +901,7 @@ struct InstructionView: View {
         let parts = location.folder.pathComponents
         let tail = parts.suffix(3).joined(separator: "/")
         switch location.scope {
-        case .personal: return (location.folder.path as NSString).abbreviatingWithTildeInPath
+        case .personal: return abbreviatedPath(location.folder)
         case .project: return "Project · \(tail)"
         default: return "Cache · \(tail)"
         }

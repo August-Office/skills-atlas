@@ -35,10 +35,6 @@ enum ExternalEditor {
             NSWorkspace.shared.open(url)
         }
     }
-
-    static var name: String? {
-        UserDefaults.standard.string(forKey: key).map { FileManager.default.displayName(atPath: $0) }
-    }
 }
 
 private struct GeneralSettings: View {
@@ -358,12 +354,12 @@ private struct AgentStatusRow: View {
                             .background(AtlasColor.fill, in: RoundedRectangle(cornerRadius: 4))
                     }
                 }
-                Text((status.personalInstall.path as NSString).abbreviatingWithTildeInPath)
+                Text(abbreviatedPath(status.personalInstall))
                     .font(AtlasFont.mono).foregroundStyle(AtlasColor.muted)
                     .copyable(status.personalInstall.path)
             }
             Spacer()
-            Text(state).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+            Text(status.state.title).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
             if let url = status.definition.documentation {
                 Link(destination: url) { Image(systemName: "book") }
                     .help("Open \(status.definition.name)’s skills documentation")
@@ -371,8 +367,6 @@ private struct AgentStatusRow: View {
         }
         .accessibilityElement(children: .combine)
     }
-
-    private var state: String { status.state.title }
 }
 
 /// Asks which agent reads a folder the person just chose, or whether it belongs to a new custom agent.
@@ -403,7 +397,7 @@ private struct AddFolderSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AtlasSpace.l) {
             Text("Add Skill Folder").font(AtlasFont.section)
-            Text((folder.path as NSString).abbreviatingWithTildeInPath)
+            Text(abbreviatedPath(folder))
                 .font(AtlasFont.mono).foregroundStyle(AtlasColor.muted)
                 .lineLimit(2).truncationMode(.middle)
             Picker("Read By", selection: $selection) {

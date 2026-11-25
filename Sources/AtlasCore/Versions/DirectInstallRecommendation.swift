@@ -14,7 +14,49 @@ public struct SkillInstallationDetails: Sendable {
     public let recommendation: DirectInstallRecommendation?
 }
 
+extension SkillLocation {
+    public var canReinstallInPlace: Bool {
+        (scope == .personal || scope == .project) && removalKind == .folder && !linked
+            && !isICloudCopy && !isICloudManaged && !hasUncomparedContents
+            && fingerprint != nil && manifest.warning == nil && isInstallableSkillName(manifest.name)
+    }
+}
+
 extension Library {
+    /// Makes a direct install from the reviewed local package while keeping its folder and a backup.
+    public func reinstall(_ location: SkillLocation, reviewedFingerprint: String) throws {
+        guard location.canReinstallInPlace, let removal = location.removal else {
+            throw AtlasError("Choose a regular local copy to reinstall in place.")
+        }
+        let target = try replaceableFolder(location)
+        guard removableItem(at: target) == removal else {
+            throw AtlasError("This copy changed on disk. Refresh the library and try again.")
+        }
+        let inventory = try PackageScanner.inventory(of: target)
+        guard inventory.fingerprint == reviewedFingerprint, location.fingerprint == reviewedFingerprint else {
+            throw AtlasError("This copy changed after you reviewed it. Review it again before reinstalling.")
+        }
+        try inventory.validateReplacementTarget()
+
+        var history = try loadHistory()
+        guard history.iCloud?.values.contains(where: { $0.path == target.path && $0.removedLocally != true }) != true else {
+            throw AtlasError("This copy now syncs through iCloud. Install a separate copy instead.")
+        }
+        let previous = history.locations[location.id]
+        let receipt = receipt(for: location, history: history)
+        let backup = try backups.save(target, name: location.manifest.name, fingerprint: reviewedFingerprint,
+                                      reason: .overwrite, pinned: false, receipt: receipt,
+                                      version: location.manifest.version, lock: cliLockSnapshot(for: target))
+        let now = Date()
+        let installation = Installation(date: now, source: receipt?.source ?? location.origin ?? target.path,
+                                        fingerprint: reviewedFingerprint, provenance: receipt?.provenance,
+                                        installer: .atlas)
+        try replacePackage(at: target, with: target, expectedNew: reviewedFingerprint, expectedOld: reviewedFingerprint,
+                           installation: installation, firstSeen: previous?.firstSeen ?? now, history: &history,
+                           expectedOldIdentity: removal.identity)
+        backups.prune(.standard, keeping: [backup.id])
+    }
+
     /// Uses install records and managed locations, never the readers of a personal folder, to attribute an installation.
     public func installationDetails(
         for locations: [SkillLocation], project: URL? = nil

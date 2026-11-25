@@ -162,7 +162,7 @@ struct FileDiffView: View {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             let starts = file.hunks.reduce(into: [0]) { $0.append($0.last! + $1.lines.count) }
                             ForEach(Array(file.hunks.enumerated()), id: \.offset) { index, hunk in
-                                hunkHeader(hunk, first: index == 0)
+                                hunkHeader(hunk)
                                 ForEach(Array(hunk.lines.enumerated()), id: \.offset) { offset, line in
                                     lineView(line, coloured: colouredLine(starts[index] + offset, line))
                                 }
@@ -198,15 +198,12 @@ struct FileDiffView: View {
 
     private func legend(_ marker: String, _ label: String, tint: Color) -> some View {
         HStack(spacing: 5) {
-            Text(marker)
-                .font(AtlasFont.code)
-                .frame(width: 16, height: 16)
-                .background(tint.opacity(0.16), in: RoundedRectangle(cornerRadius: 4))
+            DiffLegendMarker(marker: marker, tint: tint)
             Text(label).lineLimit(1)
         }
     }
 
-    private func hunkHeader(_ hunk: DiffHunk, first: Bool) -> some View {
+    private func hunkHeader(_ hunk: DiffHunk) -> some View {
         let end = hunk.newStart + max(hunk.newCount - 1, 0)
         let text = hunk.newCount == 0 ? "Removed near line \(hunk.newStart)"
             : (hunk.newStart == end ? "Line \(hunk.newStart)" : "Lines \(hunk.newStart)–\(end)")
@@ -254,6 +251,19 @@ struct FileDiffView: View {
         .padding(.horizontal, AtlasSpace.s)
         .padding(.vertical, 1)
         .background(tint.map { $0.opacity(0.12) } ?? .clear)
+    }
+}
+
+/// The tinted − or + square that names a side in a diff legend.
+struct DiffLegendMarker: View {
+    let marker: String
+    let tint: Color
+
+    var body: some View {
+        Text(marker)
+            .font(AtlasFont.code)
+            .frame(width: 16, height: 16)
+            .background(tint.opacity(0.16), in: RoundedRectangle(cornerRadius: 4))
     }
 }
 

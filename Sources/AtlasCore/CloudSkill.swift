@@ -135,9 +135,7 @@ struct CloudSkill {
         guard manifest.name == key.name, manifest.warning == nil else {
             throw AtlasError("The iCloud skill filename must match a valid name and description in SKILL.md.")
         }
-        if key.agent == .claude && ["synced", "anthropic-skills"].contains(key.name) {
-            throw AtlasError("Claude Code reserves the name “\(key.name)”.")
-        }
+        try checkNameNotReserved(key.name, for: key.agent)
         return manifest
     }
 

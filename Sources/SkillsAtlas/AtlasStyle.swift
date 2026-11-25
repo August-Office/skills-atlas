@@ -15,30 +15,55 @@ var devResources: Bundle {
 }
 
 enum AtlasFont {
-    static let body = sans(13)
-    static let detail = sans(14)
-    static let caption = sans(12, relativeTo: .caption)
-    static let label = sans(13, weight: .medium)
-    /// Medium, not semibold: lists stack dozens of titles, and ink against muted captions already
-    /// carries the hierarchy. Semibold is kept for section and page headings.
-    static let rowTitle = sans(13, weight: .medium)
-    static let section = sans(14, weight: .semibold, relativeTo: .headline)
-    static let heading = sans(22, weight: .semibold, relativeTo: .title2)
-    /// Totals in stat tiles.
-    static let stat = sans(28, weight: .semibold, relativeTo: .title)
-    static let title = sans(27, weight: .semibold, relativeTo: .title)
-    /// Source, Markdown and diffs: the only places where a fixed-width face earns its keep.
-    static let code = monoFace(13, relativeTo: .body)
-    /// File paths, identifiers, hashes and `file:line` references.
-    static let mono = monoFace(12, relativeTo: .caption)
-    /// Counts, dates, sizes and badges: plain Geist reads faster than mono at this size.
-    static let metadata = sans(12, relativeTo: .caption)
+    enum Size: CGFloat {
+        case compact = 10
+        case caption = 12
+        case body = 13
+        case detail = 14
+        case heading = 22
+        case display = 28
 
-    private enum Weight: String {
+        var textStyle: Font.TextStyle {
+            switch self {
+            case .compact: .caption2
+            case .caption: .caption
+            case .body, .detail: .body
+            case .heading: .title2
+            case .display: .title
+            }
+        }
+    }
+
+    enum Weight: String {
         case regular = "Regular"
         case medium = "Medium"
         case semibold = "SemiBold"
+
+        var system: Font.Weight {
+            switch self {
+            case .regular: .regular
+            case .medium: .medium
+            case .semibold: .semibold
+            }
+        }
     }
+
+    static let compactLabel = sans(.compact, weight: .medium)
+    static let caption = sans(.caption)
+    static let body = sans(.body)
+    static let detail = sans(.detail)
+    static let label = sans(.body, weight: .medium)
+    static let rowTitle = label
+    static let section = sans(.detail, weight: .semibold)
+    static let heading = sans(.heading, weight: .semibold)
+    static let title = sans(.display, weight: .semibold)
+    static let stat = title
+    /// Source, Markdown and diffs: the only places where a fixed-width face earns its keep.
+    static let code = monoFace(.body)
+    /// File paths, identifiers, hashes and `file:line` references.
+    static let mono = monoFace(.caption)
+    /// Counts, dates, sizes and badges: plain Geist reads faster than mono at this size.
+    static let metadata = caption
 
     private static let registered: Void = {
         let folder = Bundle.main.url(forResource: "Fonts", withExtension: nil)
@@ -51,14 +76,18 @@ enum AtlasFont {
         }
     }()
 
-    private static func sans(_ size: CGFloat, weight: Weight = .regular, relativeTo style: Font.TextStyle = .body) -> Font {
+    static func sans(_ size: Size, weight: Weight = .regular) -> Font {
         _ = registered
-        return .custom("Geist-\(weight.rawValue)", size: size, relativeTo: style)
+        return .custom("Geist-\(weight.rawValue)", size: size.rawValue, relativeTo: size.textStyle)
     }
 
-    private static func monoFace(_ size: CGFloat, relativeTo style: Font.TextStyle) -> Font {
+    static func system(_ size: Size, weight: Weight = .regular) -> Font {
+        .system(size: size.rawValue, weight: weight.system)
+    }
+
+    private static func monoFace(_ size: Size) -> Font {
         _ = registered
-        return .custom("GeistMono-Regular", size: size, relativeTo: style)
+        return .custom("GeistMono-Regular", size: size.rawValue, relativeTo: size.textStyle)
     }
 }
 
@@ -111,12 +140,12 @@ enum AtlasRadius {
     static let row: CGFloat = 8
 }
 
-/// SF Symbol sizes that aren't tied to a text style. One chevron weight across the app.
+/// SF Symbols on the same scale as the surrounding interface.
 enum AtlasIcon {
     /// Disclosure and section chevrons.
-    static let disclosure = Font.system(size: 10, weight: .semibold)
+    static let disclosure = AtlasFont.system(.compact, weight: .semibold)
     /// Trailing "go to" chevrons on navigable rows.
-    static let chevron = Font.system(size: 11, weight: .semibold)
+    static let chevron = AtlasFont.system(.compact, weight: .semibold)
 }
 
 /// Hover fades in quickly and out slowly, like the system's own list highlight.
@@ -129,6 +158,8 @@ enum AtlasMotion {
     /// Moving selection indicators: fast, no overshoot. Fires on every click, so it stays short.
     static let selection = Animation.spring(duration: 0.2, bounce: 0)
     static let reducedSelection = Animation.easeOut(duration: 0.12)
+    /// Expanding and collapsing a section. No bounce: an overshoot on a height change reads as a wobble.
+    static let disclosure = Animation.spring(duration: 0.2, bounce: 0)
 }
 
 enum AtlasColor {
@@ -198,6 +229,14 @@ struct AtlasCard<Content: View>: View {
             .background(fill, in: shape)
             .clipShape(shape)
             .overlay(shape.strokeBorder(AtlasColor.border).allowsHitTesting(false))
+    }
+}
+
+extension View {
+    /// A callout box: the inset fill with a border, on the tile radius.
+    func atlasCallout() -> some View {
+        let shape = RoundedRectangle(cornerRadius: AtlasRadius.tile, style: .continuous)
+        return background(AtlasColor.inset, in: shape).overlay(shape.strokeBorder(AtlasColor.border))
     }
 }
 
@@ -293,6 +332,24 @@ struct AtlasSearchField: View {
     }
 }
 
+extension View {
+    /// The press every Atlas button shares: a slight shrink while held. Scoped to the scale, so the
+    /// rest of the label doesn't animate with it. Off with Reduce Motion.
+    func atlasPressScale(_ pressed: Bool, to scale: CGFloat) -> some View {
+        modifier(PressScale(pressed: pressed, scale: scale))
+    }
+}
+
+private struct PressScale: ViewModifier {
+    @Environment(\.atlasReduceMotion) private var reduceMotion
+    let pressed: Bool
+    let scale: CGFloat
+
+    func body(content: Content) -> some View {
+        content.animation(reduceMotion ? nil : AtlasMotion.press) { $0.scaleEffect(pressed ? scale : 1) }
+    }
+}
+
 struct AtlasButtonStyle: ButtonStyle {
     var prominent = false
 
@@ -303,7 +360,6 @@ struct AtlasButtonStyle: ButtonStyle {
     private struct Control: View {
         @Environment(\.isEnabled) private var enabled
         @Environment(\.isFocused) private var focused
-        @Environment(\.atlasReduceMotion) private var reduceMotion
         @State private var hovered = false
         let label: ButtonStyle.Configuration.Label
         let pressed: Bool
@@ -325,9 +381,7 @@ struct AtlasButtonStyle: ButtonStyle {
                     shape.fill(fill).animation(AtlasMotion.hover(hovered), value: hovered)
                 }
                 .overlay(shape.strokeBorder(focused ? AtlasColor.focus : (prominent ? .clear : AtlasColor.border)))
-                .animation(reduceMotion ? nil : AtlasMotion.press) { button in
-                    button.scaleEffect(isPressed ? 0.97 : 1)
-                }
+                .atlasPressScale(isPressed, to: 0.97)
                 .opacity(enabled ? 1 : 0.48)
                 .contentShape(shape)
                 .onHover { hovered = $0 }

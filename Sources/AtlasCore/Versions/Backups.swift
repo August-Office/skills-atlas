@@ -161,8 +161,7 @@ struct BackupStore {
 
     /// Keeps the newest `maxVersionsPerSkill` unpinned backups of each skill, then removes the oldest
     /// unpinned backups anywhere until the total fits `maxTotalBytes`. `keeping` is never removed.
-    @discardableResult
-    func prune(_ policy: BackupPolicy, keeping: Set<String> = []) -> [BackupVersion] {
+    func prune(_ policy: BackupPolicy, keeping: Set<String> = []) {
         var removed: [BackupVersion] = []
         var all = allVersions()
         for (_, versions) in Dictionary(grouping: all, by: \.skillName) {
@@ -179,7 +178,6 @@ struct BackupStore {
             total -= version.totalBytes
         }
         for version in removed { try? FileManager.default.removeItem(at: version.folder) }
-        return removed
     }
 
     static let encoder: JSONEncoder = {
@@ -215,8 +213,6 @@ extension Library {
         backups.versions(for: location.manifest.name)
     }
 
-    public func allBackups() -> [BackupVersion] { backups.allVersions() }
-
     /// Backs up a copy on request.
     @discardableResult
     public func backUp(_ location: SkillLocation, pinned: Bool = false, policy: BackupPolicy = .standard) throws -> BackupVersion {
@@ -232,13 +228,8 @@ extension Library {
 
     /// Restores `version` into `location`'s folder. The current package is backed up first, so a
     /// rollback can itself be undone. The swap is atomic: on any failure the current folder stays.
-    @discardableResult
-    public func rollback(location: SkillLocation, to version: BackupVersion, policy: BackupPolicy = .standard) throws -> BackupVersion? {
-        try rollbackReportingLock(location: location, to: version, policy: policy).backup
-    }
-
-    /// Like `rollback`, and also says what happened to the `skills` CLI lock entry. A lock that can't
-    /// be updated never fails the restore; `lock` explains why it was left alone.
+    /// A `skills` CLI lock entry that can't be updated never fails the restore; `lock` says why it
+    /// was left alone.
     @discardableResult
     public func rollbackReportingLock(
         location: SkillLocation, to version: BackupVersion, policy: BackupPolicy = .standard
@@ -298,7 +289,7 @@ extension Library {
     /// original folder and history are left as they were.
     func replacePackage(
         at target: URL, with source: URL, expectedNew: String, expectedOld: String?,
-        installation: Installation, firstSeen: Date, history: inout History
+        installation: Installation, firstSeen: Date, history: inout History, expectedOldIdentity: FileIdentity? = nil
     ) throws {
         let manager = FileManager.default
         let parent = target.deletingLastPathComponent()
@@ -334,7 +325,8 @@ extension Library {
         if let expectedOld {
             // `staging` now holds what was at `target`. Make sure it's what Atlas backed up.
             guard let replaced = try? PackageScanner.inventory(of: staging),
-                  replaced.fingerprint == expectedOld, !replaced.hasUnrestorableContents else {
+                  replaced.fingerprint == expectedOld, !replaced.hasUnrestorableContents,
+                  expectedOldIdentity == nil || FileIdentity(staging) == expectedOldIdentity else {
                 if renamex_np(staging.path, target.path, UInt32(RENAME_SWAP)) != 0 {
                     cleanUp = false
                     restoreHistory()

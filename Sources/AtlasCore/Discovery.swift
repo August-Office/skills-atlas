@@ -94,12 +94,8 @@ struct Discovery {
     func commandExists(_ name: String) -> Bool {
         commandSearchPath.contains { folder in
             let file = folder.appending(path: name).path
-            return FileManager.default.isExecutableFile(atPath: file) && !isDirectory(URL(fileURLWithPath: file))
+            return FileManager.default.isExecutableFile(atPath: file) && !isFolder(URL(fileURLWithPath: file))
         }
-    }
-
-    private func isDirectory(_ url: URL) -> Bool {
-        (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
     }
 
     /// One root per physical folder, with every agent that reads it and how deep each one looks.
@@ -209,15 +205,7 @@ struct Discovery {
     }
 
     private func directoryOrigins(lock: URL, root: URL) -> [String: String] {
-        let limit = 2 * 1024 * 1024
-        guard let values = try? lock.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
-              values.isRegularFile == true, values.isSymbolicLink == false,
-              let handle = try? FileHandle(forReadingFrom: lock)
-        else { return [:] }
-        defer { try? handle.close() }
-        guard let length = try? handle.seekToEnd(), length <= limit,
-              (try? handle.seek(toOffset: 0)) != nil,
-              let data = try? handle.read(upToCount: limit + 1), data.count <= limit,
+        guard let data = readSmallFile(lock, limit: 2 * 1024 * 1024),
               let receipt = try? JSONDecoder().decode(DirectoryLock.self, from: data)
         else { return [:] }
         let root = root.resolvingSymlinksInPath().standardizedFileURL
@@ -331,9 +319,7 @@ struct Discovery {
         let scopes = project.map { [$0.path, $0.resolvingSymlinksInPath().path] } ?? [geminiHome.deletingLastPathComponent().path]
 
         return children(folder).compactMap { directory -> SkillRoot? in
-            guard !directory.lastPathComponent.hasSuffix(".lock"),
-                  (try? directory.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-            else { return nil }
+            guard !directory.lastPathComponent.hasSuffix(".lock"), isFolder(directory) else { return nil }
             var location = directory
             if let data = readSmallFile(directory.appending(path: ".gemini-extension-install.json"), limit: 1 << 20),
                let metadata = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
@@ -408,6 +394,11 @@ func readConfigFile(_ url: URL, limit: Int) -> Data? {
 func exists(_ url: URL) -> Bool {
     var info = stat()
     return lstat(url.path, &info) == 0
+}
+
+/// Whether a folder is at `url`.
+func isFolder(_ url: URL) -> Bool {
+    (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
 }
 
 /// The `st_mode` of the item at `url` without following a final link, or nil when it's missing.

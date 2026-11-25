@@ -168,7 +168,8 @@ actor ActivityIndex {
             }
             let key = url.path
             let previous = cursors[key]
-            if let previous, previous.size == signature.size, // Saved dates go through seconds-since-1970 and can lose the last bit, so allow a microsecond.
+            // Saved dates go through seconds-since-1970 and can lose the last bit, so allow a microsecond.
+            if let previous, previous.size == signature.size,
                abs(previous.modified.timeIntervalSince(signature.modified)) < 0.000_001,
                previous.inode == signature.inode {
                 continue

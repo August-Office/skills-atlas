@@ -213,7 +213,7 @@ struct RevealButton: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(AtlasColor.muted)
-        .help("Reveal \((url.path as NSString).abbreviatingWithTildeInPath) in Finder")
+        .help("Reveal \(abbreviatedPath(url)) in Finder")
         .accessibilityLabel("Reveal in Finder")
     }
 }
@@ -246,13 +246,7 @@ struct NoFindingsView: View {
                 // Reference, folded like Health's: the same remembered choice opens both.
                 DisclosureGroup("What These \(SecurityCheck.all.count) Checks Cover", isExpanded: $showChecks) {
                     VStack(alignment: .leading, spacing: 10) {
-                        ForEach(SecurityCheck.all) { check in
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(check.id.title).font(AtlasFont.label)
-                                Text(check.summary).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
+                        ForEach(SecurityCheck.all) { SecurityCheckRow(check: $0) }
                     }
                     .padding(.top, AtlasSpace.s)
                 }
@@ -260,6 +254,19 @@ struct NoFindingsView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// One security check by name, with what it looks for.
+struct SecurityCheckRow: View {
+    let check: SecurityCheck
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(check.id.title).font(AtlasFont.label)
+            Text(check.summary).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 

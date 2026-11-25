@@ -28,7 +28,7 @@ struct SkillEditorView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Edit \(request.location.manifest.name)").font(AtlasFont.section)
-                    Text((document.file.path as NSString).abbreviatingWithTildeInPath)
+                    Text(abbreviatedPath(document.file))
                         .font(AtlasFont.mono).foregroundStyle(AtlasColor.muted)
                 }
                 Spacer()

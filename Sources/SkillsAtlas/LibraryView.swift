@@ -164,29 +164,29 @@ struct LibraryView: View {
 
     @ViewBuilder
     private func detail(_ visible: VisibleSkills) -> some View {
-            let skills = visible.skills
-            switch currentFilter {
-            case .home:
-                HomeDashboard(model: model, search: directorySearch, request: $homeRequest,
-                              browseLibrary: { openLibrary() },
-                              openSkill: { openLibrary(skillID: $0) },
-                              searchLibrary: { query in
-                                  openLibrary()
-                                  search = query
-                              },
-                              openICloud: { showICloud = true })
-            case .activity:
-                ActivityView(model: model, openSkill: { openLibrary(skillID: $0) })
-            case .updates:
-                UpdatesView(model: model, openSkill: { openLibrary(skillID: $0) })
-            case .health:
-                HealthView(model: model, openSkill: { openLibrary(skillID: $0, tab: $1, locationID: $2) },
-                           openUpdates: { filter = .updates })
-            default:
-                if skills.isEmpty && !model.loading {
-                    // Nothing to choose, so no inspector beside it: the empty state takes the page.
-                    libraryList(skills)
-                } else {
+        let skills = visible.skills
+        switch currentFilter {
+        case .home:
+            HomeDashboard(model: model, search: directorySearch, request: $homeRequest,
+                          browseLibrary: { openLibrary() },
+                          openSkill: { openLibrary(skillID: $0) },
+                          searchLibrary: { query in
+                              openLibrary()
+                              search = query
+                          },
+                          openICloud: { showICloud = true })
+        case .activity:
+            ActivityView(model: model, openSkill: { openLibrary(skillID: $0) })
+        case .updates:
+            UpdatesView(model: model, openSkill: { openLibrary(skillID: $0) })
+        case .health:
+            HealthView(model: model, openSkill: { openLibrary(skillID: $0, tab: $1, locationID: $2) },
+                       openUpdates: { filter = .updates })
+        default:
+            if skills.isEmpty && !model.loading {
+                // Nothing to choose, so no inspector beside it: the empty state takes the page.
+                libraryList(skills)
+            } else {
                 // An HStack with a computed list width, not HSplitView: when the window shrank, the
                 // split view kept the list at its width and pushed the inspector and sidebar off-screen.
                 HStack(spacing: 0) {
@@ -206,8 +206,8 @@ struct LibraryView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { detailWidth = $0 }
-                }
             }
+        }
     }
 
     private static let panelShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -310,16 +310,13 @@ struct LibraryView: View {
         return model.iCloudEnabled ? "checkmark.icloud" : "icloud"
     }
 
-
     private var currentAgent: Agent? {
         if case .agent(let agent) = currentFilter { agent } else { nil }
     }
 
-    var visibleSortedSkills: [Skill] { visible.skills }
-
     func selectAllSkills() {
         guard currentFilter.showsSkills else { return }
-        let ids = visibleSortedSkills.map(\.id)
+        let ids = visible.skills.map(\.id)
         if ids.count > 1 { model.multiSelection = Set(ids) } else { model.selectedSkillID = ids.first }
     }
 
@@ -341,7 +338,6 @@ struct LibraryView: View {
             }
         }
     }
-
 
     private var listTitle: some View {
         Text(title(for: currentFilter)).atlasHeading()
@@ -395,12 +391,12 @@ struct LibraryView: View {
                     .fixedSize()
                     .help("Sort skills")
                 }
-                    .onAppear {
-                        if focusSearchOnOpen {
-                            searchFocused = true
-                            focusSearchOnOpen = false
-                        }
+                .onAppear {
+                    if focusSearchOnOpen {
+                        searchFocused = true
+                        focusSearchOnOpen = false
                     }
+                }
             }
             .padding(AtlasSpace.l)
 

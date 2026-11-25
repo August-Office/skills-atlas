@@ -74,7 +74,7 @@ extension LibraryView {
         .focusEffectDisabled()
         // Click an agent, press ⌘A, then Delete: the list doesn't need focus first.
         .onCommand(#selector(NSResponder.selectAll(_:))) { selectAllSkills() }
-        .onDeleteCommand { reviewBulkRemoval(visibleSortedSkills) }
+        .onDeleteCommand { reviewBulkRemoval(visible.skills) }
         .onMoveCommand { direction in
             let projects = model.projects.filter { $0.availability.isAvailable }.map { LibraryFilter.project($0.id) }
             let rows = Self.mainFilters + (showLibraryTools ? Self.toolFilters : [])
@@ -131,7 +131,7 @@ extension LibraryView {
             ForEach(status.availability.recoveryActions, id: \.self) { action in
                 switch action {
                 case .useMovedLocation(let url):
-                    Button("Use \((url.path as NSString).abbreviatingWithTildeInPath)") { Task { await model.recover(status, action) } }
+                    Button("Use \(abbreviatedPath(url))") { Task { await model.recover(status, action) } }
                 case .locate:
                     Button("Locate Folder…") { Task { await model.recover(status, action) } }
                 case .connectVolume, .remove:
@@ -153,7 +153,7 @@ extension LibraryView {
     private func sectionHeading(_ title: String, isExpanded: Binding<Bool>, count: Int? = nil,
                                 countTint: Color? = nil) -> some View {
         Button {
-            withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { isExpanded.wrappedValue.toggle() }
+            withAnimation(reduceMotion ? nil : AtlasMotion.disclosure) { isExpanded.wrappedValue.toggle() }
         } label: {
             HStack(spacing: 4) {
                 Text(title)
@@ -210,7 +210,7 @@ extension LibraryView {
 
     private func sidebarCount(for filter: LibraryFilter) -> Int? {
         if filter == .updates { return model.outdatedSkillIDs.isEmpty ? nil : model.outdatedSkillIDs.count }
-        // Critical and high findings only. Nothing shows when the library is clean.
+        // Critical and warning findings only. Nothing shows when the library is clean.
         if filter == .health { return model.healthAttentionCount > 0 ? model.healthAttentionCount : nil }
         guard filter.showsSkills, model.hasLoaded else { return nil }
         if case .agent(let agent) = filter { return model.skillCountsByAgent[agent, default: 0] }

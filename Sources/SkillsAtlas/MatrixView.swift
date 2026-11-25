@@ -39,8 +39,9 @@ struct AvailabilityMatrixView: View {
             AtlasDivider()
             HStack {
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
-                .buttonStyle(AtlasButtonStyle(prominent: true))
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(AtlasButtonStyle(prominent: true))
             }
             .buttonStyle(AtlasButtonStyle())
         }
@@ -162,7 +163,7 @@ struct AvailabilityMatrixView: View {
                 if agent == nil {
                     AgentStrip(agents: present, limit: 3)
                 } else {
-                    Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold))
+                    Image(systemName: "checkmark").font(AtlasFont.system(.caption, weight: .semibold))
                 }
                 if let version = Set(copies.compactMap(\.version)).sorted().first {
                     Text("v\(version)").font(AtlasFont.metadata).foregroundStyle(AtlasColor.muted).lineLimit(1)
@@ -175,7 +176,7 @@ struct AvailabilityMatrixView: View {
                         .accessibilityLabel("Differs")
                 }
                 if copies.contains(where: \.hasLocalModifications) {
-                    Image(systemName: "pencil").font(.system(size: 10)).foregroundStyle(AtlasColor.muted)
+                    Image(systemName: "pencil").font(AtlasFont.system(.compact)).foregroundStyle(AtlasColor.muted)
                         .accessibilityLabel("Edited since install")
                 }
             }

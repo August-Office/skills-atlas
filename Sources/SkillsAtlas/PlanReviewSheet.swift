@@ -265,7 +265,7 @@ struct PlanReviewSheet: View {
             Spacer()
             if report != nil {
                 Button("Done") { close() }.keyboardShortcut(.defaultAction)
-                .buttonStyle(AtlasButtonStyle(prominent: true))
+                    .buttonStyle(AtlasButtonStyle(prominent: true))
             } else {
                 Button("Cancel", role: .cancel) { close() }
                     .keyboardShortcut(.cancelAction)
@@ -331,8 +331,7 @@ struct PlanReviewSheet: View {
     }
 }
 
-private struct ResultLine: Identifiable {
-    let id = UUID()
+private struct ResultLine {
     let name: String
     let detail: String
 }
@@ -357,12 +356,18 @@ struct PlanCount: View {
 }
 
 /// A titled card of rows separated by hairlines.
-struct PlanGroup<Item, ID: Hashable, Row: View>: View {
+struct PlanGroup<Item, Row: View>: View {
     let title: String
-    var detail: String?
+    let detail: String?
     let items: [Item]
-    let id: KeyPath<Item, ID>
-    @ViewBuilder let row: (Item) -> Row
+    let row: (Item) -> Row
+
+    init(title: String, detail: String? = nil, items: [Item], @ViewBuilder row: @escaping (Item) -> Row) {
+        self.title = title
+        self.detail = detail
+        self.items = items
+        self.row = row
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -382,11 +387,5 @@ struct PlanGroup<Item, ID: Hashable, Row: View>: View {
                 }
             }
         }
-    }
-}
-
-extension PlanGroup where Item: Identifiable, ID == Item.ID {
-    init(title: String, detail: String? = nil, items: [Item], @ViewBuilder row: @escaping (Item) -> Row) {
-        self.init(title: title, detail: detail, items: items, id: \.id, row: row)
     }
 }

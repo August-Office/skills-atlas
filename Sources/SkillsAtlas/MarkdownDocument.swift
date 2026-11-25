@@ -29,12 +29,12 @@ struct MarkdownDocument: View {
     private func view(for block: Block) -> some View {
         switch block {
         case .heading(let level, let text):
-            inline(text)
-                .font(level == 1 ? AtlasFont.heading : (level == 2 ? AtlasFont.section : AtlasFont.rowTitle))
+            let size: AtlasFont.Size = if level == 1 { .heading } else if level == 2 { .detail } else { .body }
+            inline(text, size: size, weight: level <= 2 ? .semibold : .medium)
                 .padding(.top, level <= 2 ? 10 : AtlasSpace.xs)
                 .accessibilityAddTraits(.isHeader)
         case .paragraph(let text):
-            inline(text).font(AtlasFont.detail).lineSpacing(3)
+            inline(text).lineSpacing(3)
         case .item(let marker, let text, let depth):
             HStack(alignment: .firstTextBaseline, spacing: AtlasSpace.s) {
                 Text(marker)
@@ -42,12 +42,11 @@ struct MarkdownDocument: View {
                     .help(marker == "☐" ? "Unchecked task in the instructions" : (marker == "☑" ? "Checked task in the instructions" : ""))
                     .foregroundStyle(AtlasColor.muted)
                     .frame(minWidth: 14, alignment: .trailing)
-                inline(text).font(AtlasFont.detail).lineSpacing(3)
+                inline(text).lineSpacing(3)
             }
             .padding(.leading, CGFloat(depth) * 18)
         case .quote(let text):
             inline(text)
-                .font(AtlasFont.detail)
                 .foregroundStyle(AtlasColor.muted)
                 .padding(.leading, AtlasSpace.m)
                 .overlay(alignment: .leading) { Rectangle().fill(AtlasColor.border).frame(width: 3) }
@@ -67,19 +66,27 @@ struct MarkdownDocument: View {
         }
     }
 
-    private func inline(_ text: String) -> Text {
+    private func inline(_ text: String, size: AtlasFont.Size = .detail, weight: AtlasFont.Weight = .regular) -> Text {
+        let font = AtlasFont.sans(size, weight: weight)
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         if let attributed = try? AttributedString(markdown: text, options: options) {
             // Skill text is untrusted: only web and mail links stay clickable.
             var safe = LinkPolicy.sanitized(attributed)
-            // Text draws `inline code` in the system monospaced font unless told otherwise.
-            for run in safe.runs where run.inlinePresentationIntent?.contains(.code) == true {
-                safe[run.range].font = AtlasFont.code
-                safe[run.range].backgroundColor = AtlasColor.fill
+            for run in safe.runs {
+                guard var intent = run.inlinePresentationIntent else { continue }
+                // Keep Markdown's emphasis on the same weight scale as the app's labels.
+                if intent.remove(.stronglyEmphasized) != nil {
+                    safe[run.range].inlinePresentationIntent = intent
+                    safe[run.range].font = AtlasFont.sans(size, weight: .semibold)
+                }
+                if intent.contains(.code) {
+                    safe[run.range].font = AtlasFont.code
+                    safe[run.range].backgroundColor = AtlasColor.fill
+                }
             }
-            return Text(safe)
+            return Text(safe).font(font)
         }
-        return Text(verbatim: text)
+        return Text(verbatim: text).font(font)
     }
 
     private static func parse(_ source: String) -> [Block] {

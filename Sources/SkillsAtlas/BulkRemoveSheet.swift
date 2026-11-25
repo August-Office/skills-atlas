@@ -196,7 +196,7 @@ struct BulkRemoveSheet: View {
                                 .help("Only the link moves to the Trash. The folder it points to stays.")
                         }
                     }
-                    let path = (candidate.location.folder.path as NSString).abbreviatingWithTildeInPath
+                    let path = abbreviatedPath(candidate.location.folder)
                     Text(path)
                         .font(AtlasFont.mono)
                         .foregroundStyle(AtlasColor.muted)
@@ -235,7 +235,7 @@ struct BulkSelectionView: View {
     var body: some View {
         VStack(spacing: 14) {
             Image(systemName: "square.stack.3d.up")
-                .font(.system(size: 28, weight: .regular))
+                .font(AtlasFont.system(.display))
                 .foregroundStyle(AtlasColor.muted)
                 .accessibilityHidden(true)
             Text("\(count) Skills Selected").atlasHeading()

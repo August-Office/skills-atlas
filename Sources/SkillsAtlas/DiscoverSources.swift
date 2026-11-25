@@ -3,7 +3,7 @@ import AtlasCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Lists skills in a GitHub repository, git URL, ZIP archive or folder. Kept across visits to
+/// Lists skills in a GitHub repository, git URL, website, ZIP archive or folder. Kept across visits to
 /// Discover. Nothing is fetched until the person lists a source, and a skill is downloaded only
 /// when they review it.
 @MainActor
@@ -34,36 +34,29 @@ final class SourceBrowser {
         guard canSubmit else { return }
         let text = address.trimmingCharacters(in: .whitespacesAndNewlines)
         clear()
-        if SkillsCLICommand.looksLikeCommand(text) {
-            let parsed: SkillsCLICommand
-            do { parsed = try SkillsCLICommand(text) } catch {
-                fail(error.localizedDescription)
-                return
-            }
-            switch parsed.source {
-            case .github(let reference):
-                await list(GitHubSource(reference: reference, client: RemoteAccess.client), command: parsed)
-            case .git(let url):
-                await listGit(url, command: parsed)
-            }
+        let command: SkillsCLICommand?
+        let source: SourceAddress
+        do {
+            command = SkillsCLICommand.looksLikeCommand(text) ? try SkillsCLICommand(text) : nil
+            source = try command?.source ?? SourceAddress(text)
+        } catch {
+            fail(error)
             return
         }
-        if let reference = GitHubReference(text) {
-            await list(GitHubSource(reference: reference, client: RemoteAccess.client))
-            return
+        switch source {
+        case .github(let reference):
+            await list(GitHubSource(reference: reference, client: RemoteAccess.client), command: command)
+        case .website(let site):
+            do { await list(try WellKnownSource(address: site), command: command) } catch { fail(error) }
+        case .git(let url):
+            await listGit(url, command: command)
         }
-        let lower = text.lowercased()
-        if lower.hasPrefix("https://github.com/") || lower.hasPrefix("github.com/") || lower.hasPrefix("https://www.github.com/") {
-            fail("Paste a link to a GitHub repository, a folder in one, or a SKILL.md file.")
-            return
-        }
-        await listGit(text, command: nil)
     }
 
     private func listGit(_ url: String, command: SkillsCLICommand?) async {
         let git: GitSource
         do { git = try GitSource(url: url) } catch {
-            fail("Paste a GitHub link, a git URL (https://, ssh:// or git@host:path) or a Skills CLI command.")
+            fail("Paste a GitHub link, a git URL (https://, ssh:// or git@host:path), a website that publishes skills (example.com) or a Skills CLI command.")
             return
         }
         listingName = git.displayName
@@ -186,7 +179,7 @@ struct DiscoverSourcesSection: View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Install From a Source").font(AtlasFont.label).accessibilityAddTraits(.isHeader)
-                Text("Paste a GitHub or git link or a Skills CLI command (npx skills add owner/repo), or choose a ZIP file or folder. Atlas reads the command without running it, and downloads a skill only when you review it.")
+                Text("Paste a GitHub or git link, a website that publishes skills (example.com), or a Skills CLI command (npx skills add owner/repo), or choose a ZIP file or folder. Atlas reads the command without running it, and downloads a skill only when you review it.")
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -219,13 +212,13 @@ struct DiscoverSourcesSection: View {
     private var controls: some View {
         HStack(spacing: AtlasSpace.s) {
             AtlasSearchField(prompt: "https://github.com/owner/repo or npx skills add owner/repo",
-                             accessibilityTitle: "GitHub Link, Git URL or Skills CLI Command",
+                             accessibilityTitle: "GitHub Link, Git URL, Website or Skills CLI Command",
                              text: $browser.address, focus: $fieldFocused, icon: "link")
                 .onSubmit { Task { await browser.listAddress() } }
             Button("List Skills") { Task { await browser.listAddress() } }
                 .buttonStyle(AtlasButtonStyle(prominent: true))
                 .disabled(!browser.canSubmit)
-                .help("Read the list of skills from this link or command. GitHub sources use one request. Atlas never runs the command.")
+                .help("Read the list of skills from this link, website or command. GitHub sources and websites use one request. Atlas never runs the command.")
             Button("Choose ZIP…") { Task { await browser.choose(zip: true) } }
                 .buttonStyle(AtlasButtonStyle())
                 .disabled(browser.isBusy)

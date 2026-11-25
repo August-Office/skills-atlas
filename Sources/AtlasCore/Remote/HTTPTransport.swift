@@ -8,19 +8,29 @@ public protocol HTTPTransport: Sendable {
     func send(_ request: URLRequest, limit: Int) async throws -> (Data, HTTPURLResponse)
 }
 
-/// The production transport: an ephemeral `URLSession` (no cookies, no shared cache) that only
-/// follows redirects to HTTPS hosts on an allowlist.
+/// Which redirects a transport follows. Redirects never leave HTTPS, and an `Authorization`
+/// header is dropped whenever one changes host.
+public enum RedirectPolicy: Sendable {
+    /// Only to these hosts.
+    case hosts(Set<String>)
+    /// To any HTTPS host. For sources that never send credentials and whose first request can
+    /// already go to any host the publisher names, such as a website's discovery index.
+    case anyHTTPS
+}
+
+/// The production transport: an ephemeral `URLSession` (no cookies, no shared cache) that follows
+/// redirects only as its `RedirectPolicy` allows.
 public struct URLSessionTransport: HTTPTransport {
     let session: URLSession
 
-    public init(allowedHosts: Set<String> = URLSessionTransport.defaultHosts, timeout: TimeInterval = 20) {
+    public init(redirects: RedirectPolicy = .hosts(URLSessionTransport.defaultHosts), timeout: TimeInterval = 20) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = timeout * 4
         configuration.httpCookieStorage = nil
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        session = URLSession(configuration: configuration, delegate: Redirects(hosts: allowedHosts), delegateQueue: nil)
+        session = URLSession(configuration: configuration, delegate: Redirects(policy: redirects), delegateQueue: nil)
     }
 
     public static let defaultHosts: Set<String> = [
@@ -50,16 +60,15 @@ public struct URLSessionTransport: HTTPTransport {
     }
 
     private final class Redirects: NSObject, URLSessionTaskDelegate, Sendable {
-        let hosts: Set<String>
-        init(hosts: Set<String>) { self.hosts = hosts }
+        let policy: RedirectPolicy
+        init(policy: RedirectPolicy) { self.policy = policy }
 
         func urlSession(
             _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
             newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
         ) {
-            guard let url = request.url, url.scheme == "https", hosts.contains(url.host?.lowercased() ?? "") else {
-                return completionHandler(nil)
-            }
+            guard let url = request.url, url.scheme == "https" else { return completionHandler(nil) }
+            if case .hosts(let hosts) = policy, !hosts.contains(url.host?.lowercased() ?? "") { return completionHandler(nil) }
             // Never carry credentials to another host.
             var next = request
             if url.host?.lowercased() != task.originalRequest?.url?.host?.lowercased() {

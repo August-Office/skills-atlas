@@ -1,4 +1,3 @@
-import AtlasCore
 import SwiftUI
 
 /// The toolbar's iCloud Sync popover: turn sync on or off, see shared copies and restore removed ones.

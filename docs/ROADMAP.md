@@ -28,7 +28,7 @@ Status, 2026-11-25:
 
 | Item | Status | Notes |
 |---|---|---|
-| Saved projects | Core done | `ProjectStore.swift`: `projects.json` in the state folder with id, name, path, optional bookmark, group, tags, pin and order. Add, rename, update, reorder, relocate, remove. A damaged file is reported, never overwritten. Tested. |
+| Saved projects | Core done | `ProjectStore.swift`: `projects.json` in the state folder with id, name, path, optional bookmark, group, tags, pin and order. Add, rename, update, relocate, remove. A damaged file is reported, never overwritten. Tested. |
 | Migration from `projectFolder` | Core done | `migrateLegacyProjectFolder(_:)` runs once; the app passes the `UserDefaults` value. Not wired into the app yet. |
 | Unavailable folders | Core done | `availability(of:)`: moved (bookmark resolves elsewhere), drive not connected, missing, not a folder, unreadable, each with recovery actions. Scans skip and report them. |
 | Monorepo scopes | Core done | `projectScopes(_:)` finds nested folders with agent skill folders (such as `packages/web/.claude/skills`) to depth 4, skipping hidden, dependency and build folders. |
@@ -68,7 +68,7 @@ Sources and constraints are in [research/activity-and-discovery.md](research/act
 | Update checks and plans | Done | Tree SHA comparison, file and line diffs, local-modification state; `.update` refused on modified or unknown copies. Tested. |
 | Backups, rollback, comparison | Done | Transactional `RENAME_SWAP`, pruning by count and size, pinned "keep both" backups, rollback with its own backup. Tested, including failures that must leave the original intact. |
 | Atlas-applied updates and the CLI lock | Done | Update, rollback and restore rewrite the matching lock entry (global v3, project v2) in the CLI's own format. Damaged, unknown-version and v1 locks are left alone with a note. Only entries for folders under `.agents/skills` are matched. |
-| Well-known (`/.well-known/agent-skills`) sources | Not started | |
+| Well-known (`/.well-known/agent-skills`) sources | Done | `WellKnownSource`: discovery RFC v0.2.0 (`skill-md` and `archive` entries, `.zip` and `.tar.gz`, sha256 digests enforced) with a v0.1 fallback that warns there are no checksums. Paste a site address in Install From a Source. Tested with a stubbed transport; a live check (`ATLAS_NETWORK=1`) listed and staged docs.langchain.com on 2026-11-25. Update checks by digest aren't built yet. |
 
 ## Phase 5: Intelligence
 

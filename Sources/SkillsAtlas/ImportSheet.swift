@@ -21,6 +21,7 @@ struct ImportSheet: View {
     /// Agents whose destination folder already exists. Checked off the main actor with `destinations`.
     @State private var existing: Set<Agent> = []
     @State private var failures: [Agent: String] = [:]
+    @State private var showAllAgents = false
 
     private var project: URL? { inProject ? model.project : nil }
 
@@ -33,21 +34,29 @@ struct ImportSheet: View {
     private var targets: [Agent] { plan.map(\.agent) }
     private var destinationKey: String { storedAgents + (project?.path ?? "") }
 
-    private func exists(_ agent: Agent) -> Bool { existing.contains(agent) }
-
     /// A nonisolated async function runs on the global executor in this language mode.
     private nonisolated static func existingDestinations(_ paths: [Agent: URL]) async -> Set<Agent> {
         Set(paths.filter { FileManager.default.fileExists(atPath: $0.value.path) }.keys)
     }
 
-    private var pending: [Agent] { targets.filter { !installed.contains($0) && !exists($0) } }
+    private var pending: [Agent] { targets.filter { !installed.contains($0) && !existing.contains($0) } }
+    private var isReinstall: Bool { request.reinstallLocation != nil }
+    private var action: String { isReinstall ? "Reinstall" : "Install" }
+    private var canSubmit: Bool {
+        guard !installing, request.manifest.warning == nil, request.blocker == nil, security != .checking else { return false }
+        if isReinstall {
+            guard case .reviewed(let review) = security, let fingerprint = request.fingerprint else { return false }
+            return review.fingerprint == fingerprint
+        }
+        return plannedKey == destinationKey && !pending.isEmpty
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: AtlasSpace.l) {
             HStack(spacing: 12) {
                 PackageIcon(size: 44)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Install \(request.manifest.name)").atlasHeading()
+                    Text("\(action) \(request.manifest.name)").atlasHeading()
                         .accessibilityAddTraits(.isHeader)
                     Group {
                         if let author = request.manifest.author {
@@ -68,8 +77,8 @@ struct ImportSheet: View {
             AtlasDivider()
             HStack {
                 if installing {
-                    AtlasProgress("Installing…")
-                } else if plannedKey == destinationKey, pending.isEmpty, installed.isEmpty {
+                    AtlasProgress(isReinstall ? "Reinstalling…" : "Installing…")
+                } else if !isReinstall, plannedKey == destinationKey, pending.isEmpty, installed.isEmpty {
                     // Say why Install is unavailable instead of leaving a grey button to decode.
                     Text(agents.isEmpty ? "Choose at least one agent." : "The chosen agents already have this skill.")
                         .font(AtlasFont.caption)
@@ -78,19 +87,19 @@ struct ImportSheet: View {
                 }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
-                .buttonStyle(AtlasButtonStyle())
-                .keyboardShortcut(.cancelAction)
-                .disabled(installing)
-                Button(pending.count > 1 ? "Install in \(pending.count) Folders" : "Install") {
+                    .buttonStyle(AtlasButtonStyle())
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(installing)
+                Button(pending.count > 1 ? "Install in \(pending.count) Folders" : action) {
                     if criticalCount > 0 { confirmCritical = true } else { Task { await install() } }
                 }
-                    .buttonStyle(AtlasButtonStyle(prominent: true))
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(installing || plannedKey != destinationKey || pending.isEmpty || request.manifest.warning != nil || request.blocker != nil
-                              || security == .checking)
-                    .help(security == .checking ? "Atlas is reviewing the package. Install is available when it finishes."
-                          : pending.isEmpty ? "Choose at least one agent that doesn’t have this skill yet"
-                          : "Copy the skill into \(pending.count == 1 ? "1 folder" : "\(pending.count) folders")")
+                .buttonStyle(AtlasButtonStyle(prominent: true))
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canSubmit)
+                .help(security == .checking ? "Atlas is reviewing the package. Install is available when it finishes."
+                      : isReinstall ? "Back up and reinstall this copy in the same folder"
+                      : pending.isEmpty ? "Choose at least one agent that doesn’t have this skill yet"
+                      : "Copy the skill into \(pending.count == 1 ? "1 folder" : "\(pending.count) folders")")
             }
         }
         .font(AtlasFont.body)
@@ -108,13 +117,14 @@ struct ImportSheet: View {
         .task {
             await reviewSecurity()
         }
-        .alert("Install Despite Critical Findings?", isPresented: $confirmCritical) {
+        .alert("\(action) Despite Critical Findings?", isPresented: $confirmCritical) {
             Button("Cancel", role: .cancel) {}
-            Button("Install Anyway", role: .destructive) { Task { await install() } }
+            Button("\(action) Anyway", role: .destructive) { Task { await install() } }
         } message: {
             Text("Atlas found \(criticalCount) critical \(criticalCount == 1 ? "pattern" : "patterns") in this skill. Read the findings and the files they point to before an agent uses it.")
         }
         .task(id: destinationKey) {
+            guard !isReinstall else { return }
             error = nil
             let key = destinationKey
             let planned = await model.library.installTargets(for: agents, project: project)
@@ -161,7 +171,18 @@ struct ImportSheet: View {
                 Label(warning, systemImage: "exclamationmark.triangle")
             }
             securitySection
-            installationLocation.disabled(installing)
+            if let location = request.reinstallLocation {
+                DetailGroup(title: "Reinstall in This Folder", icon: "folder") {
+                    Text(abbreviatedPath(location.folder))
+                        .font(AtlasFont.mono)
+                        .textSelection(.enabled)
+                    Text("Atlas backs up this copy before reinstalling its local files. The backup appears in Versions.")
+                        .font(AtlasFont.caption)
+                        .foregroundStyle(AtlasColor.muted)
+                }
+            } else {
+                installationLocation.disabled(installing)
+            }
             if let blocker = request.blocker {
                 Label(blocker, systemImage: "exclamationmark.triangle")
                     .fixedSize(horizontal: false, vertical: true)
@@ -194,8 +215,6 @@ struct ImportSheet: View {
         if !request.suggestedAgents.isEmpty { agents = Set(request.suggestedAgents) }
         if let personal = request.suggestedPersonal { inProject = !personal && model.project != nil }
     }
-
-    @State private var showAllAgents = false
 
     /// Installed agents and agents already selected, unless the person asks for all of them.
     private var listedAgents: [Agent] {
@@ -292,7 +311,7 @@ struct ImportSheet: View {
             Group {
                 if installed.contains(agent) {
                     Label("Installed", systemImage: "checkmark.circle")
-                } else if exists(agent) {
+                } else if existing.contains(agent) {
                     Label("Already Here", systemImage: "checkmark.circle")
                         .help("A skill with this name is already in this folder. Atlas won’t overwrite it.")
                 }
@@ -304,11 +323,21 @@ struct ImportSheet: View {
     }
 
     private func install() async {
-        guard !installing else { return }
+        guard canSubmit else { return }
         installing = true
         error = nil
         failures = [:]
         defer { installing = false }
+        if let location = request.reinstallLocation, let fingerprint = request.fingerprint {
+            do {
+                try await model.library.reinstall(location, reviewedFingerprint: fingerprint)
+                await model.reload()
+                dismiss()
+            } catch {
+                self.error = error.localizedDescription
+            }
+            return
+        }
         var firstName: String?
         var firstTarget: String?
         for agent in pending {
@@ -380,6 +409,10 @@ struct ImportSheet: View {
             case .staged(let staged): try await model.library.securityReview(folder: staged.folder, checkFolderName: false)
             }
             guard !Task.isCancelled else { return }
+            if isReinstall, review.fingerprint != request.fingerprint {
+                security = .failed("The files changed. Close this review and try again.")
+                return
+            }
             security = .reviewed(review)
             showingSecurity = review.findings.contains { $0.severity >= .warning }
         } catch {
@@ -396,8 +429,10 @@ struct ImportSheet: View {
             case .failed(let message):
                 Label("Atlas couldn’t review this package: \(message)", systemImage: "exclamationmark.triangle")
                     .fixedSize(horizontal: false, vertical: true)
-                Text("You can still install it. Read its files first.")
-                    .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                if !isReinstall {
+                    Text("You can still install it. Read its files first.")
+                        .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                }
             case .reviewed(let review):
                 DisclosureGroup(isExpanded: $showingSecurity) {
                     SecurityReviewSummary(review: review, excerptFolder: excerptFolder, compact: true)
@@ -410,7 +445,7 @@ struct ImportSheet: View {
                     }
                 }
                 if review.count(.critical) > 0 {
-                    Text("Install asks you to confirm because of the critical findings.")
+                    Text("\(action) asks you to confirm because of the critical findings.")
                         .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                 }
             }

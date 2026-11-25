@@ -77,9 +77,7 @@ extension Library {
         while next < queue.count, next < 20_000 {
             let (folder, relative, depth) = queue[next]
             next += 1
-            let found = skillPaths.filter {
-                (try? folder.appending(path: $0, directoryHint: .isDirectory).resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-            }
+            let found = skillPaths.filter { isFolder(folder.appending(path: $0, directoryHint: .isDirectory)) }
             if depth == 0 || !found.isEmpty { result.append((relative, folder, found)) }
             guard depth < maxDepth,
                   let names = try? manager.contentsOfDirectory(atPath: folder.path) else { continue }

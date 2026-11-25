@@ -145,7 +145,6 @@ private struct CollectionCardStyle: ButtonStyle {
     private struct Card: View {
         @Environment(\.isEnabled) private var enabled
         @Environment(\.isFocused) private var focused
-        @Environment(\.atlasReduceMotion) private var reduceMotion
         @State private var hovered = false
         let configuration: Configuration
 
@@ -159,7 +158,7 @@ private struct CollectionCardStyle: ButtonStyle {
                         .animation(AtlasMotion.hover(hovered), value: hovered)
                 }
                 .overlay(shape.strokeBorder(focused ? AtlasColor.focus : .clear).allowsHitTesting(false))
-                .animation(reduceMotion ? nil : AtlasMotion.press) { $0.scaleEffect(pressed ? 0.98 : 1) }
+                .atlasPressScale(pressed, to: 0.98)
                 .opacity(enabled ? 1 : 0.6)
                 .onHover { hovered = $0 }
         }

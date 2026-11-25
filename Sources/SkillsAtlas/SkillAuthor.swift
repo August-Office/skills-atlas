@@ -101,6 +101,11 @@ final class AuthorProfiles {
         return state?.retryAt != nil ? .unavailable : nil
     }
 
+    /// The avatar already in memory for `login`. Never starts a lookup.
+    func loadedAvatar(for login: String) -> NSImage? {
+        if case .loaded(_, let image) = entry(for: login) { image } else { nil }
+    }
+
     /// Fills in `login`'s profile and avatar. With `allowNetwork` false only memory and disk are used.
     func load(_ login: String, allowNetwork: Bool = true) async {
         guard GitHubProfile.isValidLogin(login) else { return }
@@ -216,8 +221,11 @@ struct AuthorAvatar: View {
                     .scaledToFill()
                     .transition(.opacity)
             } else {
+                let initialsSize: AtlasFont.Size = if size < 24 { .compact }
+                                                   else if size < 40 { .detail }
+                                                   else { .heading }
                 Text(name.prefix(1).uppercased())
-                    .font(.system(size: size * 0.45, weight: .semibold))
+                    .font(AtlasFont.sans(initialsSize, weight: .semibold))
                     .foregroundStyle(AtlasColor.muted)
             }
         }
@@ -230,7 +238,7 @@ struct AuthorAvatar: View {
                 Circle().strokeBorder(colorScheme == .dark ? Color.white.opacity(0.1) : Color.black.opacity(0.1), lineWidth: 1)
             }
         }
-        .animation(.easeOut(duration: 0.2), value: image != nil)
+        .animation(AtlasMotion.easeOut(0.2), value: image != nil)
         .accessibilityHidden(true)
     }
 }

@@ -284,10 +284,7 @@ public struct Skill: Identifiable, Equatable, Sendable {
     }
 
     /// True when active copies differ anywhere in the package, including supporting files.
-    public var hasDifferentPackages: Bool {
-        let fingerprints = activeLocations.map { $0.fingerprint ?? "unknown:" + $0.id }
-        return Set(fingerprints).count > 1
-    }
+    public var hasDifferentPackages: Bool { versionCount > 1 }
 
     /// Number of distinct package versions among active copies.
     public var versionCount: Int {
@@ -369,6 +366,13 @@ struct SkillRoot {
 
 func isInstallableSkillName(_ name: String) -> Bool {
     name.count <= 64 && name.wholeMatch(of: /[a-z0-9]+(-[a-z0-9]+)*/) != nil
+}
+
+/// Claude Code keeps account-synced skills under these names, so a copy can't use them.
+func checkNameNotReserved(_ name: String, for agent: Agent) throws {
+    if agent == .claude && ["synced", "anthropic-skills"].contains(name) {
+        throw AtlasError("Claude Code reserves the name “\(name)”.")
+    }
 }
 
 extension Date {

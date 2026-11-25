@@ -155,6 +155,59 @@ enum ZipBuilder {
     }
 }
 
+/// Builds tar and gzip files by hand, including malformed ones.
+enum TarBuilder {
+    struct Item {
+        var name: String
+        var data = Data()
+        var mode = 0o644
+        var type = UInt8(ascii: "0")
+        var link = ""
+    }
+
+    static func tar(_ items: [Item]) -> Data {
+        var out = Data()
+        for item in items {
+            var header = [UInt8](repeating: 0, count: 512)
+            func put(_ text: String, _ at: Int) { for (offset, byte) in text.utf8.enumerated() { header[at + offset] = byte } }
+            func octal(_ value: Int, _ at: Int, _ length: Int) { put(String(value, radix: 8).leftPadded(to: length - 1), at) }
+            put(item.name, 0)
+            octal(item.mode, 100, 8)
+            octal(0, 108, 8)
+            octal(0, 116, 8)
+            octal(item.data.count, 124, 12)
+            octal(0, 136, 12)
+            header[156] = item.type
+            put(item.link, 157)
+            put("ustar", 257)
+            put("00", 263)
+            for index in 148..<156 { header[index] = 32 }
+            put(String(header.reduce(0) { $0 + Int($1) }, radix: 8).leftPadded(to: 6), 148)
+            header[154] = 0
+            out.append(contentsOf: header)
+            out.append(item.data)
+            out.append(Data(count: (512 - item.data.count % 512) % 512))
+        }
+        out.append(Data(count: 1024))
+        return out
+    }
+
+    static func gzip(_ data: Data) -> Data {
+        var out = Data([0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 3])
+        out.append(try! (data as NSData).compressed(using: .zlib) as Data)
+        for value in [CRC32.checksum(data), UInt32(truncatingIfNeeded: data.count)] {
+            withUnsafeBytes(of: value.littleEndian) { out.append(contentsOf: $0) }
+        }
+        return out
+    }
+
+    static func tarGz(_ items: [Item]) -> Data { gzip(tar(items)) }
+}
+
+extension String {
+    func leftPadded(to length: Int) -> String { String(repeating: "0", count: max(0, length - count)) + self }
+}
+
 func skillText(_ name: String, description: String = "Test instructions", body: String = "# Instructions") -> String {
     "---\nname: \(name)\ndescription: \(description)\n---\n\(body)\n"
 }

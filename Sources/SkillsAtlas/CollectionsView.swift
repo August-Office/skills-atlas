@@ -43,7 +43,7 @@ struct CollectionsView: View {
             HStack {
                 Spacer()
                 Button("Done") { commitEdits(); dismiss() }.keyboardShortcut(.defaultAction)
-                .buttonStyle(AtlasButtonStyle(prominent: true))
+                    .buttonStyle(AtlasButtonStyle(prominent: true))
             }
         }
         .buttonStyle(AtlasButtonStyle())

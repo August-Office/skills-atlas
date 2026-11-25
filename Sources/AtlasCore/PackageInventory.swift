@@ -35,13 +35,16 @@ public struct PackageInventory: Sendable {
 
     /// Problems that block installation. Atlas copies regular files and folders only.
     public var blockingEntries: [PackageEntry] { entries.filter { $0.kind == .symlink || $0.kind == .special } }
-    public var hiddenFiles: [PackageEntry] { files.filter(\.isHidden) }
     public var executableFiles: [PackageEntry] { files.filter(\.isExecutable) }
 }
 
 public enum PackageLimits {
     public static let maxEntries = 10_000
     public static let maxBytes: Int64 = 128 * 1024 * 1024
+    /// Sources that download a skill file by file (GitHub, git, older websites) stop at these,
+    /// well below the package limits, so one skill can't trigger thousands of requests.
+    public static let maxDownloadFiles = 1_000
+    public static let maxDownloadBytes: Int64 = 32 * 1024 * 1024
 }
 
 enum PackageScanner {
@@ -53,7 +56,7 @@ enum PackageScanner {
     static func inventory(of folder: URL, hashing: Bool = true, cache: FingerprintCache? = nil) throws -> PackageInventory {
         let root = folder.resolvingSymlinksInPath().standardizedFileURL
         let manager = FileManager.default
-        guard (try? root.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
+        guard isFolder(root) else {
             throw AtlasError("Atlas can’t open \(abbreviate(folder.path)). The folder is missing or isn’t a folder.")
         }
 
@@ -236,6 +239,9 @@ final class FingerprintCache: @unchecked Sendable {
 }
 
 private let hexDigits = Array("0123456789abcdef".utf8)
+
+/// `sha256:<64 lowercase hex>`, the digest form skills.sh, ZIP receipts and discovery indexes use.
+func sha256Digest(_ data: Data) -> String { "sha256:" + SHA256.hash(data: data).hex }
 
 extension Digest {
     var hex: String {

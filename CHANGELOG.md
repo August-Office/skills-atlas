@@ -20,6 +20,7 @@ First public release (0.1.0). When it ships, this section becomes `## [0.1.0] - 
 
 ### Added
 
+- **Install From a Source** reads websites that publish skills at `/.well-known/agent-skills/index.json` (the Agent Skills Discovery RFC). Paste a site such as `docs.langchain.com`; Atlas checks each download against the site’s published SHA-256 and opens `.zip` and `.tar.gz` packages with its own strict readers.
 - After Atlas updates or restores a skill that the `skills` CLI installed, it rewrites that skill's entry in the CLI lock file, so `skills check` stops reporting an update that already happened. Atlas keeps every other entry and field byte for byte. It leaves a damaged or unfamiliar lock alone and says so.
 - Settings has a GitHub section for a personal access token. Without one, GitHub allows 60 requests an hour, shared by update checks, Featured Collections and author avatars.
 - The Health row in the sidebar shows how many critical and warning findings need a look. Atlas runs the check in the background after each scan.
@@ -67,6 +68,8 @@ First public release (0.1.0). When it ships, this section becomes `## [0.1.0] - 
 
 ### Fixed
 
+- The Home orb stops breathing while it can’t be seen: when the window is hidden, minimised, covered or on another Space, or when Home is scrolled past it. It picks up mid-breath when it’s back.
+- Switching inspector tabs with ⌘1–⌘6 no longer animates the selection, and expanding sections no longer overshoots.
 - Skills folders that are links (such as `~/.claude/skills` pointing into a dotfiles repository) and
   skills below a linked folder now appear. Each skills folder walks at most 20,000 folders.
 - A SKILL.md whose frontmatter has a list or map as a key (`[a]: b`) no longer crashes Atlas, and

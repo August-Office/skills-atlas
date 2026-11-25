@@ -107,11 +107,6 @@ extension Library {
         try PackageComparison.compare(old: old, new: new)
     }
 
-    /// What changes if `staged` replaces `location`.
-    public func compare(_ location: SkillLocation, with staged: StagedPackage) throws -> PackageDifference {
-        try PackageComparison.compare(old: location.folder, new: staged.folder)
-    }
-
     /// What changes if `location` is rolled back to `version`.
     public func compare(_ location: SkillLocation, with version: BackupVersion) throws -> PackageDifference {
         try PackageComparison.compare(old: location.folder, new: version.packageFolder)

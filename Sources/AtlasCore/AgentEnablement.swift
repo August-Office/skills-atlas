@@ -253,10 +253,7 @@ struct GeminiEnablement {
         var enabled = true
         for rule in overrides[name] ?? [] {
             let disable = rule.hasPrefix("!")
-            var base = disable ? String(rule.dropFirst()) : rule
-            let subfolders = base.hasSuffix("*")
-            if subfolders { base.removeLast() }
-            guard let regex = Self.regex(base + (subfolders ? "*" : "")) else { return nil }
+            guard let regex = Self.regex(disable ? String(rule.dropFirst()) : rule) else { return nil }
             if regex.firstMatch(in: path, range: NSRange(path.startIndex..., in: path)) != nil {
                 enabled = !disable
             }
@@ -532,8 +529,10 @@ struct TOMLReader {
         for length in (resolve(table, in: root).count + 1)..<concrete.count {
             defined.insert(Array(concrete.prefix(length)))
         }
-        if case .table = value { closeInline(value, at: concrete) }
-        if case .array = value { closeInline(value, at: concrete) }
+        switch value {
+        case .table, .array: closeInline(value, at: concrete)
+        default: break
+        }
     }
 
     private mutating func closeInline(_ value: TOMLValue, at path: [String]) {
