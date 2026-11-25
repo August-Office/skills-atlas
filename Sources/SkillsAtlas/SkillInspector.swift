@@ -345,51 +345,60 @@ struct SkillInspector: View {
     }
 
     private var activity: some View {
-        Group {
-            DetailGroup(title: "Model Activity") {
-                let sources = ActivityScanControls.sources
-                if model.reports.isEmpty {
-                    Text("Choose an agent to see which models called this skill.")
+        DetailGroup(title: "Model Activity") {
+            if let summary = model.activitySummary {
+                let detail = summary.details(for: skill.id)
+                if detail.byModel.isEmpty {
+                    Text("This skill didn’t appear in the history Atlas scanned.")
                         .foregroundStyle(AtlasColor.muted)
-                } else {
-                    let activity = sources.flatMap { model.reports[$0]?.activity(for: skill) ?? [] }
-                        .sorted { $0.lastUsed > $1.lastUsed }
-                    if activity.isEmpty {
-                        Text("This skill didn’t appear in the sessions Atlas scanned.")
-                            .foregroundStyle(AtlasColor.muted)
-                    }
-                    ForEach(activity) { row in
-                        HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: "cpu").foregroundStyle(AtlasColor.muted)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(row.model).font(AtlasFont.rowTitle).copyable(row.model)
-                                Text("\(row.agent.name) · Last used \(formattedDate(row.lastUsed))"
-                                     + (row.inferredCount > 0 ? " · \(row.inferredCount) inferred" : ""))
-                                    .font(AtlasFont.caption)
-                                    .foregroundStyle(AtlasColor.muted)
-                            }
-                            Spacer()
-                            Text("\(row.count) \(row.count == 1 ? "call" : "calls")")
-                                .font(AtlasFont.metadata)
-                                .foregroundStyle(AtlasColor.muted)
-                        }
-                    }
-                    Divider()
-                    ForEach(sources) { source in
-                        if let report = model.reports[source] {
-                            Text("\(source.name) · \(report.scanned) scanned, \(report.skipped) skipped · \(formattedDate(report.generatedAt))")
+                }
+                ForEach(detail.byModel) { row in
+                    let name = row.isUnknown ? "Unknown model" : row.id
+                    let uses = row.counts.observed + row.counts.inferred
+                    HStack(alignment: .top, spacing: AtlasSpace.m) {
+                        Image(systemName: "cpu").foregroundStyle(AtlasColor.muted).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: AtlasSpace.xs) {
+                            Text(name).font(AtlasFont.rowTitle).copyable(name)
+                            Text(modelDetail(row))
                                 .font(AtlasFont.caption)
                                 .foregroundStyle(AtlasColor.muted)
                         }
+                        Spacer()
+                        Text("\(uses) \(uses == 1 ? "use" : "uses")")
+                            .font(AtlasFont.metadata)
+                            .foregroundStyle(AtlasColor.muted)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                AtlasDivider()
+                ForEach(Library.activityAgents.filter(summary.scannedAgents.contains)) { agent in
+                    if let coverage = summary.coverage[agent] {
+                        Text("\(agent.name) · \(coverage.files) \(coverage.files == 1 ? "file" : "files") read"
+                             + (coverage.skipped > 0 ? ", \(coverage.skipped) skipped" : "")
+                             + (coverage.refreshedAt.map { " · \(formattedDate($0))" } ?? ""))
+                            .font(AtlasFont.caption)
+                            .foregroundStyle(AtlasColor.muted)
                     }
                 }
-
-                ActivityScanControls(model: model)
-                Text("Atlas counts successful activations across all copies. Inferred uses, such as Codex reading SKILL.md, are included and labelled.")
-                    .font(AtlasFont.caption)
+            } else {
+                Text("Scan local history to see which models used this skill.")
                     .foregroundStyle(AtlasColor.muted)
             }
+
+            ActivityScanButton(model: model)
+            Text("Atlas counts successful uses across all copies. Possible uses, such as Codex reading SKILL.md, are included and labelled.")
+                .font(AtlasFont.caption)
+                .foregroundStyle(AtlasColor.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private func modelDetail(_ row: ActivitySummary.Breakdown) -> String {
+        var parts: [String] = []
+        if let last = row.counts.lastUsed { parts.append("Last used \(formattedDate(last))") }
+        if row.counts.inferred > 0 { parts.append("\(row.counts.inferred) possible") }
+        if row.counts.failures > 0 { parts.append("\(row.counts.failures) failed") }
+        return parts.joined(separator: " · ")
     }
 }
 

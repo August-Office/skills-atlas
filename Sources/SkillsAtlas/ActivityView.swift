@@ -21,7 +21,7 @@ struct ActivityView: View {
         }
     }
 
-    private var summary: ActivitySummary? { model.activity?.summary(for: model.skills) }
+    private var summary: ActivitySummary? { model.activitySummary }
 
     var body: some View {
         ScrollView {

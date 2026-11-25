@@ -1131,6 +1131,12 @@ extension LibraryView {
                 filter = .activity
                 await model.scanActivity()
                 await shot("05-activity", wait: 1.5)
+                // Home reads the same activity as the Activity screen.
+                let showedActivity = UserDefaults.standard.bool(forKey: "showHomeActivity")
+                UserDefaults.standard.set(true, forKey: "showHomeActivity")
+                filter = .home
+                await shot("05-home-activity", wait: 1.2)
+                UserDefaults.standard.set(showedActivity, forKey: "showHomeActivity")
                 filter = .health
                 await shot("06-health", wait: 6)
                 filter = .updates
@@ -1248,7 +1254,6 @@ extension LibraryView {
     /// Curated screens for the landing page video, in both appearances. Run against a demo home.
     private func runPromoSnapshots() async {
         await model.scanActivity()
-        await model.readActivity(source: .claude)
         let all: [Skill] = model.skills
         func named(_ wanted: String) -> Skill? {
             for skill in all where skill.manifest.name == wanted { return skill }

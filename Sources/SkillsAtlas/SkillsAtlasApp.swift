@@ -83,10 +83,7 @@ final class LibraryModel {
     private(set) var loading = false
     private(set) var hasLoaded = false
     private(set) var hasLoadedPluginCache = false
-    private(set) var readingActivity = false
-    private(set) var reports: [Agent: ActivityReport] = [:]
     private(set) var recentlyOpened = UserDefaults.standard.dictionary(forKey: "recentSkillViews") as? [String: Date] ?? [:]
-    private(set) var activityError: String?
     private(set) var project: URL?
     private(set) var iCloudEnabled = UserDefaults.standard.bool(forKey: "iCloudSyncEnabled")
     private(set) var iCloudWorking = false
@@ -112,7 +109,12 @@ final class LibraryModel {
     var portabilitySheet: PortabilitySheet?
     private(set) var projects: [ProjectStatus] = []
     private(set) var activeProjectID: UUID?
-    private(set) var activity: ActivitySnapshot?
+    /// Activity counts from local agent history. Home, Activity and the inspector all read this.
+    private(set) var activity: ActivitySnapshot? {
+        didSet { updateActivitySummary() }
+    }
+    /// `activity` matched to the current skills. Kept here so views don't re-match on every render.
+    private(set) var activitySummary: ActivitySummary?
     /// The last scan, for whole-library analysis such as Health.
     private(set) var catalog: Catalog?
     private(set) var activityWorking = false
@@ -184,6 +186,7 @@ final class LibraryModel {
                 for agent in agents { counts[agent, default: 0] += 1 }
             }
             skills = catalog.skills
+            updateActivitySummary()
             issues = catalog.issues
             self.catalog = catalog
             agentStatuses = await library.agentStatuses()
@@ -381,19 +384,12 @@ final class LibraryModel {
         }
     }
 
-    func readActivity(source: Agent) async {
-        guard !readingActivity else { return }
-        readingActivity = true
-        activityError = nil
-        defer { readingActivity = false }
-        do { reports[source] = try await library.readActivity(source: source) }
-        catch { activityError = error.localizedDescription }
+    private func updateActivitySummary() {
+        activitySummary = activity?.summary(for: skills)
     }
 
     func clearActivity() async {
-        reports.removeAll()
         activity = nil
-        activityError = nil
         do { try await library.clearActivity() } catch { notification = error.localizedDescription }
         activityPersistent = await library.isActivityPersistent()
     }

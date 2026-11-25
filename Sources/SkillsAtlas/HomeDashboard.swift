@@ -67,7 +67,7 @@ struct HomeDashboard: View {
             .frame(maxWidth: 1050, alignment: .leading)
             .padding(AtlasSpace.page)
             .frame(maxWidth: .infinity)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: model.reports.isEmpty)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: model.activitySummary == nil)
         }
         .background(AtlasColor.canvas)
     }
@@ -104,53 +104,53 @@ struct HomeDashboard: View {
 
     private var usage: some View {
         DetailGroup(title: "Skill Usage", icon: "chart.bar.xaxis") {
-            if model.reports.isEmpty {
-                VStack(alignment: .leading, spacing: AtlasSpace.xs) {
-                    Text("Last 14 Days").font(AtlasFont.label).accessibilityAddTraits(.isHeader)
-                    emptyText("Scan local agent history to see daily skill calls and your most-used skills.")
-                }
-                .transition(.opacity)
-            } else {
-                HStack(spacing: 12) {
-                    ForEach(ActivityScanControls.sources.filter { model.reports[$0] != nil }) { agent in
+            if let summary = model.activitySummary {
+                HStack(spacing: AtlasSpace.m) {
+                    ForEach(Library.activityAgents.filter(summary.scannedAgents.contains)) { agent in
                         AgentLabel(agent: agent)
                     }
                 }
                 .font(AtlasFont.caption)
                 .foregroundStyle(AtlasColor.muted)
                 .transition(.opacity)
-                usageBreakdown
+                usageBreakdown(summary)
                     .transition(.opacity)
                 AtlasDivider()
+            } else {
+                VStack(alignment: .leading, spacing: AtlasSpace.xs) {
+                    Text("Last 14 Days").font(AtlasFont.label).accessibilityAddTraits(.isHeader)
+                    emptyText("Scan local agent history to see daily skill uses and your most-used skills.")
+                }
+                .transition(.opacity)
             }
-            ActivityScanControls(model: model)
+            ActivityScanButton(model: model)
         }
     }
 
-    private var usageBreakdown: some View {
+    private func usageBreakdown(_ summary: ActivitySummary) -> some View {
         ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 24) {
-                usageChart.frame(minWidth: 310)
-                mostUsed.frame(minWidth: 220, idealWidth: 250, maxWidth: 270)
+            HStack(alignment: .top, spacing: AtlasSpace.xl) {
+                usageChart(summary).frame(minWidth: 310)
+                mostUsed(summary).frame(minWidth: 220, idealWidth: 250, maxWidth: 270)
             }
-            VStack(alignment: .leading, spacing: 14) {
-                usageChart
+            VStack(alignment: .leading, spacing: AtlasSpace.l) {
+                usageChart(summary)
                 AtlasDivider()
-                mostUsed
+                mostUsed(summary)
             }
         }
     }
 
-    private var usageChart: some View {
-        let days = recentCalls()
+    private func usageChart(_ summary: ActivitySummary) -> some View {
+        let days = recentCalls(summary)
         let peak = days.map(\.count).max() ?? 0
         return VStack(alignment: .leading, spacing: 8) {
             Text("Last 14 Days").font(AtlasFont.label).accessibilityAddTraits(.isHeader)
             if peak == 0 {
-                emptyText("No skill calls in the last 14 days.")
+                emptyText("No confirmed skill uses in the last 14 days.")
             } else {
                 Chart(days) { day in
-                    BarMark(x: .value("Day", day.date, unit: .day), y: .value("Skill calls", day.count))
+                    BarMark(x: .value("Day", day.date, unit: .day), y: .value("Confirmed uses", day.count))
                         .foregroundStyle(AtlasColor.ink)
                 }
                 .chartXAxis {
@@ -166,16 +166,15 @@ struct HomeDashboard: View {
                     }
                 }
                 .frame(height: 140)
-                .accessibilityLabel("Daily skill calls over the last 14 days")
+                .accessibilityLabel("Confirmed skill uses per day over the last 14 days")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func recentCalls() -> [DailyCalls] {
-        let totals = model.reports.values.reduce(into: [Date: Int]()) { counts, report in
-            counts.merge(report.callsByDay, uniquingKeysWith: +)
-        }
+    /// Confirmed uses per day, like the Activity screen's default chart.
+    private func recentCalls(_ summary: ActivitySummary) -> [DailyCalls] {
+        let totals = Dictionary(summary.daily().map { ($0.day, $0.counts.observed) }, uniquingKeysWith: +)
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: .now)
         return (-13...0).compactMap { offset in
@@ -183,22 +182,18 @@ struct HomeDashboard: View {
         }
     }
 
-    private var mostUsed: some View {
-        let ranked = skills.compactMap { skill -> (entry: SkillEntry, count: Int)? in
-            let matches = model.reports.values.flatMap { $0.activity(for: skill) }
-            guard let lastUsed = matches.map(\.lastUsed).max() else { return nil }
-            let count = matches.reduce(0) { $0 + $1.count }
-            return (SkillEntry(skill: skill, date: lastUsed,
-                               detail: "\(count.formatted()) \(count == 1 ? "call" : "calls")"), count)
-        }.sorted { lhs, rhs in
-            lhs.count == rhs.count ? newestFirst(lhs.entry, rhs.entry) : lhs.count > rhs.count
+    private func mostUsed(_ summary: ActivitySummary) -> some View {
+        let ranked = summary.mostUsed(limit: 3).compactMap { usage -> SkillEntry? in
+            guard let skill = skills.first(where: { $0.id == usage.id }), let lastUsed = usage.counts.lastUsed else { return nil }
+            let count = usage.counts.observed
+            return SkillEntry(skill: skill, date: lastUsed, detail: "\(count.formatted()) \(count == 1 ? "use" : "uses")")
         }
         return VStack(alignment: .leading, spacing: 8) {
             Text("Most Used").font(AtlasFont.label).accessibilityAddTraits(.isHeader)
             if ranked.isEmpty {
-                emptyText("No calls matched skills in your library.")
+                emptyText("No confirmed uses of skills in your library.")
             } else {
-                entryRows(ranked.prefix(3).map(\.entry))
+                entryRows(ranked)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
