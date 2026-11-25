@@ -10,7 +10,7 @@ tolerated.
 
 ## Reporting
 
-Report unacceptable behaviour privately to the maintainers at **CONTACT_EMAIL_TO_BE_ADDED**. Only the
+Report unacceptable behaviour privately to the maintainers at **teodorik@augustoffice.com**. Only the
 maintainers read reports, and we keep them confidential. Following the Covenant's enforcement
 guidelines, maintainers may remove, edit or reject contributions, and ban contributors temporarily
 or permanently.
