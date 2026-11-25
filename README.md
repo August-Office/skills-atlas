@@ -11,7 +11,7 @@ Atlas runs locally on macOS. It's free under the [MIT License](LICENSE) and has 
 
 - Browse the skill folders of 21 [supported agents](docs/AGENTS.md), including Claude Code, Codex,
   Cursor, Gemini CLI, GitHub Copilot and OpenCode. The library refreshes when those folders change.
-- Open **Multiple versions** to find copies that differ, even if only a supporting file changed.
+- Open **Multiple Versions** to find copies that differ, even if only a supporting file changed.
 - Review the files before installing a skill from a folder or [Skills.sh](https://skills.sh).
   Atlas flags hidden and executable files and asks for another review if the folder changes.
 - Send individual copies to the Trash. For a symlink, Atlas moves the link and leaves its target in place.

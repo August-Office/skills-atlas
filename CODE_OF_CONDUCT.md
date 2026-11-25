@@ -10,7 +10,7 @@ tolerated.
 
 ## Reporting
 
-Report unacceptable behaviour privately to the maintainers at **CONTACT_EMAIL_TO_BE_ADDED**. Reports
-are read only by the maintainers, handled promptly and kept confidential. Maintainers may remove,
-edit or reject contributions, and temporarily or permanently ban contributors, following the
-Covenant's enforcement guidelines.
+Report unacceptable behaviour privately to the maintainers at **CONTACT_EMAIL_TO_BE_ADDED**. Only the
+maintainers read reports, and we keep them confidential. Following the Covenant's enforcement
+guidelines, maintainers may remove, edit or reject contributions, and ban contributors temporarily
+or permanently.

@@ -4,13 +4,13 @@
 
 Choose **Browse Library** on Home, then search by skill name, author, description, source, or path. Atlas shows a byline when a skill credits its author. If Atlas knows only the repository owner, it labels that name **Published by**.
 
-Under **Library Tools**, **Multiple versions** shows skills whose copies differ anywhere in the package, including supporting files. Skills that share a name but come from different sources are listed separately. To look inside a repo, use **Add Project…** in the sidebar.
+Under **Library Tools**, **Multiple Versions** shows skills whose copies differ anywhere in the package, including supporting files. Skills that share a name but come from different sources are listed separately. To look inside a repo, use **Add Project…** in the sidebar.
 
 Open a skill’s **Overview → Skill Dates** to see its publication and update dates when the author lists them. **Check GitHub History** looks up the first commit for the instruction file and the latest change to its folder. **Edited on this Mac** comes from the local copy.
 
 Atlas looks in the skill folders of every [supported agent](AGENTS.md). Shared folders and linked copies show up in the same library. Agent settings and project trust still determine which copies an agent loads.
 
-Open **Library Tools → Plugin cache** to inspect what Codex has cached. Choose **Review Cache…** to see which plugin versions Atlas can move to Trash and why it keeps the others. Select the older versions you want to remove, then choose **Move to Trash**. This moves the entire selected version, including its skills and supporting files. To remove the only copy of a plugin you no longer need, uninstall the plugin in Codex.
+Open **Library Tools → Plugin Cache** to inspect what Codex has cached. Choose **Review Cache…** to see which plugin versions Atlas can move to Trash and why it keeps the others. Select the older versions you want to remove, then choose **Move to Trash**. This moves the entire selected version, including its skills and supporting files. To remove the only copy of a plugin you no longer need, uninstall the plugin in Codex.
 
 ## Install or remove a copy
 

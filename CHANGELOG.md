@@ -23,7 +23,7 @@ First public release (0.1.0). When it ships, this section becomes `## [0.1.0] - 
 - Library of every skill on the Mac across 21 [supported agents](docs/AGENTS.md), with search, a Home
   dashboard of your library and recent skills, a skill inspector with skill dates, and live refresh
   through FSEvents when skill folders change. Custom agents and skill folders go in `agents.json`.
-- **Multiple versions**: finds copies of a skill that differ, including in supporting files.
+- **Multiple Versions**: finds copies of a skill that differ, including in supporting files.
 - Skill identity by package fingerprint, resolved folder and source, so same-named skills from
   different authors stay separate. Fingerprints are SHA-256 over every file, link target and execute bit.
 - Enabled and disabled states from Claude Code `enabledPlugins`, Codex `config.toml` and Gemini CLI

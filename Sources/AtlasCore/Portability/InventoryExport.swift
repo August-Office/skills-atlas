@@ -111,7 +111,7 @@ public struct LibraryInventory: Codable, Sendable {
             lines += ["## Projects", ""]
             for project in projects {
                 let nested = project.scopes.filter { !$0.isEmpty }
-                lines.append("- **\(Self.escape(project.name))** — `\(project.path)`\(project.available ? "" : " (unavailable)")"
+                lines.append("- **\(Self.escape(project.name))**: `\(project.path)`\(project.available ? "" : " (unavailable)")"
                              + (nested.isEmpty ? "" : " · nested: " + nested.map { "`\($0)`" }.joined(separator: ", ")))
             }
             lines.append("")
