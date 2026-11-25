@@ -321,6 +321,14 @@ final class LibraryModel {
                 reloadRequested = true
                 continue
             }
+            // Fetched before anything is published, so the sidebar's Agents list doesn't appear a
+            // moment after the skills do.
+            let statuses = await library.agentStatuses()
+            guard snapshot == project, includeICloud == iCloudEnabled else {
+                reloadRequested = true
+                continue
+            }
+            agentStatuses = statuses
             skillCountsByAgent = catalog.skills.reduce(into: [:]) { counts, skill in
                 let agents = Set(skill.locations.filter { $0.scope != .cache }.flatMap(\.agents))
                 for agent in agents { counts[agent, default: 0] += 1 }
@@ -330,7 +338,6 @@ final class LibraryModel {
             issues = catalog.issues
             self.catalog = catalog
             refreshHealth()
-            agentStatuses = await library.agentStatuses()
             hasLoaded = true
             hasLoadedPluginCache = includePluginCache
         } while reloadRequested

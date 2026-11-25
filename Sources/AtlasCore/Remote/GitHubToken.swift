@@ -29,6 +29,14 @@ public struct KeychainGitHubToken: GitHubTokenProvider {
         return token
     }
 
+    /// Whether a token is saved, without reading it. The secret stays in the Keychain.
+    public var isSaved: Bool {
+        var query = query
+        query[kSecReturnAttributes as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        return SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
+    }
+
     public func save(_ token: String) throws {
         let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty, token.utf8.count <= 512, token.allSatisfy({ $0.isASCII && !$0.isWhitespace }) else {

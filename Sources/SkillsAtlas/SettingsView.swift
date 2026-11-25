@@ -122,6 +122,8 @@ private struct GeneralSettings: View {
         }
         .formStyle(.grouped)
         .onAppear { updates.refreshTokenState() }
+        // An unsaved token shouldn't sit in memory after the window closes.
+        .onDisappear { token = "" }
     }
 
     /// Uses the same Keychain store as the Updates screen. The token is cleared after a save and never shown.
@@ -165,6 +167,8 @@ private struct AgentSettingsView: View {
     @State private var pendingFolder: PendingFolder?
     /// Set when `agents.json` can't be read. Editing stays off so Atlas never replaces the file.
     @State private var damaged = false
+    /// False until the saved settings are read. Saving earlier would replace them with an empty list.
+    @State private var loaded = false
 
     private struct PendingFolder: Identifiable {
         let url: URL
@@ -208,7 +212,7 @@ private struct AgentSettingsView: View {
                 }
                 Button("Add Folder…", action: addFolder)
             }
-            .disabled(damaged)
+            .disabled(damaged || !loaded)
 
             Section("Custom Agents") {
                 ForEach(settings.customAgents) { agent in
@@ -245,12 +249,13 @@ private struct AgentSettingsView: View {
                               || !(newAgentFolder.hasPrefix("/") || newAgentFolder.hasPrefix("~/")))
                 }
             }
-            .disabled(damaged)
+            .disabled(damaged || !loaded)
         }
         .formStyle(.grouped)
         .task {
             do {
                 settings = try await model.library.agentSettings()
+                loaded = true
             } catch {
                 damaged = true
                 self.error = error.localizedDescription

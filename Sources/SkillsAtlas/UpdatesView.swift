@@ -56,7 +56,7 @@ final class UpdatesStore {
     }
 
     func refreshTokenState() {
-        hasToken = RemoteAccess.token.token() != nil
+        hasToken = RemoteAccess.token.isSaved
     }
 
     /// One GitHub request per repository. Called from Check for Updates, or by `checkIfDue`.
