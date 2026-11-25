@@ -306,6 +306,8 @@ public struct Skill: Identifiable, Sendable {
 public struct ScanIssue: Identifiable, Hashable, Sendable {
     public enum Kind: String, Sendable {
         case unreadableFolder, brokenLink, invalidManifest, oversizedPackage, history
+        /// A skills folder holds more folders than Atlas walks, usually through a link to a large tree.
+        case tooManyFolders
     }
 
     public var id: String { "\(kind.rawValue):\(path ?? ""):\(message)" }
@@ -326,6 +328,7 @@ public struct ScanIssue: Identifiable, Hashable, Sendable {
         case .invalidManifest: "SKILL.md can’t be read"
         case .oversizedPackage: "Package too large to fingerprint"
         case .history: "Atlas history"
+        case .tooManyFolders: "Too many folders to search"
         }
     }
 }

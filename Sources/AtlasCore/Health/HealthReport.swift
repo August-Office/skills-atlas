@@ -322,7 +322,7 @@ struct HealthAnalyzer: Sendable {
         let kind: HealthItemKind = switch issue.kind {
         case .brokenLink: .brokenLink
         case .invalidManifest: .invalidManifest
-        case .unreadableFolder: .unreadableFolder
+        case .unreadableFolder, .tooManyFolders: .unreadableFolder
         case .oversizedPackage: .oversizedPackage
         case .history: .historyProblem
         }

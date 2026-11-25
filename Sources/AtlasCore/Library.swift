@@ -421,13 +421,23 @@ public actor Library {
         return skillFolders(in: root, issues: &ignored)
     }
 
-    func skillFolders(in root: SkillRoot, issues: inout [ScanIssue]) -> [URL] {
+    /// Folders one root may walk. Roots are up to 8 levels deep and links are followed, so a link to
+    /// a large tree (`~/.agents/skills/all -> ~`) would otherwise make every scan crawl it.
+    static let maxFoldersPerRoot = 20_000
+
+    func skillFolders(in root: SkillRoot, issues: inout [ScanIssue], maxFolders: Int = maxFoldersPerRoot) -> [URL] {
         var found: [URL] = []
         var broken: [ScanIssue] = []
+        var budget = maxFolders
 
         func visit(_ folder: URL, depth: Int, ancestors: Set<String>) {
             let resolved = folder.resolvingSymlinksInPath().path
-            guard !ancestors.contains(resolved) else { return }
+            guard !ancestors.contains(resolved), budget > 0 else { return }
+            budget -= 1
+            if budget == 0 {
+                broken.append(ScanIssue(.tooManyFolders, path: root.url.path,
+                                        "Atlas stopped after \(maxFolders.formatted()) folders, so some skills here may be missing. Check for links to large folders, such as your home folder."))
+            }
             // Without search permission SKILL.md can't even be seen, so the skill would vanish silently.
             if depth > 0, access(folder.path, R_OK | X_OK) != 0 {
                 broken.append(ScanIssue(.unreadableFolder, path: folder.path,

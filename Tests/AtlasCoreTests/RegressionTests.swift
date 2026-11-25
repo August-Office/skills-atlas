@@ -59,6 +59,24 @@ struct ScanRegressionTests {
         let snapshot = try await fixture.library.refreshActivity(agents: [.claude])
         #expect(snapshot.buckets.map(\.successes) == [1])
     }
+
+    /// Links are followed, so a link to a large tree must not make every scan crawl it.
+    @Test func linkToALargeTreeIsWalkedWithinABudget() async throws {
+        let fixture = try TestHome()
+        defer { fixture.cleanUp() }
+        for index in 0..<30 { try fixture.makeSkill(at: "big/group\(index)/s\(index)", name: "s\(index)") }
+        let root = fixture.home.appending(path: ".agents/skills")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: root.appending(path: "big"), withDestinationURL: fixture.home.appending(path: "big"))
+        let skillRoot = SkillRoot(url: root, agents: [.codex], scope: .personal, depth: 6)
+        var issues: [ScanIssue] = []
+        let found = await fixture.library.skillFolders(in: skillRoot, issues: &issues, maxFolders: 10)
+        #expect(found.count < 10)
+        #expect(issues.map(\.kind) == [.tooManyFolders])
+        issues = []
+        #expect(await fixture.library.skillFolders(in: skillRoot, issues: &issues).count == 30)
+        #expect(issues.isEmpty)
+    }
 }
 
 struct YAMLRegressionTests {
