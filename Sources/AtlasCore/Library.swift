@@ -418,6 +418,12 @@ public actor Library {
         func visit(_ folder: URL, depth: Int, ancestors: Set<String>) {
             let resolved = folder.resolvingSymlinksInPath().path
             guard !ancestors.contains(resolved) else { return }
+            // Without search permission SKILL.md can't even be seen, so the skill would vanish silently.
+            if depth > 0, access(folder.path, R_OK | X_OK) != 0 {
+                broken.append(ScanIssue(.unreadableFolder, path: folder.path,
+                                        "Atlas doesn’t have permission to read this folder, so any skill in it is missing from the library. Check its permissions in Finder."))
+                return
+            }
             if exists(folder.appending(path: "SKILL.md")) {
                 found.append(folder)
                 if depth > 0 { return }
