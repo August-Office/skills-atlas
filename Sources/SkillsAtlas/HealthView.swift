@@ -133,7 +133,7 @@ struct HealthView: View {
         let levels = FindingSeverity.allCases.reversed().filter { $0 >= minimum }
         let visible = report.items.filter { $0.severity >= minimum }
         if report.items.isEmpty {
-            AtlasCard { NoFindingsView(subject: "your library", listsChecks: false).padding(16) }
+            AtlasCard { NoFindingsView(subject: "your library", listsChecks: false).padding(AtlasSpace.l) }
         } else if visible.isEmpty {
             let hidden = report.items.count
             AtlasCard {
@@ -143,7 +143,7 @@ struct HealthView: View {
                         .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(16)
+                .padding(AtlasSpace.l)
             }
         }
         ForEach(levels, id: \.self) { severity in
@@ -215,7 +215,7 @@ private struct HealthKindSection: View {
             }
             .font(AtlasFont.label)
             .foregroundStyle(AtlasColor.muted)
-            .padding(.top, 4)
+            .padding(.top, AtlasSpace.xs)
             ForEach(showingAll ? items : Array(items.prefix(Self.limit))) { item in
                 HealthItemRow(item: item, names: names, openSkill: openSkill)
                 if item.id != items.last?.id { AtlasDivider() }
@@ -275,11 +275,11 @@ private struct HealthItemRow: View {
                             }
                         }
                     }
-                    .padding(.top, 4)
+                    .padding(.top, AtlasSpace.xs)
                 } label: {
                     Text(detailLabel).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                 }
-                .padding(.leading, 24)
+                .padding(.leading, AtlasSpace.xl)
             }
         }
         .padding(.vertical, 6)

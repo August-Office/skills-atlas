@@ -201,7 +201,7 @@ struct AddToCollectionSheet: View {
                 if collections.isEmpty {
                     Text("No collections yet. Name one below.")
                         .foregroundStyle(AtlasColor.muted)
-                        .padding(16)
+                        .padding(AtlasSpace.l)
                         .frame(maxWidth: .infinity)
                 } else {
                     ScrollView {
@@ -217,8 +217,8 @@ struct AddToCollectionSheet: View {
                                     }
                                 }
                                 .toggleStyle(.checkbox)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
+                                .padding(.horizontal, AtlasSpace.m)
+                                .padding(.vertical, AtlasSpace.s)
                             }
                         }
                     }
@@ -236,8 +236,8 @@ struct AddToCollectionSheet: View {
             if let error { ErrorLine(message: error) }
         } buttons: {
             Button("Manage Collections…") {
+                model.afterSheet = { [model] in model.showingCollections = true }
                 dismiss()
-                model.showingCollections = true
             }
             Spacer()
             Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
@@ -364,8 +364,8 @@ private struct LockfileEntryRow: View {
                     .help(entry.fingerprint ?? "No fingerprint")
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, AtlasSpace.m)
+        .padding(.vertical, AtlasSpace.s)
     }
 }
 
@@ -445,8 +445,8 @@ struct LockfileReportSheet: View {
                                     Spacer()
                                     Text(item.present ? "Present" : "Missing").font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                                 }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
+                                .padding(.horizontal, AtlasSpace.m)
+                                .padding(.vertical, AtlasSpace.s)
                             }
                         }
                     }
@@ -484,8 +484,8 @@ struct LockfileReportSheet: View {
                     .help("Fingerprint now: \(actual ?? "none")")
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, AtlasSpace.m)
+        .padding(.vertical, AtlasSpace.s)
         .accessibilityElement(children: .combine)
     }
 }
@@ -517,7 +517,7 @@ struct WarningBox: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(12)
+        .padding(AtlasSpace.m)
         .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(AtlasColor.border))
         .accessibilityElement(children: .combine)

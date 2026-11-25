@@ -55,8 +55,9 @@ struct SkillInspector: View {
                         InstructionView(library: model.library, skill: skill, location: location)
                             .id(location.id)
                     case .files:
+                        // Keyed on the fingerprint too, so the list re-reads after a rescan finds changes.
                         SkillFiles(library: model.library, folder: location.folder)
-                            .id(location.id)
+                            .id(location.id + (location.fingerprint ?? ""))
                     case .versions:
                         SkillVersionsView(model: model, skill: skill, location: location)
                             .id(location.id)
@@ -67,7 +68,7 @@ struct SkillInspector: View {
                     }
                 }
                 .frame(maxWidth: 800, alignment: .leading)
-                .padding(.horizontal, 24)
+                .padding(.horizontal, AtlasSpace.xl)
                 .padding(.vertical, 20)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -137,9 +138,9 @@ struct SkillInspector: View {
             }
         }
         .frame(maxWidth: 800, alignment: .leading)
-        .padding(.horizontal, 24)
+        .padding(.horizontal, AtlasSpace.xl)
         .padding(.top, AtlasSpace.xl)
-        .padding(.bottom, 12)
+        .padding(.bottom, AtlasSpace.m)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -162,7 +163,7 @@ struct SkillInspector: View {
                         }
                         Text("·").accessibilityHidden(true)
                     }
-                    Text(skill.isCacheOnly ? "Plugin cache" : "\(skill.locations.count) \(skill.locations.count == 1 ? "copy" : "copies") on this Mac")
+                    Text(skill.isCacheOnly ? "Plugin Cache" : "\(skill.locations.count) \(skill.locations.count == 1 ? "copy" : "copies") on this Mac")
                 }
                 .font(AtlasFont.caption)
                 .foregroundStyle(AtlasColor.muted)
@@ -239,12 +240,12 @@ struct SkillInspector: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .padding(4)
+        .padding(AtlasSpace.xs)
         .background(AtlasColor.fill, in: shape)
         .overlay(shape.strokeBorder(AtlasColor.border).allowsHitTesting(false))
         .animation(reduceMotion ? AtlasMotion.reducedSelection : AtlasMotion.selection, value: tab)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Skill details")
+        .accessibilityLabel("Skill Details")
     }
 
     private var tabIndicator: some View {
@@ -276,7 +277,7 @@ struct SkillInspector: View {
                     .help("See line by line where the copies’ instructions differ")
                 }
                 .help("Agents may behave differently depending on which copy they load")
-                .padding(12)
+                .padding(AtlasSpace.m)
                 .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(AtlasColor.border))
             }
@@ -319,12 +320,12 @@ struct SkillInspector: View {
                         stopSyncing: { cloudAction = .stop(row) },
                         openDirectorySkill: openDirectorySkill
                     )
-                    if row.id != skill.locations.last?.id { AtlasDivider().padding(.vertical, 3) }
+                    if row.id != skill.locations.last?.id { AtlasDivider().padding(.vertical, AtlasSpace.xs) }
                 }
             }
 
             if !skill.manifest.metadata.isEmpty {
-                DisclosureGroup("Details from the skill file") {
+                DisclosureGroup("Details from the Skill File") {
                     ForEach(skill.manifest.metadata.keys.sorted(), id: \.self) { key in
                         let value = skill.manifest.metadata[key] ?? ""
                         LabeledContent(key == "model" ? "Declared model" : key.replacingOccurrences(of: "-", with: " ").capitalized) {
@@ -345,51 +346,60 @@ struct SkillInspector: View {
     }
 
     private var activity: some View {
-        Group {
-            DetailGroup(title: "Model Activity") {
-                let sources = ActivityScanControls.sources
-                if model.reports.isEmpty {
-                    Text("Choose an agent to see which models called this skill.")
+        DetailGroup(title: "Model Activity") {
+            if let summary = model.activitySummary {
+                let detail = summary.details(for: skill.id)
+                if detail.byModel.isEmpty {
+                    Text("This skill didn’t appear in the history Atlas scanned.")
                         .foregroundStyle(AtlasColor.muted)
-                } else {
-                    let activity = sources.flatMap { model.reports[$0]?.activity(for: skill) ?? [] }
-                        .sorted { $0.lastUsed > $1.lastUsed }
-                    if activity.isEmpty {
-                        Text("This skill didn’t appear in the sessions Atlas scanned.")
-                            .foregroundStyle(AtlasColor.muted)
-                    }
-                    ForEach(activity) { row in
-                        HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: "cpu").foregroundStyle(AtlasColor.muted)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(row.model).font(AtlasFont.rowTitle).copyable(row.model)
-                                Text("\(row.agent.name) · Last used \(formattedDate(row.lastUsed))"
-                                     + (row.inferredCount > 0 ? " · \(row.inferredCount) inferred" : ""))
-                                    .font(AtlasFont.caption)
-                                    .foregroundStyle(AtlasColor.muted)
-                            }
-                            Spacer()
-                            Text("\(row.count) \(row.count == 1 ? "call" : "calls")")
-                                .font(AtlasFont.metadata)
-                                .foregroundStyle(AtlasColor.muted)
-                        }
-                    }
-                    Divider()
-                    ForEach(sources) { source in
-                        if let report = model.reports[source] {
-                            Text("\(source.name) · \(report.scanned) scanned, \(report.skipped) skipped · \(formattedDate(report.generatedAt))")
+                }
+                ForEach(detail.byModel) { row in
+                    let name = row.isUnknown ? "Unknown model" : row.id
+                    let uses = row.counts.observed + row.counts.inferred
+                    HStack(alignment: .top, spacing: AtlasSpace.m) {
+                        Image(systemName: "cpu").foregroundStyle(AtlasColor.muted).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: AtlasSpace.xs) {
+                            Text(name).font(AtlasFont.rowTitle).copyable(name)
+                            Text(modelDetail(row))
                                 .font(AtlasFont.caption)
                                 .foregroundStyle(AtlasColor.muted)
                         }
+                        Spacer()
+                        Text("\(uses) \(uses == 1 ? "use" : "uses")")
+                            .font(AtlasFont.metadata)
+                            .foregroundStyle(AtlasColor.muted)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                AtlasDivider()
+                ForEach(Library.activityAgents.filter(summary.scannedAgents.contains)) { agent in
+                    if let coverage = summary.coverage[agent] {
+                        Text("\(agent.name) · \(coverage.files) \(coverage.files == 1 ? "file" : "files") read"
+                             + (coverage.skipped > 0 ? ", \(coverage.skipped) skipped" : "")
+                             + (coverage.refreshedAt.map { " · \(formattedDate($0))" } ?? ""))
+                            .font(AtlasFont.caption)
+                            .foregroundStyle(AtlasColor.muted)
                     }
                 }
-
-                ActivityScanControls(model: model)
-                Text("Atlas counts successful activations across all copies. Inferred uses, such as Codex reading SKILL.md, are included and labelled.")
-                    .font(AtlasFont.caption)
+            } else {
+                Text("Scan local history to see which models used this skill.")
                     .foregroundStyle(AtlasColor.muted)
             }
+
+            ActivityScanButton(model: model)
+            Text("Atlas counts successful uses across all copies. Possible uses, such as Codex reading SKILL.md, are included and labelled.")
+                .font(AtlasFont.caption)
+                .foregroundStyle(AtlasColor.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private func modelDetail(_ row: ActivitySummary.Breakdown) -> String {
+        var parts: [String] = []
+        if let last = row.counts.lastUsed { parts.append("Last used \(formattedDate(last))") }
+        if row.counts.inferred > 0 { parts.append("\(row.counts.inferred) possible") }
+        if row.counts.failures > 0 { parts.append("\(row.counts.failures) failed") }
+        return parts.joined(separator: " · ")
     }
 }
 
@@ -460,12 +470,12 @@ private struct LocationRow: View {
                         Button("Move to Trash…", role: .destructive, action: trash)
                     }
                 } label: {
-                    Label("Location actions", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                    Label("Location Actions", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
             }
-            DisclosureGroup("Folder details") {
+            DisclosureGroup("Folder Details") {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(primaryPath)
                         .font(AtlasFont.mono)
@@ -591,6 +601,7 @@ struct InstructionView: View {
     @State private var errorMessage: String?
     @State private var compareID: String?
     @State private var comparison: SkillInstructions?
+    @State private var comparisonError: String?
     @State private var copied = false
 
     private var versions: [SkillLocation] { skill.otherVersions(than: location) }
@@ -610,7 +621,7 @@ struct InstructionView: View {
                     if instructions.body.isEmpty { emptyBody } else { MarkdownDocument(source: instructions.body) }
                 case .source:
                     if !instructions.frontmatter.isEmpty {
-                        DisclosureGroup("Skill file header") {
+                        DisclosureGroup("Skill File Header") {
                             documentText(instructions.frontmatter).padding(.top, AtlasSpace.s)
                         }
                         .help("The YAML header between the --- lines. Agents read the name and description here to decide when to use the skill.")
@@ -622,6 +633,9 @@ struct InstructionView: View {
                         InstructionDiff(base: Self.fullText(instructions), other: Self.fullText(comparison),
                                         baseLabel: Self.shortPath(location), otherLabel: Self.shortPath(other))
                             .id(other.id)
+                    } else if let comparisonError {
+                        Label(comparisonError, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(AtlasColor.muted)
                     } else {
                         ProgressView("Reading the other version…").controlSize(.small)
                     }
@@ -648,7 +662,13 @@ struct InstructionView: View {
         .task(id: mode == .compare ? compareLocation?.id : nil) {
             guard mode == .compare, let other = compareLocation else { return }
             comparison = nil
-            comparison = try? await library.instructions(for: other.file)
+            comparisonError = nil
+            do {
+                let document = try await library.instructions(for: other.file)
+                if !Task.isCancelled { comparison = document }
+            } catch {
+                if !Task.isCancelled { comparisonError = error.localizedDescription }
+            }
         }
     }
 

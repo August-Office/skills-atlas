@@ -44,7 +44,7 @@ struct AvailabilityMatrixView: View {
         }
         .font(AtlasFont.body)
         .foregroundStyle(AtlasColor.ink)
-        .padding(24)
+        .padding(AtlasSpace.sheet)
         .frame(minWidth: 760, idealWidth: 900, minHeight: 540, idealHeight: 620)
         .background(AtlasColor.canvas)
         .task {
@@ -108,7 +108,7 @@ struct AvailabilityMatrixView: View {
                                             .frame(width: Self.columnWidth, alignment: .leading)
                                     }
                                 }
-                                .padding(.horizontal, 12)
+                                .padding(.horizontal, AtlasSpace.m)
                                 .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
                                 .overlay(alignment: .bottom) { AtlasDivider() }
                             }
@@ -125,7 +125,7 @@ struct AvailabilityMatrixView: View {
                             }
                             .font(AtlasFont.label)
                             .foregroundStyle(AtlasColor.muted)
-                            .padding(.horizontal, 12)
+                            .padding(.horizontal, AtlasSpace.m)
                             .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
                             .background(AtlasColor.inset)
                             .overlay(alignment: .bottom) { AtlasDivider() }
@@ -169,7 +169,7 @@ struct AvailabilityMatrixView: View {
                 if outlier {
                     Text("≠")
                         .font(AtlasFont.rowTitle)
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, AtlasSpace.xs)
                         .background(AtlasColor.selected, in: RoundedRectangle(cornerRadius: 4))
                         .accessibilityLabel("Differs")
                 }
@@ -192,7 +192,7 @@ struct AvailabilityMatrixView: View {
     private func legend(_ catalog: ProjectCatalog) -> some View {
         HStack(spacing: 16) {
             Label("Differs from the most common version", systemImage: "notequal")
-            Label("Edited since install", systemImage: "pencil")
+            Label("Edited Since Install", systemImage: "pencil")
             if catalog.projects.isEmpty {
                 Label("Add projects in the sidebar to compare them", systemImage: "folder.badge.plus")
             }

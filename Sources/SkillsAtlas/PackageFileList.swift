@@ -55,7 +55,7 @@ struct PackageFileList: View {
                 Text(flag)
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
-                    .padding(.horizontal, 5)
+                    .padding(.horizontal, AtlasSpace.xs)
                     .background(AtlasColor.fill, in: RoundedRectangle(cornerRadius: 4))
             }
             if entry.kind == .file {

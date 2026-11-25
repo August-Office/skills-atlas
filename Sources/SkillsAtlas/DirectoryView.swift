@@ -142,20 +142,32 @@ struct DirectoryView: View {
     }
 
     private var topicShortcuts: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: AtlasSpace.s) {
             Text("Browse by Topic").font(AtlasFont.label).accessibilityAddTraits(.isHeader)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 110), spacing: 8), count: topics.count), spacing: 8) {
-                ForEach(topics, id: \.self) { topic in
-                    Button {
-                        search.query = topic
-                        submit()
-                    } label: {
-                        Text(topic).lineLimit(1).frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(AtlasButtonStyle())
+            // One row when it fits, otherwise two rows of three. Six fixed columns were wider than
+            // the page at the narrowest window and pushed the sidebar off-screen.
+            ViewThatFits(in: .horizontal) {
+                topicRow(topics)
+                VStack(spacing: AtlasSpace.s) {
+                    topicRow(Array(topics.prefix(3)))
+                    topicRow(Array(topics.dropFirst(3)))
                 }
             }
             .disabled(downloading != nil)
+        }
+    }
+
+    private func topicRow(_ topics: [String]) -> some View {
+        HStack(spacing: AtlasSpace.s) {
+            ForEach(topics, id: \.self) { topic in
+                Button {
+                    search.query = topic
+                    submit()
+                } label: {
+                    Text(topic).lineLimit(1).frame(minWidth: 110, maxWidth: .infinity)
+                }
+                .buttonStyle(AtlasButtonStyle())
+            }
         }
     }
 
@@ -184,12 +196,12 @@ struct DirectoryView: View {
                         .font(AtlasFont.section)
                         .accessibilityAddTraits(.isHeader)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
+                        .padding(AtlasSpace.l)
                         .background(AtlasColor.inset)
                     AtlasDivider()
                     ForEach(skills) { skill in
                         resultRow(skill, installedSkill: installed[skill.id.lowercased()])
-                        if skill.id != skills.last?.id { AtlasDivider().padding(.horizontal, 16) }
+                        if skill.id != skills.last?.id { AtlasDivider().padding(.horizontal, AtlasSpace.l) }
                     }
                 }
             }
@@ -249,7 +261,7 @@ struct DirectoryView: View {
             }
             .frame(width: 152, alignment: .trailing)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, AtlasSpace.l)
         .padding(.vertical, 10)
     }
 

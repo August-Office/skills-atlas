@@ -21,7 +21,7 @@ struct ActivityView: View {
         }
     }
 
-    private var summary: ActivitySummary? { model.activity?.summary(for: model.skills) }
+    private var summary: ActivitySummary? { model.activitySummary }
 
     var body: some View {
         ScrollView {
@@ -46,7 +46,7 @@ struct ActivityView: View {
                             unused(summary)
                             coverage(summary)
                         }
-                        .padding(.top, 8)
+                        .padding(.top, AtlasSpace.s)
                     }
                 } else if model.activityWorking {
                     ProgressView("Reading local agent history…")
@@ -141,7 +141,7 @@ struct ActivityView: View {
                 }
                 .frame(height: 160)
                 .accessibilityLabel("Skill uses per day")
-                Toggle("Include possible uses", isOn: $showInferred).toggleStyle(.checkbox)
+                Toggle("Include Possible Uses", isOn: $showInferred).toggleStyle(.checkbox)
                     .font(AtlasFont.caption)
             }
         }

@@ -210,9 +210,9 @@ struct BulkRemoveSheet: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                if candidate.id != rows.last?.id { AtlasDivider().padding(.horizontal, 12) }
+                .padding(.horizontal, AtlasSpace.m)
+                .padding(.vertical, AtlasSpace.s)
+                if candidate.id != rows.last?.id { AtlasDivider().padding(.horizontal, AtlasSpace.m) }
             }
         }
     }

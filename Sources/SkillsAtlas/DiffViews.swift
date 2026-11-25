@@ -183,8 +183,8 @@ struct FileDiffView: View {
             .font(AtlasFont.caption)
             .foregroundStyle(AtlasColor.muted)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 5)
+            .padding(.horizontal, AtlasSpace.m)
+            .padding(.vertical, AtlasSpace.xs)
             .background(AtlasColor.fill)
             .help(hunk.header)
     }
@@ -213,7 +213,7 @@ struct FileDiffView: View {
         }
         .font(AtlasFont.code)
         .textSelection(.enabled)
-        .padding(.horizontal, 8)
+        .padding(.horizontal, AtlasSpace.s)
         .padding(.vertical, 1)
         .background(tint.map { $0.opacity(0.12) } ?? .clear)
     }
@@ -258,7 +258,7 @@ struct DiffSheet: View {
         }
         .font(AtlasFont.body)
         .foregroundStyle(AtlasColor.ink)
-        .padding(24)
+        .padding(AtlasSpace.sheet)
         .frame(width: 820, height: 600)
         .background(AtlasColor.canvas)
     }

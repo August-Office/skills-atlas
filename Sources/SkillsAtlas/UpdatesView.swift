@@ -188,7 +188,7 @@ struct UpdatesView: View {
                     .help("A token raises the limit from 60 to 5,000 requests an hour")
             }
         }
-        .padding(12)
+        .padding(AtlasSpace.m)
         .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(AtlasColor.border))
     }
@@ -256,13 +256,13 @@ struct UpdatesView: View {
                             .help("Review and update \(quiet == 1 ? "1 skill" : "\(quiet) skills") that have no local changes")
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, quiet > 0 ? 9 : 16)
+                .padding(.horizontal, AtlasSpace.l)
+                .padding(.vertical, quiet > 0 ? AtlasSpace.s : AtlasSpace.l)
                 .background(AtlasColor.inset)
                 AtlasDivider()
                 ForEach(candidates) { candidate in
                     row(candidate)
-                    if candidate.id != candidates.last?.id { AtlasDivider().padding(.horizontal, 16) }
+                    if candidate.id != candidates.last?.id { AtlasDivider().padding(.horizontal, AtlasSpace.l) }
                 }
             }
         }
@@ -316,7 +316,7 @@ struct UpdatesView: View {
             .buttonStyle(.borderless)
             .help("Open \(candidate.location.manifest.name) in Library")
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, AtlasSpace.l)
         .padding(.vertical, 10)
     }
 
@@ -433,7 +433,7 @@ private struct UpdateReviewSheet: View {
         }
         .font(AtlasFont.body)
         .foregroundStyle(AtlasColor.ink)
-        .padding(24)
+        .padding(AtlasSpace.sheet)
         .frame(width: 820, height: plan.requiresDecision ? 680 : 600)
         .background(AtlasColor.canvas)
         .interactiveDismissDisabled(working)
@@ -589,7 +589,7 @@ private struct BatchUpdateSheet: View {
         }
         .font(AtlasFont.body)
         .foregroundStyle(AtlasColor.ink)
-        .padding(24)
+        .padding(AtlasSpace.sheet)
         .frame(width: 820, height: 620)
         .background(AtlasColor.canvas)
         .interactiveDismissDisabled(phase == .applying)
@@ -718,7 +718,7 @@ struct GitHubTokenSheet: View {
         }
         .font(AtlasFont.body)
         .foregroundStyle(AtlasColor.ink)
-        .padding(24)
+        .padding(AtlasSpace.sheet)
         .frame(width: 460)
         .background(AtlasColor.canvas)
         .onAppear { store.refreshTokenState() }

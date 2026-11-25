@@ -25,7 +25,10 @@ struct CollectionsView: View {
                         .foregroundStyle(AtlasColor.muted)
                 }
                 Spacer()
-                Button("Import…") { dismiss(); model.importCollection() }
+                Button("Import…") {
+                    model.afterSheet = { [model] in model.importCollection() }
+                    dismiss()
+                }
             }
             HStack(alignment: .top, spacing: 16) {
                 sidebar.frame(width: 220)
@@ -45,7 +48,7 @@ struct CollectionsView: View {
         .buttonStyle(AtlasButtonStyle())
         .font(AtlasFont.body)
         .foregroundStyle(AtlasColor.ink)
-        .padding(24)
+        .padding(AtlasSpace.sheet)
         .frame(width: 780, height: 560)
         .background(AtlasColor.canvas)
         .task { await load() }
@@ -124,7 +127,8 @@ struct CollectionsView: View {
                         .help(selectedSkill.map { "Add \($0.manifest.name)" } ?? "Select a skill in the library first.")
                     Button("Apply To…") {
                         commitEdits()
-                        model.planRequest = .collection(collections.first { $0.id == collection.id } ?? collection)
+                        let chosen = collections.first { $0.id == collection.id } ?? collection
+                        model.afterSheet = { [model] in model.planRequest = .collection(chosen) }
                         dismiss()
                     }
                     .buttonStyle(AtlasButtonStyle(prominent: true))
@@ -181,8 +185,8 @@ struct CollectionsView: View {
                                 .help("Remove from Collection")
                                 .accessibilityLabel("Remove \(item.name)")
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
+                            .padding(.horizontal, AtlasSpace.m)
+                            .padding(.vertical, AtlasSpace.s)
                         }
                     }
                 }
