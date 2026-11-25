@@ -17,7 +17,7 @@ public struct SkillTemplate: Identifiable, Hashable, Sendable {
     /// Quotes a scalar only when YAML would otherwise misread it.
     static func yamlScalar(_ value: String) -> String {
         let plain = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let parsed = try? Yams.load(yaml: "k: \(plain)") as? [String: Any], parsed["k"] as? String == plain {
+        if let parsed = try? SafeYAML.load("k: \(plain)") as? [String: Any], parsed["k"] as? String == plain {
             return plain
         }
         return (try? Yams.dump(object: plain).trimmingCharacters(in: .newlines)) ?? "\"\(plain)\""
@@ -188,7 +188,7 @@ extension Library {
         }
         let frontmatter = text.split(separator: "\n", omittingEmptySubsequences: false).dropFirst()
             .prefix { $0.trimmingCharacters(in: .whitespaces) != "---" }.joined(separator: "\n")
-        do { _ = try Yams.load(yaml: frontmatter) } catch let error as YamlError {
+        do { _ = try Yams.compose(yaml: frontmatter) } catch let error as YamlError {
             problems.append(ManifestProblem(message: "The frontmatter isn’t valid YAML. \(error)", line: nil))
         } catch {}
         if manifest.name.isEmpty {

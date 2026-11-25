@@ -285,15 +285,23 @@ public enum ManifestValidator {
         return tools
     }
 
+    /// Bounded like `SafeYAML`, because aliases can make a short block expand exponentially.
     private static func commands(in node: Node) -> [String] {
-        if let mapping = node.mapping {
-            return mapping.flatMap { key, value -> [String] in
-                if key.string == "command", let command = value.string { return [command] }
-                return commands(in: value)
+        var budget = SafeYAML.maxNodes
+        var found: [String] = []
+        func visit(_ node: Node, depth: Int) {
+            budget -= 1
+            guard budget >= 0, depth <= SafeYAML.maxDepth else { return }
+            if let mapping = node.mapping {
+                for (key, value) in mapping {
+                    if key.string == "command", let command = value.string { found.append(command) } else { visit(value, depth: depth + 1) }
+                }
+            } else if let sequence = node.sequence {
+                for item in sequence { visit(item, depth: depth + 1) }
             }
         }
-        if let sequence = node.sequence { return sequence.flatMap(commands) }
-        return []
+        visit(node, depth: 0)
+        return found
     }
 
     private static func describe(_ error: Error) -> (Int?, String) {

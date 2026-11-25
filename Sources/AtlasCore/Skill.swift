@@ -21,7 +21,7 @@ public struct SkillManifest: Sendable {
         let document = try ManifestDocument(data)
         let frontmatter = String(document.frontmatter)
         let root = try? Yams.compose(yaml: frontmatter)
-        let parsed = root?.any as? [String: Any]
+        let parsed = root.flatMap(SafeYAML.construct) as? [String: Any]
         // Keep scalars as written: `version: 1.10` must not become "1.1".
         let raw = root?.mapping
         let name = (parsed?["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
