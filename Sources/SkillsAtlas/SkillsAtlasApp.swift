@@ -194,7 +194,7 @@ final class LibraryModel {
         await watchForChanges()
     }
 
-    private static let log = Logger(subsystem: "com.skillsatlas.app", category: "library")
+    private static let log = Logger(subsystem: "com.augustoffice.SkillsAtlas", category: "library")
     private var watchTargets: [URL] = []
     private var watchTask: Task<Void, Never>?
 
