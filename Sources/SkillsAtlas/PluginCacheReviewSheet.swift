@@ -15,6 +15,7 @@ struct PluginCacheReviewSheet: View {
     @State private var loadError: String?
     @State private var copiedCommand: String?
     @State private var search = ""
+    @FocusState private var searchFocused: Bool
 
     private var removable: [PluginCacheVersion] { versions.filter(\.canRemove) }
     private var protected: [PluginCacheVersion] { versions.filter { !$0.canRemove } }
@@ -29,7 +30,7 @@ struct PluginCacheReviewSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Review Plugin Cache").atlasHeading().accessibilityAddTraits(.isHeader)
             if loading {
-                ProgressView("Checking plugin versions…")
+                AtlasProgress("Checking plugin versions…")
             } else if let loadError {
                 Label(loadError, systemImage: "exclamationmark.triangle")
                 Button("Try Again") { Task { await load() } }
@@ -40,8 +41,7 @@ struct PluginCacheReviewSheet: View {
                      ? "There’s nothing to clean up. Atlas keeps versions that Codex may still need."
                      : "Choose older plugin versions to move to Trash. Each version includes all its skills and supporting files.")
                 if versions.count > 8 {
-                    TextField("Find a plugin", text: $search)
-                        .textFieldStyle(.roundedBorder)
+                    AtlasSearchField(prompt: "Find a plugin", accessibilityTitle: "Find a Plugin", text: $search, focus: $searchFocused)
                         .disabled(moving)
                         .onChange(of: search) {
                             selection.formIntersection(Set(removable.filter(matchesSearch).map(\.id)))
@@ -89,7 +89,7 @@ struct PluginCacheReviewSheet: View {
             }
             Divider()
             HStack {
-                if moving { ProgressView("Moving to Trash…").controlSize(.small) }
+                if moving { AtlasProgress("Moving to Trash…") }
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).disabled(moving)
                 if !removable.isEmpty {

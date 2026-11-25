@@ -26,7 +26,7 @@ struct SkillsAtlasApp: App {
                     .disabled(!updater.canCheckForUpdates)
             }
             CommandGroup(after: .newItem) {
-                Button("Install Skill…") { library.chooseImport() }
+                Button("Install from a Folder…") { library.chooseImport() }
                     .keyboardShortcut("i", modifiers: [.command, .shift])
                     .disabled(library.presentsSheet)
                 Button("Review Plugin Cache…") { library.reviewingPluginCache = true }

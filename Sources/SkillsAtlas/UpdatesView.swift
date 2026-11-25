@@ -420,7 +420,7 @@ private struct UpdateReviewSheet: View {
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
                 Spacer()
-                if working { ProgressView().controlSize(.small) }
+                if working { AtlasProgress("Updating") }
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button(applyTitle) { apply() }
@@ -551,7 +551,7 @@ private struct BatchUpdateSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(plans, id: \.location.id) { plan in planRow(plan) }
-                    if phase == .preparing { ProgressView().controlSize(.small) }
+                    if phase == .preparing { AtlasProgress("Downloading updates") }
                     if !skipped.isEmpty {
                         DetailGroup(title: "Skipped", icon: "arrow.uturn.right") {
                             ForEach(Array(skipped.enumerated()), id: \.offset) { _, item in
@@ -569,7 +569,7 @@ private struct BatchUpdateSheet: View {
             .frame(maxHeight: .infinity)
             AtlasDivider()
             HStack {
-                if phase == .applying { ProgressView().controlSize(.small) }
+                if phase == .applying { AtlasProgress("Updating") }
                 Spacer()
                 if phase == .done {
                     Button("Done") { dismiss() }

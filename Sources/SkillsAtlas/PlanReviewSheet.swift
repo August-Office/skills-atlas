@@ -44,7 +44,7 @@ struct PlanReviewSheet: View {
                     ScrollView { groups(plan) }
                 }
             } else {
-                ProgressView("Checking destinations…")
+                AtlasProgress("Checking destinations…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             AtlasDivider()
@@ -261,10 +261,11 @@ struct PlanReviewSheet: View {
                     .toggleStyle(.checkbox)
                     .disabled(working)
             }
-            if working { ProgressView().controlSize(.small) }
+            if working { AtlasProgress("Working") }
             Spacer()
             if report != nil {
                 Button("Done") { close() }.keyboardShortcut(.defaultAction)
+                .buttonStyle(AtlasButtonStyle(prominent: true))
             } else {
                 Button("Cancel", role: .cancel) { close() }
                     .keyboardShortcut(.cancelAction)

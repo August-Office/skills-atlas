@@ -149,22 +149,47 @@ struct AtlasCard<Content: View>: View {
     }
 }
 
+/// The one loading indicator: a small spinner and a muted line that says what's happening.
+/// Labels end in an ellipsis. Pages centre it; inline uses sit beside the control they belong to.
+struct AtlasProgress: View {
+    let label: String
+
+    init(_ label: String) {
+        self.label = label.hasSuffix("…") ? label : label + "…"
+    }
+
+    var body: some View {
+        HStack(spacing: AtlasSpace.s) {
+            ProgressView().controlSize(.small)
+            Text(label)
+                .font(AtlasFont.caption)
+                .foregroundStyle(AtlasColor.muted)
+                .lineLimit(1)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+    }
+}
+
+/// Every search, filter and address field in the app. Escape clears it.
 struct AtlasSearchField: View {
     let prompt: String
     let accessibilityTitle: String
     @Binding var text: String
     var focus: FocusState<Bool>.Binding
+    var icon = "magnifyingglass"
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 6)
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
+            Image(systemName: icon)
                 .foregroundStyle(AtlasColor.muted)
                 .accessibilityHidden(true)
             TextField(prompt, text: $text)
                 .textFieldStyle(.plain)
                 .accessibilityLabel(accessibilityTitle)
                 .focused(focus)
+                .onExitCommand { if !text.isEmpty { text = "" } }
             if !text.isEmpty {
                 Button {
                     text = ""

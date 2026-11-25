@@ -12,6 +12,7 @@ struct AvailabilityMatrixView: View {
     /// Nil shows every agent.
     @State private var agent: Agent?
     @State private var search = ""
+    @FocusState private var searchFocused: Bool
 
     private static let nameWidth: CGFloat = 220
     private static let columnWidth: CGFloat = 132
@@ -32,13 +33,14 @@ struct AvailabilityMatrixView: View {
                 }
                 legend(catalog)
             } else {
-                ProgressView("Scanning the library and saved projects…")
+                AtlasProgress("Scanning the library and saved projects…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             AtlasDivider()
             HStack {
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                .buttonStyle(AtlasButtonStyle(prominent: true))
             }
             .buttonStyle(AtlasButtonStyle())
         }
@@ -64,9 +66,8 @@ struct AvailabilityMatrixView: View {
 
     private func controls(_ matrix: AvailabilityMatrix) -> some View {
         HStack(spacing: 12) {
-            TextField("Filter Skills", text: $search)
-                .textFieldStyle(.roundedBorder)
-                .frame(maxWidth: 220)
+            AtlasSearchField(prompt: "Filter skills", accessibilityTitle: "Filter Skills", text: $search, focus: $searchFocused)
+                .frame(maxWidth: 260)
             Picker("Agent", selection: $agent) {
                 Text("All Agents").tag(Agent?.none)
                 Divider()

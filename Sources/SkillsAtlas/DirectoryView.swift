@@ -180,7 +180,7 @@ struct DirectoryView: View {
                 .font(AtlasFont.caption)
                 .foregroundStyle(AtlasColor.muted)
         case .loading:
-            ProgressView("Searching Skills.sh…").controlSize(.small)
+            AtlasProgress("Searching Skills.sh…")
         case .failed(let message):
             Label(message, systemImage: "exclamationmark.triangle")
                 .foregroundStyle(AtlasColor.muted)

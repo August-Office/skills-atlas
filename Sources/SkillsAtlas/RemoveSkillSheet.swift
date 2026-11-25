@@ -73,7 +73,7 @@ struct RemoveSkillSheet: View {
             AtlasDivider()
             HStack {
                 if removing {
-                    ProgressView("Moving to Trash…").controlSize(.small)
+                    AtlasProgress("Moving to Trash…")
                 }
                 Spacer()
                 Button(failures.isEmpty ? "Cancel" : "Close", role: .cancel) { dismiss() }

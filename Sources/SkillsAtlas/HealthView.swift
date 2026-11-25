@@ -37,7 +37,7 @@ struct HealthView: View {
                 } else if let error {
                     Label(error, systemImage: "exclamationmark.triangle")
                 } else {
-                    ProgressView("Checking \(model.skills.count) skills")
+                    AtlasProgress("Checking \(model.skills.count) skills")
                         .frame(maxWidth: .infinity, minHeight: 240)
                 }
             }
@@ -330,7 +330,7 @@ struct SkillSecurityView: View {
             case .failure(let error):
                 Label(error.localizedDescription, systemImage: "exclamationmark.triangle").foregroundStyle(AtlasColor.muted)
             case nil:
-                ProgressView("Checking this copy").controlSize(.small)
+                AtlasProgress("Checking this copy")
             }
         }
         .task(id: location.id + (location.fingerprint ?? "")) {

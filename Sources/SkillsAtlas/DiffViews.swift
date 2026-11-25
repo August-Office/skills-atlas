@@ -93,7 +93,7 @@ struct FileDifferenceRow: View {
             Text(file.path)
                 .font(AtlasFont.metadata)
                 .lineLimit(1)
-                .truncationMode(.head)
+                .truncationMode(.middle)
                 .help(file.path)
             Spacer(minLength: 4)
             if file.isBinary {

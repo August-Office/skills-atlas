@@ -132,7 +132,7 @@ struct SkillVersionsView: View {
                     .buttonStyle(AtlasButtonStyle())
                     .disabled(working || !canReplace)
                     .help(canReplace ? "Save a copy of this skill now" : "Back up the original folder this copy links to")
-                if working { ProgressView().controlSize(.small) }
+                if working { AtlasProgress("Backing up") }
             }
         }
     }

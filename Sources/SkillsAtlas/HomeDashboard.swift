@@ -35,8 +35,7 @@ struct HomeDashboard: View {
                     .accessibilityAddTraits(.isHeader)
 
                 if !model.hasLoaded {
-                    ProgressView("Looking for skills on this Mac…")
-                        .controlSize(.small)
+                    AtlasProgress("Looking for skills on this Mac…")
                 } else if skills.isEmpty {
                     ContentUnavailableView {
                         Label("Find Your First Skill", systemImage: "square.grid.2x2")
@@ -45,7 +44,7 @@ struct HomeDashboard: View {
                     } actions: {
                         Button("Discover Skills", action: discover)
                             .buttonStyle(AtlasButtonStyle(prominent: true))
-                        Button("Install from Folder…", action: model.chooseImport)
+                        Button("Install from a Folder…", action: model.chooseImport)
                             .buttonStyle(AtlasButtonStyle())
                     }
                     .frame(maxWidth: .infinity, minHeight: 260)

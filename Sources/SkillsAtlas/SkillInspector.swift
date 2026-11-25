@@ -181,7 +181,7 @@ struct SkillInspector: View {
             }
             .help(favourite ? "Remove from Favourites" : "Add to Favourites")
             Button { model.reviewImport(folder: location.folder) } label: {
-                Label("Install Copy", systemImage: "plus")
+                Label("Install Copy…", systemImage: "plus")
             }
             .help("Install a copy for another agent or project")
             Menu {
@@ -467,7 +467,7 @@ private struct LocationRow: View {
                     }
                     if location.canRemove {
                         Divider()
-                        Button("Move to Trash…", role: .destructive, action: trash)
+                        Button("Remove Copy…", role: .destructive, action: trash)
                     }
                 } label: {
                     Label("Location Actions", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
@@ -637,14 +637,14 @@ struct InstructionView: View {
                         Label(comparisonError, systemImage: "exclamationmark.triangle")
                             .foregroundStyle(AtlasColor.muted)
                     } else {
-                        ProgressView("Reading the other version…").controlSize(.small)
+                        AtlasProgress("Reading the other version…")
                     }
                 }
             } else if let errorMessage {
                 Label(errorMessage, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(AtlasColor.muted)
             } else {
-                ProgressView("Reading instructions…").controlSize(.small)
+                AtlasProgress("Reading instructions…")
             }
         }
         .task(id: location.modifiedAt) {
@@ -800,7 +800,7 @@ private struct SkillFiles: View {
                 Label(error.localizedDescription, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(AtlasColor.muted)
             case nil:
-                ProgressView("Reading files…")
+                AtlasProgress("Reading files…")
             }
         }
         .task(id: folder) {

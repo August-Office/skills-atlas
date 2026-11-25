@@ -17,7 +17,7 @@ struct ICloudSyncPopover: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             if model.iCloudWorking {
-                ProgressView("Checking iCloud Drive…").controlSize(.small)
+                AtlasProgress("Checking iCloud Drive…")
             } else if let error = model.iCloudError {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(AtlasColor.muted)

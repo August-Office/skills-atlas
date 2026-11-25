@@ -68,7 +68,7 @@ struct ImportSheet: View {
             AtlasDivider()
             HStack {
                 if installing {
-                    ProgressView("Installing…").controlSize(.small)
+                    AtlasProgress("Installing…")
                 } else if plannedKey == destinationKey, pending.isEmpty, installed.isEmpty {
                     // Say why Install is unavailable instead of leaving a grey button to decode.
                     Text(agents.isEmpty ? "Choose at least one agent." : "The chosen agents already have this skill.")
@@ -392,7 +392,7 @@ struct ImportSheet: View {
         DetailGroup(title: "Security Review", icon: "lock.shield") {
             switch security {
             case .checking:
-                ProgressView("Reading the package files").controlSize(.small)
+                AtlasProgress("Reading the package files")
             case .failed(let message):
                 Label("Atlas couldn’t review this package: \(message)", systemImage: "exclamationmark.triangle")
                     .fixedSize(horizontal: false, vertical: true)

@@ -353,10 +353,10 @@ struct LibraryView: View {
 
             AtlasDivider()
             if currentFilter == .cache && !model.hasLoadedPluginCache {
-                ProgressView("Scanning plugin cache…")
+                AtlasProgress("Scanning plugin cache…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if !model.hasLoaded && model.loading {
-                ProgressView("Scanning this Mac…")
+                AtlasProgress("Scanning this Mac…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if skills.isEmpty {
                 Group {
@@ -367,7 +367,7 @@ struct LibraryView: View {
                             Text(emptyLibraryDetail)
                         } actions: {
                             if currentFilter == .all || currentFilter.isAgent {
-                                Button("Install Skill…") { model.chooseImport() }
+                                Button("Install from a Folder…") { model.chooseImport() }
                                     .buttonStyle(AtlasButtonStyle())
                             }
                         }
@@ -463,8 +463,7 @@ struct LibraryView: View {
             AtlasDivider()
             HStack {
                 if model.loading {
-                    ProgressView().controlSize(.small)
-                    Text("Scanning…")
+                    AtlasProgress("Scanning")
                 } else if let summary = model.removalSummary {
                     Label(summary, systemImage: "checkmark.circle")
                 } else {

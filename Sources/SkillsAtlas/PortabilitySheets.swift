@@ -126,6 +126,7 @@ struct CopyToProjectSheet: View {
                     Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                 }
                 Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                .buttonStyle(AtlasButtonStyle(prominent: true))
             } else {
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(conflict == nil ? "Copy" : "Replace") { copy(replace: conflict != nil) }
@@ -241,6 +242,7 @@ struct AddToCollectionSheet: View {
             }
             Spacer()
             Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                .buttonStyle(AtlasButtonStyle(prominent: true))
         }
         .task { await load() }
     }
@@ -460,6 +462,7 @@ struct LockfileReportSheet: View {
             }
             Spacer()
             Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                .buttonStyle(AtlasButtonStyle(prominent: true))
         }
     }
 

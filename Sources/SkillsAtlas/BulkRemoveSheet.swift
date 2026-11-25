@@ -122,7 +122,7 @@ struct BulkRemoveSheet: View {
             AtlasDivider()
             HStack {
                 if removing {
-                    ProgressView("Moving to Trash…").controlSize(.small)
+                    AtlasProgress("Moving to Trash…")
                 } else if !failures.isEmpty {
                     Label("\(failures.count) \(failures.count == 1 ? "copy" : "copies") couldn’t be moved.",
                           systemImage: "exclamationmark.triangle")

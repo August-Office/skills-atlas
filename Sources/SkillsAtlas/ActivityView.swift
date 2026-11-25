@@ -49,7 +49,7 @@ struct ActivityView: View {
                         .padding(.top, AtlasSpace.s)
                     }
                 } else if model.activityWorking {
-                    ProgressView("Reading local agent history…")
+                    AtlasProgress("Reading local agent history…")
                 } else {
                     ContentUnavailableView {
                         Label("Which skills have you used?", systemImage: "chart.bar")

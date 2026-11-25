@@ -43,6 +43,7 @@ struct CollectionsView: View {
             HStack {
                 Spacer()
                 Button("Done") { commitEdits(); dismiss() }.keyboardShortcut(.defaultAction)
+                .buttonStyle(AtlasButtonStyle(prominent: true))
             }
         }
         .buttonStyle(AtlasButtonStyle())
@@ -141,7 +142,7 @@ struct CollectionsView: View {
                     .disabled(collection.items.isEmpty)
                     .help("A manifest names skills by source and fingerprint. With skill files, Atlas bundles each package in a zip.")
                     Spacer()
-                    Button("Delete…", role: .destructive) { confirmingDelete = true }
+                    Button("Delete Collection…", role: .destructive) { confirmingDelete = true }
                 }
             }
         } else {

@@ -78,7 +78,7 @@ struct InstructionDiff: View {
                 .font(AtlasFont.code)
                 .frame(width: 16, height: 16)
                 .background(tint.opacity(0.16), in: RoundedRectangle(cornerRadius: 4))
-            Text(label).lineLimit(1).truncationMode(.head)
+            Text(label).lineLimit(1).truncationMode(.middle)
             Text("\(count) \(count == 1 ? "line" : "lines")").monospacedDigit().fixedSize()
         }
     }

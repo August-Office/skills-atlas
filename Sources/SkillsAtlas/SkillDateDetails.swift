@@ -41,8 +41,7 @@ struct SkillDateDetails: View {
             } else if source != nil {
                 HStack(spacing: 8) {
                     if loading {
-                        ProgressView().controlSize(.small)
-                        Text("Reading history from GitHub…").foregroundStyle(AtlasColor.muted)
+                        AtlasProgress("Reading history from GitHub")
                     } else {
                         Button(error == nil ? "Check GitHub History" : "Try Again") { loading = true }
                             .buttonStyle(AtlasButtonStyle())

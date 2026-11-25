@@ -189,7 +189,7 @@ struct DiscoverSourcesSection: View {
             }
             controls
             if browser.listingWorking {
-                ProgressView("Listing \(browser.listingName)").controlSize(.small)
+                AtlasProgress("Listing \(browser.listingName)")
             }
             if let error = browser.error {
                 HStack(spacing: 10) {
@@ -211,20 +211,11 @@ struct DiscoverSourcesSection: View {
     }
 
     private var controls: some View {
-        let shape = RoundedRectangle(cornerRadius: 6)
-        return HStack(spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: "link").foregroundStyle(AtlasColor.muted).accessibilityHidden(true)
-                TextField("https://github.com/owner/repo or npx skills add owner/repo", text: $browser.address)
-                    .textFieldStyle(.plain)
-                    .accessibilityLabel("GitHub Link, Git URL or Skills CLI Command")
-                    .focused($fieldFocused)
-                    .onSubmit { Task { await browser.listAddress() } }
-            }
-            .padding(.horizontal, 10)
-            .frame(minHeight: 34)
-            .background(AtlasColor.canvas, in: shape)
-            .overlay(shape.strokeBorder(fieldFocused ? AtlasColor.focus : AtlasColor.border).allowsHitTesting(false))
+        HStack(spacing: AtlasSpace.s) {
+            AtlasSearchField(prompt: "https://github.com/owner/repo or npx skills add owner/repo",
+                             accessibilityTitle: "GitHub Link, Git URL or Skills CLI Command",
+                             text: $browser.address, focus: $fieldFocused, icon: "link")
+                .onSubmit { Task { await browser.listAddress() } }
             Button("List Skills") { Task { await browser.listAddress() } }
                 .buttonStyle(AtlasButtonStyle(prominent: true))
                 .disabled(!browser.canSubmit)
