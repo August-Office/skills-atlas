@@ -2,12 +2,12 @@ import CryptoKit
 import Darwin
 import Foundation
 
-public struct Catalog: Sendable {
+public struct Catalog: Equatable, Sendable {
     public let skills: [Skill]
     public let issues: [ScanIssue]
 }
 
-public struct ICloudSyncReport: Sendable {
+public struct ICloudSyncReport: Equatable, Sendable {
     public let count: Int
     public let downloading: Int
     public let issues: [String]
@@ -21,13 +21,13 @@ public struct ICloudShareSummary: Sendable {
     public let skipped: [String]
 }
 
-public struct ICloudSkillCopy: Identifiable, Sendable {
+public struct ICloudSkillCopy: Identifiable, Equatable, Sendable {
     public let id: String
     public let name: String
     public let agent: Agent
 }
 
-public struct AgentStatus: Identifiable, Sendable {
+public struct AgentStatus: Identifiable, Equatable, Sendable {
     public var id: String { definition.id }
     public let definition: AgentDefinition
     /// A config folder, app or command for this agent exists.
@@ -61,6 +61,9 @@ public actor Library {
     private let historyFile: URL
     private var scannedManifests: [String: SkillManifest] = [:]
     private let fingerprints = FingerprintCache()
+    /// The last iCloud sync that finished cleanly, with what its folders looked like afterwards.
+    /// While they look the same, the next sync has nothing to do; see `syncICloud(folder:)`.
+    private var lastICloudSync: (signature: String, report: ICloudSyncReport)?
     /// Health analyses by package, reused across runs. Per library, so one library's pruning never evicts another's.
     nonisolated let healthCache = HealthCache()
     /// Activity counts; see Activity/ActivityIndex.swift.
@@ -100,6 +103,7 @@ public actor Library {
         var nextManifests: [String: SkillManifest] = [:]
         var locations: [SkillLocation] = []
         var seenPaths = Set<String>()
+        var walked: [String: Result<PackageInventory, any Error>] = [:]
         var historyChanged = false
         let now = AtlasClock.now
         let cloudPaths = Set((history.iCloud ?? [:]).values.filter { $0.removedLocally != true }.map(\.path))
@@ -149,12 +153,17 @@ public actor Library {
                         nil as SkillRemoval?
                     }
                     let inventory: PackageInventory?
-                    do {
-                        inventory = try PackageScanner.inventory(of: folder, cache: fingerprints)
-                        if let limit = inventory?.limitMessage {
+                    // Links make several locations share one real folder; walk it once per scan.
+                    let physical = folder.resolvingSymlinksInPath().standardizedFileURL.path
+                    let outcome = walked[physical] ?? Result { try PackageScanner.inventory(of: folder, cache: fingerprints) }
+                    walked[physical] = outcome
+                    switch outcome {
+                    case .success(let found):
+                        inventory = found
+                        if let limit = found.limitMessage {
                             issues.append(ScanIssue(.oversizedPackage, path: folder.path, limit + " Atlas can’t tell whether copies match."))
                         }
-                    } catch {
+                    case .failure(let error):
                         inventory = nil
                         issues.append(ScanIssue(.unreadableFolder, path: folder.path, error.localizedDescription))
                     }
@@ -378,11 +387,11 @@ public actor Library {
         let parent = folder.deletingLastPathComponent().standardizedFileURL
         guard parent.path == parent.resolvingSymlinksInPath().path,
               let identity = FileIdentity(folder),
-              let type = (try? FileManager.default.attributesOfItem(atPath: folder.path))?[.type] as? FileAttributeType
+              let mode = fileMode(folder)
         else { return nil }
-        switch type {
-        case .typeDirectory: return SkillRemoval(kind: .folder, identity: identity)
-        case .typeSymbolicLink: return SkillRemoval(kind: .link, identity: identity)
+        switch mode & S_IFMT {
+        case S_IFDIR: return SkillRemoval(kind: .folder, identity: identity)
+        case S_IFLNK: return SkillRemoval(kind: .link, identity: identity)
         default: return nil
         }
     }
@@ -409,7 +418,8 @@ public actor Library {
 
     func readableManifest(_ file: URL) throws -> URL {
         let resolved = file.resolvingSymlinksInPath()
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: resolved.path) else {
+        var info = stat()
+        guard lstat(resolved.path, &info) == 0 else {
             if (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) != nil {
                 throw AtlasError("SKILL.md is a link to a file that no longer exists.")
             }
@@ -418,12 +428,11 @@ public actor Library {
             }
             throw AtlasError("SKILL.md is missing.")
         }
-        if attributes[.type] as? FileAttributeType == .typeSymbolicLink {
+        if info.st_mode & S_IFMT == S_IFLNK {
             // resolvingSymlinksInPath leaves a dangling link unresolved.
             throw AtlasError("SKILL.md is a link to a file that no longer exists.")
         }
-        guard attributes[.type] as? FileAttributeType == .typeRegular,
-              let size = attributes[.size] as? NSNumber, size.intValue <= 2_000_000
+        guard info.st_mode & S_IFMT == S_IFREG, info.st_size <= 2_000_000
         else { throw AtlasError("SKILL.md must be a regular text file under 2 MB.") }
         return resolved
     }
@@ -597,6 +606,10 @@ extension Library {
         let history = try loadHistory()
         var receipts = history.iCloud ?? [:]
         let stopped = history.iCloudStopped ?? []
+        func standardizedPaths(_ receipts: [String: CloudReceipt]) -> Set<String> {
+            Set(receipts.values.map { URL(fileURLWithPath: $0.path).standardizedFileURL.path })
+        }
+        var receiptPaths = standardizedPaths(receipts)
         let inCloud = Set(try CloudSkillStore(folder: folder).keys().map(\.filename))
         var added = 0
         var skipped: [String] = []
@@ -604,7 +617,7 @@ extension Library {
             for location in skill.locations where location.scope == .personal && !location.linked {
                 let name = location.manifest.name
                 let path = location.folder.standardizedFileURL.path
-                guard !receipts.values.contains(where: { URL(fileURLWithPath: $0.path).standardizedFileURL.path == path }) else { continue }
+                guard !receiptPaths.contains(path) else { continue }
                 // Names agents can't install can't sync either. Health already reports them, so
                 // repeating it here every pass would only add noise.
                 guard isInstallableSkillName(name) else { continue }
@@ -621,6 +634,7 @@ extension Library {
                 do {
                     try addToICloud(location, agent: agent, folder: folder)
                     receipts = try loadHistory().iCloud ?? [:]
+                    receiptPaths = standardizedPaths(receipts)
                     added += 1
                 } catch {
                     // When iCloud already holds this key, sync reports any conflict itself.
@@ -648,6 +662,16 @@ extension Library {
         let store = CloudSkillStore(folder: folder)
         let keys = try store.keys()
         var history = try loadHistory()
+        // The app syncs every 30 seconds, and a full pass reads and hashes every synced skill on both
+        // sides. When nothing in iCloud or in the synced local folders has changed since a clean pass,
+        // the answer is the same, so return it without the reads.
+        if let last = lastICloudSync, last.signature == iCloudSignature(folder: folder, history: history) {
+            return ICloudSyncReport(
+                count: last.report.count, downloading: 0, issues: [], libraryChanged: false,
+                removedCopies: last.report.removedCopies
+            )
+        }
+        lastICloudSync = nil
         let previous = history.iCloud ?? [:]
         let previousLocations = history.locations
         let previousStopped = history.iCloudStopped
@@ -680,10 +704,48 @@ extension Library {
         let changed = (history.iCloud ?? [:]) != previous || history.locations != previousLocations
             || history.iCloudStopped != previousStopped
         if changed { try saveHistory(history) }
-        return ICloudSyncReport(
+        let report = ICloudSyncReport(
             count: keys.count, downloading: downloading, issues: issues,
             libraryChanged: changed, removedCopies: removedCopies
         )
+        // Only a clean pass is remembered: downloads and problems may resolve without any file changing.
+        if issues.isEmpty, downloading == 0, let signature = iCloudSignature(folder: folder, history: history) {
+            lastICloudSync = (signature, report)
+        }
+        return report
+    }
+
+    /// What the iCloud folder and every synced local folder look like right now: names, sizes,
+    /// modification and change times, and the sync receipts. Nil when it can't be worked out cheaply.
+    func iCloudSignature(folder: URL, history: History) -> String? {
+        var lines: [String] = []
+        func describe(_ path: String) -> String {
+            var info = stat()
+            guard lstat(path, &info) == 0 else { return "missing" }
+            return "\(info.st_mode)|\(info.st_size)|\(info.st_ino)|\(info.st_mtimespec.tv_sec).\(info.st_mtimespec.tv_nsec)|\(info.st_ctimespec.tv_sec).\(info.st_ctimespec.tv_nsec)"
+        }
+        func walk(_ root: String) -> Bool {
+            lines.append("\(root)|\(describe(root))")
+            var stack = [root]
+            while let directory = stack.popLast() {
+                guard let names = try? directoryNames(atPath: directory) else { continue }
+                for name in names.sorted() where name != ".DS_Store" {
+                    let path = directory + "/" + name
+                    lines.append("\(path)|\(describe(path))")
+                    if lines.count > 20_000 { return false }
+                    var info = stat()
+                    if lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR { stack.append(path) }
+                }
+            }
+            return true
+        }
+        guard walk(folder.standardizedFileURL.path) else { return nil }
+        for (key, receipt) in (history.iCloud ?? [:]).sorted(by: { $0.key < $1.key }) {
+            lines.append("receipt|\(key)|\(receipt.path)|\(receipt.digest)|\(receipt.removedLocally == true)")
+            if receipt.removedLocally != true, !walk(receipt.path) { return nil }
+        }
+        lines.append("stopped|\((history.iCloudStopped ?? []).sorted().joined(separator: ","))")
+        return lines.joined(separator: "\n")
     }
 
     public func restoreICloudCopy(_ copy: ICloudSkillCopy, folder: URL) throws {

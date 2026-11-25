@@ -149,7 +149,7 @@ func canonicalPath(_ path: String) -> String {
 extension Library {
     /// Paths whose changes can alter the catalog: every skills root, the plugin, settings and
     /// lock files discovery reads, and the real folders behind linked skills.
-    public func watchTargets(project: URL?, includePluginCache: Bool, linkedFolders: [URL] = []) -> [URL] {
+    nonisolated public func watchTargets(project: URL?, includePluginCache: Bool, linkedFolders: [URL] = []) -> [URL] {
         discovery.watchTargets(project: project, includePluginCache: includePluginCache) + linkedFolders
     }
 }

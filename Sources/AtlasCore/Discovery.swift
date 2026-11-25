@@ -382,7 +382,7 @@ struct Discovery {
 /// Visible entries of `directory`, as paths below it. `directory` may be a link to a folder:
 /// `contentsOfDirectory(at:)` fails on one with ENOTDIR, which hid every skill in a linked skills folder.
 func children(_ directory: URL) -> [URL] {
-    (try? FileManager.default.contentsOfDirectory(atPath: directory.path))?
+    (try? directoryNames(atPath: directory.path))?
         .filter { !$0.hasPrefix(".") }
         .map { directory.appending(path: $0, directoryHint: .inferFromPath) }
         .sorted { $0.path < $1.path } ?? []
@@ -403,6 +403,33 @@ func readConfigFile(_ url: URL, limit: Int) -> Data? {
     readSmallFile(url.resolvingSymlinksInPath(), limit: limit)
 }
 
+/// Whether something is at `url`, a dangling link included. One `lstat`: `attributesOfItem` also
+/// reads extended attributes and catalog info, which made scans of a few hundred folders slow.
 func exists(_ url: URL) -> Bool {
-    (try? FileManager.default.attributesOfItem(atPath: url.path)) != nil
+    var info = stat()
+    return lstat(url.path, &info) == 0
+}
+
+/// The `st_mode` of the item at `url` without following a final link, or nil when it's missing.
+func fileMode(_ url: URL) -> mode_t? {
+    var info = stat()
+    return lstat(url.path, &info) == 0 ? info.st_mode : nil
+}
+
+/// Names in a folder, without `.` and `..`. Throws when it can't be opened. Plain `opendir` is much
+/// cheaper than `contentsOfDirectory`, which goes through CFURLEnumerator. Like that call, it leaves
+/// out AppleDouble `._` files, which archives made by `ditto` carry for extended attributes.
+func directoryNames(atPath path: String) throws -> [String] {
+    guard let directory = opendir(path) else {
+        throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: path])
+    }
+    defer { closedir(directory) }
+    var names: [String] = []
+    while let entry = readdir(directory) {
+        let name = withUnsafePointer(to: &entry.pointee.d_name) {
+            $0.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) { String(cString: $0) }
+        }
+        if name != "." && name != ".." && !name.hasPrefix("._") { names.append(name) }
+    }
+    return names
 }
