@@ -17,7 +17,7 @@ struct AgentLogo: View {
 
     var body: some View {
         Group {
-            if let logo = Self.images["\(agent.rawValue)-\(colorScheme == .dark ? "dark" : "light")"] {
+            if let logo = Self.images["\(agent.logo)-\(colorScheme == .dark ? "dark" : "light")"] {
                 Image(nsImage: logo)
                     .resizable()
                     .scaledToFit()
@@ -58,7 +58,7 @@ struct AgentLogo: View {
     private static let templates: [Agent: NSImage] = {
         var templates: [Agent: NSImage] = [:]
         for agent in Agent.allCases {
-            guard let image = images["\(agent.rawValue)-light"]?.copy() as? NSImage else { continue }
+            guard let image = images["\(agent.logo)-light"]?.copy() as? NSImage else { continue }
             image.isTemplate = true
             templates[agent] = image
         }

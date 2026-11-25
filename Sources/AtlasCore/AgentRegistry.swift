@@ -42,6 +42,8 @@ public struct Agent: RawRepresentable, Hashable, Codable, Identifiable, Sendable
     public var definition: AgentDefinition? { AgentRegistry.shared.definition(rawValue) }
     public var name: String { definition?.name ?? rawValue }
     public var icon: String { definition?.symbol ?? "puzzlepiece.extension" }
+    /// Name of the bundled logo art, without the `-light` or `-dark` suffix.
+    public var logo: String { definition?.logo ?? rawValue }
 
     public static func < (lhs: Agent, rhs: Agent) -> Bool {
         let order = AgentRegistry.shared.order
@@ -71,18 +73,82 @@ public struct RootRule: Hashable, Sendable, Codable {
     public var namespace: String?
     /// Child folders of the root that belong to another rule.
     public var excludedFolders: Set<String> = []
+    /// Whether the agent also reads the same folder in each parent of the working folder, up to the
+    /// repository root. Atlas records this but doesn't scan parent folders yet: a project only
+    /// shows the skills inside its own folder.
+    public var walksParents = false
 
     public init(_ location: RootLocation, depth: Int = 1, readsRootManifest: Bool = false, scope: SkillScope? = nil,
-                namespace: String? = nil, excludedFolders: Set<String> = []) {
+                namespace: String? = nil, excludedFolders: Set<String> = [], walksParents: Bool = false) {
         self.location = location
         self.depth = depth
         self.readsRootManifest = readsRootManifest
         self.scope = scope
         self.namespace = namespace
         self.excludedFolders = excludedFolders
+        self.walksParents = walksParents
     }
 
-    static func home(_ path: String, depth: Int = 1) -> RootRule { RootRule(.home(path), depth: depth) }
+    static func home(_ path: String, depth: Int = 1, walksParents: Bool = false) -> RootRule {
+        RootRule(.home(path), depth: depth, walksParents: walksParents)
+    }
+}
+
+/// How Atlas can tell an agent is on this Mac. Any one match counts.
+public struct AgentDetection: Hashable, Sendable, Codable {
+    /// Config folders and app bundles. Folders are resolved like roots; apps use an absolute path.
+    public var paths: [RootLocation]
+    /// Bundle identifiers that Launch Services can find, wherever the app is installed.
+    public var bundleIDs: [String]
+    /// Command-line tools to look for on the search path.
+    public var commands: [String]
+
+    public init(paths: [RootLocation] = [], bundleIDs: [String] = [], commands: [String] = []) {
+        self.paths = paths
+        self.bundleIDs = bundleIDs
+        self.commands = commands
+    }
+}
+
+/// Where an agent keeps skills that come from plugins or extensions, and where it records whether
+/// each plugin is switched on.
+public struct PluginSource: Hashable, Sendable, Codable {
+    public enum Layout: String, CaseIterable, Hashable, Sendable, Codable {
+        /// `plugins/installed_plugins.json` lists install paths; skills are in each plugin's `skills` folder.
+        case claudeInstalledPlugins
+        /// `extensions/<name>/skills`, with linked extensions resolved through their install record.
+        case geminiExtensions
+        /// `plugins/cache/<marketplace>/<plugin>/<version>/skills`.
+        case codexCache
+    }
+
+    public enum EnabledState: String, Hashable, Sendable, Codable {
+        /// `enabledPlugins` in the user, project and local settings files.
+        case claudeSettings
+        /// `extension-enablement.json` plus the `skills.disabled` list in settings.
+        case geminiEnablement
+        /// `[plugins."name@marketplace"]` and `[[skills.config]]` in `config.toml`.
+        case codexConfig
+    }
+
+    public var layout: Layout
+    public var enabledState: EnabledState
+
+    public static let claudeInstalledPlugins = PluginSource(layout: .claudeInstalledPlugins, enabledState: .claudeSettings)
+    public static let geminiExtensions = PluginSource(layout: .geminiExtensions, enabledState: .geminiEnablement)
+    public static let codexCache = PluginSource(layout: .codexCache, enabledState: .codexConfig)
+}
+
+/// What Atlas can say about an agent on this Mac.
+public enum AgentState: String, Hashable, Sendable, Codable {
+    /// Found on this Mac and its skills folder exists.
+    case configured
+    /// Found on this Mac, with no skills folder yet.
+    case installed
+    /// Atlas reads its folders, but the agent wasn't found here.
+    case supported
+    /// An agent the person added in Settings, and none of its folders exist.
+    case notDetected
 }
 
 /// Where Atlas can find evidence that an agent used a skill.
@@ -115,14 +181,22 @@ public struct AgentDefinition: Identifiable, Hashable, Sendable, Codable {
     public var personalInstall: RootLocation
     /// Relative to the project folder.
     public var projectInstall: String
-    /// Paths whose existence means the agent is installed: config folders and app bundles.
-    public var detection: [RootLocation]
+    /// What shows the agent is installed: config folders, app bundles and command-line tools.
+    public var detection: AgentDetection
     public var activity: ActivitySource?
     public var documentation: URL?
+    /// Who makes the agent and what kind of tool it is, for the sidebar's second line. Atlas can't see
+    /// which model an agent runs, so this names the maker rather than a model.
+    public var maker: String?
+    /// Name of the bundled logo art, without the `-light` or `-dark` suffix. The symbol is the fallback.
+    public var logo: String
+    /// Where plugin or extension skills live and how their enabled state is read.
+    public var plugins: [PluginSource]
 
     public init(agent: Agent, name: String, symbol: String, support: Support, globalRoots: [RootRule],
                 projectRoots: [RootRule], personalInstall: RootLocation, projectInstall: String,
-                detection: [RootLocation], activity: ActivitySource? = nil, documentation: URL? = nil) {
+                detection: AgentDetection, activity: ActivitySource? = nil, documentation: URL? = nil,
+                maker: String? = nil, logo: String? = nil, plugins: [PluginSource] = []) {
         self.agent = agent
         self.name = name
         self.symbol = symbol
@@ -134,6 +208,9 @@ public struct AgentDefinition: Identifiable, Hashable, Sendable, Codable {
         self.detection = detection
         self.activity = activity
         self.documentation = documentation
+        self.maker = maker
+        self.logo = logo ?? agent.rawValue
+        self.plugins = plugins
     }
 }
 
@@ -196,10 +273,11 @@ public final class AgentRegistry: @unchecked Sendable {
                 RootRule(.environment("CODEX_HOME", fallback: ".codex", path: "skills"), depth: 6),
                 RootRule(.environment("CODEX_HOME", fallback: ".codex", path: "skills/.system"), depth: 1, scope: .builtIn)
             ],
-            projectRoots: [.home(".agents/skills", depth: 6), .home(".codex/skills", depth: 6)],
+            projectRoots: [.home(".agents/skills", depth: 6, walksParents: true), .home(".codex/skills", depth: 6)],
             personalInstall: .home(".agents/skills"), projectInstall: ".agents/skills",
-            detection: [.environment("CODEX_HOME", fallback: ".codex", path: ""), app("Codex")],
-            activity: .codexRollouts, documentation: docs("https://learn.chatgpt.com/docs/build-skills")
+            detection: AgentDetection(paths: [.environment("CODEX_HOME", fallback: ".codex", path: ""), app("Codex")], commands: ["codex"]),
+            activity: .codexRollouts, documentation: docs("https://learn.chatgpt.com/docs/build-skills"),
+            maker: "OpenAI · CLI", plugins: [.codexCache]
         ),
         AgentDefinition(
             agent: .claude, name: "Claude Code", symbol: "asterisk", support: .verified,
@@ -208,11 +286,12 @@ public final class AgentRegistry: @unchecked Sendable {
                 RootRule(.environment("CLAUDE_CONFIG_DIR", fallback: ".claude", path: "skills/synced"),
                          scope: .account, namespace: "anthropic-skills")
             ],
-            projectRoots: [RootRule(.home(".claude/skills"), excludedFolders: ["synced"])],
+            projectRoots: [RootRule(.home(".claude/skills"), excludedFolders: ["synced"], walksParents: true)],
             personalInstall: .environment("CLAUDE_CONFIG_DIR", fallback: ".claude", path: "skills"),
             projectInstall: ".claude/skills",
-            detection: [.environment("CLAUDE_CONFIG_DIR", fallback: ".claude", path: ""), .home(".claude.json"), app("Claude")],
-            activity: .claudeTranscripts, documentation: docs("https://code.claude.com/docs/en/skills")
+            detection: AgentDetection(paths: [.environment("CLAUDE_CONFIG_DIR", fallback: ".claude", path: ""), .home(".claude.json"), app("Claude")], commands: ["claude"]),
+            activity: .claudeTranscripts, documentation: docs("https://code.claude.com/docs/en/skills"),
+            maker: "Anthropic · CLI", plugins: [.claudeInstalledPlugins]
         ),
         AgentDefinition(
             agent: .cursor, name: "Cursor", symbol: "cursorarrow", support: .verified,
@@ -226,8 +305,9 @@ public final class AgentRegistry: @unchecked Sendable {
                 RootRule(.home(".claude/skills"), depth: 8, excludedFolders: ["synced"]), .home(".codex/skills", depth: 8)
             ],
             personalInstall: .home(".cursor/skills"), projectInstall: ".cursor/skills",
-            detection: [.home(".cursor"), app("Cursor")],
-            documentation: docs("https://cursor.com/docs/context/skills")
+            detection: AgentDetection(paths: [.home(".cursor"), app("Cursor")], bundleIDs: ["com.todesktop.230313mzl4w4u92"]),
+            documentation: docs("https://cursor.com/docs/context/skills"),
+            maker: "Anysphere · Editor"
         ),
         AgentDefinition(
             agent: .gemini, name: "Gemini CLI", symbol: "sparkle", support: .verified,
@@ -237,8 +317,9 @@ public final class AgentRegistry: @unchecked Sendable {
             ],
             projectRoots: [RootRule(.home(".gemini/skills"), readsRootManifest: true), RootRule(.home(".agents/skills"), readsRootManifest: true)],
             personalInstall: .environment("GEMINI_CLI_HOME", fallback: "", path: ".gemini/skills"), projectInstall: ".gemini/skills",
-            detection: [.environment("GEMINI_CLI_HOME", fallback: "", path: ".gemini")],
-            activity: .geminiSessions, documentation: docs("https://geminicli.com/docs/cli/skills/")
+            detection: AgentDetection(paths: [.environment("GEMINI_CLI_HOME", fallback: "", path: ".gemini")], commands: ["gemini"]),
+            activity: .geminiSessions, documentation: docs("https://geminicli.com/docs/cli/skills/"),
+            maker: "Google · CLI", plugins: [.geminiExtensions]
         ),
         AgentDefinition(
             agent: .openCode, name: "OpenCode", symbol: "chevron.left.forwardslash.chevron.right", support: .verified,
@@ -247,30 +328,35 @@ public final class AgentRegistry: @unchecked Sendable {
                 RootRule(.environment("CLAUDE_CONFIG_DIR", fallback: ".claude", path: "skills"), depth: 6, excludedFolders: ["synced"]),
                 .home(".agents/skills", depth: 6)
             ],
-            projectRoots: [.home(".opencode/skills", depth: 6), RootRule(.home(".claude/skills"), depth: 6, excludedFolders: ["synced"]),
-                           .home(".agents/skills", depth: 6)],
+            projectRoots: [.home(".opencode/skills", depth: 6, walksParents: true),
+                           RootRule(.home(".claude/skills"), depth: 6, excludedFolders: ["synced"], walksParents: true),
+                           .home(".agents/skills", depth: 6, walksParents: true)],
             personalInstall: .environment("XDG_CONFIG_HOME", fallback: ".config", path: "opencode/skills"),
             projectInstall: ".opencode/skills",
-            detection: [.environment("XDG_CONFIG_HOME", fallback: ".config", path: "opencode")],
-            activity: .openCodeDatabase, documentation: docs("https://opencode.ai/docs/skills/")
+            detection: AgentDetection(paths: [.environment("XDG_CONFIG_HOME", fallback: ".config", path: "opencode")], commands: ["opencode"]),
+            activity: .openCodeDatabase, documentation: docs("https://opencode.ai/docs/skills/"),
+            maker: "SST · CLI"
         ),
         AgentDefinition(
             agent: .copilot, name: "GitHub Copilot", symbol: "person.2.wave.2", support: .verified,
             globalRoots: [RootRule(.environment("COPILOT_HOME", fallback: ".copilot", path: "skills")), .home(".agents/skills"),
                           RootRule(.home(".claude/skills"), excludedFolders: ["synced"])],
-            projectRoots: [.home(".github/skills"), .home(".agents/skills"), RootRule(.home(".claude/skills"), excludedFolders: ["synced"])],
+            projectRoots: [.home(".github/skills", walksParents: true), .home(".agents/skills", walksParents: true),
+                           RootRule(.home(".claude/skills"), excludedFolders: ["synced"], walksParents: true)],
             personalInstall: .environment("COPILOT_HOME", fallback: ".copilot", path: "skills"), projectInstall: ".github/skills",
-            detection: [.environment("COPILOT_HOME", fallback: ".copilot", path: "")],
+            detection: AgentDetection(paths: [.environment("COPILOT_HOME", fallback: ".copilot", path: "")], commands: ["copilot"]),
             activity: .copilotSessions,
-            documentation: docs("https://docs.github.com/en/copilot/concepts/agents/about-agent-skills")
+            documentation: docs("https://docs.github.com/en/copilot/concepts/agents/about-agent-skills"),
+            maker: "GitHub · Editor"
         ),
         AgentDefinition(
             agent: .devin, name: "Windsurf (Devin)", symbol: "wind", support: .verified,
             globalRoots: [.home(".config/devin/skills", depth: 8), .home(".agents/skills", depth: 8), .home(".codeium/windsurf/skills", depth: 8)],
             projectRoots: [.home(".devin/skills", depth: 8), .home(".agents/skills", depth: 8), .home(".windsurf/skills", depth: 8)],
             personalInstall: .home(".config/devin/skills"), projectInstall: ".devin/skills",
-            detection: [.home(".codeium/windsurf"), .home(".config/devin"), app("Devin"), app("Windsurf")],
-            documentation: docs("https://docs.devin.ai")
+            detection: AgentDetection(paths: [.home(".codeium/windsurf"), .home(".config/devin"), app("Devin"), app("Windsurf")], bundleIDs: ["com.exafunction.windsurf"], commands: ["devin"]),
+            documentation: docs("https://docs.devin.ai"),
+            maker: "Cognition · Editor"
         ),
         AgentDefinition(
             agent: .cline, name: "Cline", symbol: "text.bubble", support: .experimental,
@@ -278,42 +364,49 @@ public final class AgentRegistry: @unchecked Sendable {
             projectRoots: [.home(".clinerules/skills"), .home(".cline/skills"), RootRule(.home(".claude/skills"), excludedFolders: ["synced"]),
                            .home(".agents/skills")],
             personalInstall: .home(".cline/skills"), projectInstall: ".cline/skills",
-            detection: [.home(".cline")], documentation: docs("https://docs.cline.bot/features/skills")
+            detection: AgentDetection(paths: [.home(".cline")]), documentation: docs("https://docs.cline.bot/features/skills"),
+            maker: "Cline · Extension"
         ),
         AgentDefinition(
             agent: .roo, name: "Roo Code", symbol: "hare", support: .verified,
             globalRoots: [.home(".roo/skills"), .home(".agents/skills")],
             projectRoots: [.home(".roo/skills"), .home(".agents/skills")],
             personalInstall: .home(".roo/skills"), projectInstall: ".roo/skills",
-            detection: [.home(".roo")], documentation: docs("https://roocodeinc.github.io/Roo-Code/features/skills")
+            detection: AgentDetection(paths: [.home(".roo")]), documentation: docs("https://roocodeinc.github.io/Roo-Code/features/skills"),
+            maker: "Roo Code · Extension"
         ),
         AgentDefinition(
             agent: .continueDev, name: "Continue", symbol: "arrow.right.circle", support: .experimental,
             globalRoots: [RootRule(.environment("CONTINUE_GLOBAL_DIR", fallback: ".continue", path: "skills"))],
             projectRoots: [.home(".continue/skills"), RootRule(.home(".claude/skills"), excludedFolders: ["synced"])],
             personalInstall: .environment("CONTINUE_GLOBAL_DIR", fallback: ".continue", path: "skills"), projectInstall: ".continue/skills",
-            detection: [.environment("CONTINUE_GLOBAL_DIR", fallback: ".continue", path: "")]
+            detection: AgentDetection(paths: [.environment("CONTINUE_GLOBAL_DIR", fallback: ".continue", path: "")], commands: ["cn"]),
+            maker: "Continue · Extension"
         ),
         AgentDefinition(
             agent: .amp, name: "Amp", symbol: "bolt", support: .verified,
             globalRoots: [.home(".config/agents/skills", depth: 5), .home(".agents/skills", depth: 5), .home(".config/amp/skills", depth: 5),
                           RootRule(.home(".claude/skills"), depth: 5, excludedFolders: ["synced"])],
-            projectRoots: [.home(".agents/skills", depth: 5), RootRule(.home(".claude/skills"), depth: 5, excludedFolders: ["synced"])],
+            projectRoots: [.home(".agents/skills", depth: 5, walksParents: true),
+                           RootRule(.home(".claude/skills"), depth: 5, excludedFolders: ["synced"], walksParents: true)],
             personalInstall: .home(".config/amp/skills"), projectInstall: ".agents/skills",
-            detection: [.home(".config/amp")], documentation: docs("https://ampcode.com/docs/customize/skills")
+            detection: AgentDetection(paths: [.home(".config/amp")], commands: ["amp"]), documentation: docs("https://ampcode.com/docs/customize/skills"),
+            maker: "Amp · CLI"
         ),
         AgentDefinition(
             agent: .kiro, name: "Kiro", symbol: "k.circle", support: .verified,
             globalRoots: [.home(".kiro/skills")], projectRoots: [.home(".kiro/skills")],
             personalInstall: .home(".kiro/skills"), projectInstall: ".kiro/skills",
-            detection: [.home(".kiro"), app("Kiro")], documentation: docs("https://kiro.dev/docs/skills/")
+            detection: AgentDetection(paths: [.home(".kiro"), app("Kiro")], commands: ["kiro-cli"]), documentation: docs("https://kiro.dev/docs/skills/"),
+            maker: "Amazon · Editor"
         ),
         AgentDefinition(
             agent: .factory, name: "Factory Droid", symbol: "gearshape.2", support: .verified,
             globalRoots: [.home(".factory/skills"), .home(".agents/skills"), .home(".agent/skills")],
             projectRoots: [.home(".factory/skills"), .home(".agents/skills"), .home(".agent/skills")],
             personalInstall: .home(".factory/skills"), projectInstall: ".factory/skills",
-            detection: [.home(".factory")], documentation: docs("https://docs.factory.ai/cli/configuration/skills")
+            detection: AgentDetection(paths: [.home(".factory")], commands: ["droid"]), documentation: docs("https://docs.factory.ai/cli/configuration/skills"),
+            maker: "Factory · CLI"
         ),
         AgentDefinition(
             agent: .goose, name: "Goose", symbol: "bird", support: .verified,
@@ -321,56 +414,66 @@ public final class AgentRegistry: @unchecked Sendable {
                           .home(".config/agents/skills")],
             projectRoots: [.home(".agents/skills"), .home(".goose/skills"), RootRule(.home(".claude/skills"), excludedFolders: ["synced"])],
             personalInstall: .home(".config/goose/skills"), projectInstall: ".goose/skills",
-            detection: [.home(".config/goose"), app("Goose")]
+            detection: AgentDetection(paths: [.home(".config/goose"), app("Goose")], commands: ["goose"]),
+            maker: "Block · App"
         ),
         AgentDefinition(
             agent: .trae, name: "Trae", symbol: "t.circle", support: .verified,
             globalRoots: [.home(".trae/skills")], projectRoots: [.home(".trae/skills")],
             personalInstall: .home(".trae/skills"), projectInstall: ".trae/skills",
-            detection: [.home(".trae"), app("Trae")], documentation: docs("https://docs.trae.ai/ide/skills")
+            detection: AgentDetection(paths: [.home(".trae"), app("Trae")]), documentation: docs("https://docs.trae.ai/ide/skills"),
+            maker: "ByteDance · Editor"
         ),
         AgentDefinition(
             agent: .qwen, name: "Qwen Code", symbol: "q.circle", support: .verified,
             globalRoots: [.home(".qwen/skills"), .home(".agents/skills")], projectRoots: [.home(".qwen/skills"), .home(".agents/skills")],
             personalInstall: .home(".qwen/skills"), projectInstall: ".qwen/skills",
-            detection: [.home(".qwen")], activity: .qwenTranscripts,
-            documentation: docs("https://qwenlm.github.io/qwen-code-docs/en/users/features/skills/")
+            detection: AgentDetection(paths: [.home(".qwen")], commands: ["qwen"]), activity: .qwenTranscripts,
+            documentation: docs("https://qwenlm.github.io/qwen-code-docs/en/users/features/skills/"),
+            maker: "Alibaba · CLI"
         ),
         AgentDefinition(
             agent: .augment, name: "Augment", symbol: "plus.forwardslash.minus", support: .verified,
             globalRoots: [.home(".augment/skills"), RootRule(.home(".claude/skills"), excludedFolders: ["synced"]), .home(".agents/skills")],
-            projectRoots: [.home(".augment/skills"), RootRule(.home(".claude/skills"), excludedFolders: ["synced"]), .home(".agents/skills")],
+            projectRoots: [.home(".augment/skills", walksParents: true),
+                           RootRule(.home(".claude/skills"), excludedFolders: ["synced"], walksParents: true),
+                           .home(".agents/skills", walksParents: true)],
             personalInstall: .home(".augment/skills"), projectInstall: ".augment/skills",
-            detection: [.home(".augment")], documentation: docs("https://docs.augmentcode.com/cli/skills")
+            detection: AgentDetection(paths: [.home(".augment")], commands: ["auggie"]), documentation: docs("https://docs.augmentcode.com/cli/skills"),
+            maker: "Augment · Extension"
         ),
         AgentDefinition(
             agent: .antigravity, name: "Antigravity", symbol: "arrow.up.circle", support: .verified,
-            globalRoots: [.home(".gemini/config/skills"), .home(".gemini/antigravity-cli/skills"), .home(".gemini/antigravity/skills")],
-            projectRoots: [.home(".agents/skills"), .home(".agent/skills")],
+            globalRoots: [.home(".gemini/config/skills"), .home(".gemini/antigravity-cli/skills"), .home(".gemini/skills"),
+                          .home(".gemini/antigravity/skills")],
+            projectRoots: [.home(".agents/skills", walksParents: true), .home(".agent/skills")],
             personalInstall: .home(".gemini/config/skills"), projectInstall: ".agents/skills",
-            detection: [.home(".gemini/antigravity"), .home(".gemini/antigravity-cli"), app("Antigravity")],
-            documentation: docs("https://antigravity.google/docs/skills")
+            detection: AgentDetection(paths: [.home(".gemini/antigravity"), .home(".gemini/antigravity-cli"), app("Antigravity")], commands: ["agy"]),
+            documentation: docs("https://antigravity.google/docs/skills"),
+            maker: "Google · Editor"
         ),
         AgentDefinition(
             agent: .pi, name: "Pi", symbol: "p.circle", support: .verified,
             globalRoots: [RootRule(.environment("PI_CODING_AGENT_DIR", fallback: ".pi/agent", path: "skills"), depth: 8),
                           .home(".agents/skills", depth: 8)],
-            projectRoots: [.home(".pi/skills", depth: 8), .home(".agents/skills", depth: 8)],
+            projectRoots: [.home(".pi/skills", depth: 8), .home(".agents/skills", depth: 8, walksParents: true)],
             personalInstall: .environment("PI_CODING_AGENT_DIR", fallback: ".pi/agent", path: "skills"), projectInstall: ".pi/skills",
-            detection: [.environment("PI_CODING_AGENT_DIR", fallback: ".pi/agent", path: "")]
+            detection: AgentDetection(paths: [.environment("PI_CODING_AGENT_DIR", fallback: ".pi/agent", path: "")], commands: ["pi"])
         ),
         AgentDefinition(
             agent: .openHands, name: "OpenHands", symbol: "hand.raised", support: .verified,
             globalRoots: [.home(".agents/skills"), .home(".openhands/skills")],
             projectRoots: [.home(".agents/skills"), .home(".openhands/skills")],
             personalInstall: .home(".openhands/skills"), projectInstall: ".openhands/skills",
-            detection: [.home(".openhands")], documentation: docs("https://docs.openhands.dev/overview/skills")
+            detection: AgentDetection(paths: [.home(".openhands")], commands: ["openhands"]), documentation: docs("https://docs.openhands.dev/overview/skills"),
+            maker: "All Hands · CLI"
         ),
         AgentDefinition(
             agent: .zed, name: "Zed", symbol: "z.circle", support: .verified,
             globalRoots: [.home(".agents/skills")], projectRoots: [.home(".agents/skills")],
             personalInstall: .home(".agents/skills"), projectInstall: ".agents/skills",
-            detection: [.home(".config/zed"), app("Zed")], documentation: docs("https://zed.dev/docs/ai/skills")
+            detection: AgentDetection(paths: [.home(".config/zed"), app("Zed")]), documentation: docs("https://zed.dev/docs/ai/skills"),
+            maker: "Zed · Editor"
         )
     ]
 }

@@ -107,23 +107,45 @@ private struct AgentSettingsView: View {
     @State private var error: String?
     @State private var newAgentName = ""
     @State private var newAgentFolder = ""
+    @State private var pendingFolder: PendingFolder?
+    /// Set when `agents.json` can't be read. Editing stays off so Atlas never replaces the file.
+    @State private var damaged = false
+
+    private struct PendingFolder: Identifiable {
+        let url: URL
+        var id: String { url.path }
+    }
+
+    /// Agents Atlas found first, then the ones it only supports.
+    private var sortedStatuses: [AgentStatus] {
+        let order: [AgentState] = [.configured, .installed, .notDetected, .supported]
+        return model.agentStatuses.enumerated()
+            .sorted { (order.firstIndex(of: $0.element.state) ?? 0, $0.offset) < (order.firstIndex(of: $1.element.state) ?? 0, $1.offset) }
+            .map(\.element)
+    }
 
     var body: some View {
         Form {
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(AtlasColor.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             Section {
-                ForEach(model.agentStatuses) { status in
+                ForEach(sortedStatuses) { status in
                     AgentStatusRow(status: status)
                 }
             } header: {
-                Text("Supported Agents")
+                Text("Agents")
             } footer: {
-                Text("Atlas marks an agent as installed when it finds the app or its settings folder. Which skills it loads depends on its settings and whether it trusts the project.")
+                Text("Atlas calls an agent Configured when it finds the app, its settings folder or its command and the agent has a skills folder. Installed means found, with no skills folder yet. Supported agents are ones Atlas reads but didn’t find here. Which skills an agent loads depends on its own settings and whether it trusts the project.")
                     .foregroundStyle(AtlasColor.muted)
             }
 
             Section("Custom Skill Folders") {
                 if settings.customDirectories.isEmpty {
-                    Text("Add a folder, such as a shared Dropbox or Git checkout, and choose which agents read it.")
+                    Text("Add a folder, such as a shared Dropbox or Git checkout, and choose which agent reads it or call it a custom agent.")
                         .foregroundStyle(AtlasColor.muted)
                 }
                 ForEach(settings.customDirectories) { directory in
@@ -131,6 +153,7 @@ private struct AgentSettingsView: View {
                 }
                 Button("Add Folder…", action: addFolder)
             }
+            .disabled(damaged)
 
             Section("Custom Agents") {
                 ForEach(settings.customAgents) { agent in
@@ -142,7 +165,7 @@ private struct AgentSettingsView: View {
                         }
                         Spacer()
                         Button("Remove") {
-                            settings.customAgents.removeAll { $0.id == agent.id }
+                            settings.removeCustomAgent(agent.id)
                             save()
                         }
                     }
@@ -151,10 +174,14 @@ private struct AgentSettingsView: View {
                     TextField("Name", text: $newAgentName)
                     TextField("Skills folder, such as ~/.myagent/skills", text: $newAgentFolder)
                     Button("Add") {
-                        settings.customAgents.append(CustomAgent(
-                            name: newAgentName.trimmingCharacters(in: .whitespaces),
-                            globalDirectories: [newAgentFolder.trimmingCharacters(in: .whitespaces)], projectDirectories: []
-                        ))
+                        var updated = settings
+                        do {
+                            try updated.addCustomAgent(named: newAgentName, folder: newAgentFolder)
+                        } catch {
+                            self.error = error.localizedDescription
+                            return
+                        }
+                        settings = updated
                         newAgentName = ""
                         newAgentFolder = ""
                         save()
@@ -163,16 +190,36 @@ private struct AgentSettingsView: View {
                               || !(newAgentFolder.hasPrefix("/") || newAgentFolder.hasPrefix("~/")))
                 }
             }
-
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(AtlasColor.muted)
-            }
+            .disabled(damaged)
         }
         .formStyle(.grouped)
         .task {
-            settings = await model.library.agentSettings()
+            do {
+                settings = try await model.library.agentSettings()
+            } catch {
+                damaged = true
+                self.error = error.localizedDescription
+            }
             await model.refreshAgentStatuses()
         }
+        .sheet(item: $pendingFolder) { pending in
+            AddFolderSheet(folder: pending.url) { choice in add(choice, folder: pending.url) }
+        }
+    }
+
+    private func add(_ choice: AddFolderSheet.Reader, folder: URL) {
+        var updated = settings
+        do {
+            switch choice {
+            case .agent(let agent): try updated.addFolder(folder.path, readBy: agent)
+            case .custom(let name): try updated.addCustomAgent(named: name, folder: folder.path)
+            }
+        } catch {
+            self.error = error.localizedDescription
+            return
+        }
+        settings = updated
+        save()
     }
 
     private func customDirectoryRow(_ directory: CustomDirectory) -> some View {
@@ -199,7 +246,7 @@ private struct AgentSettingsView: View {
             .fixedSize()
             .help("How many folder levels below this folder to look for SKILL.md")
             Button("Remove") {
-                settings.customDirectories.removeAll { $0.id == directory.id }
+                settings.removeFolder(directory.path)
                 save()
             }
         }
@@ -218,9 +265,7 @@ private struct AgentSettingsView: View {
         panel.showsHiddenFiles = true
         panel.prompt = "Add Folder"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard !settings.customDirectories.contains(where: { $0.path == url.path }) else { return }
-        settings.customDirectories.append(CustomDirectory(path: url.path, agents: [.claude]))
-        save()
+        pendingFolder = PendingFolder(url: url)
     }
 
     private func save() {
@@ -267,8 +312,60 @@ private struct AgentStatusRow: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var state: String {
-        if status.isDetected { return status.hasSkillFolder ? "Installed · has skills folder" : "Installed" }
-        return status.hasSkillFolder ? "Skills folder only" : "Not detected"
+    private var state: String { status.state.title }
+}
+
+/// Asks which agent reads a folder the person just chose, or whether it belongs to a new custom agent.
+private struct AddFolderSheet: View {
+    enum Reader {
+        case agent(Agent)
+        case custom(String)
+    }
+
+    let folder: URL
+    let onAdd: (Reader) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var selection = Self.customTag
+    @State private var customName = ""
+
+    private static let customTag = "custom"
+
+    private var agents: [Agent] { AgentRegistry.shared.all.filter { $0.support != .custom }.map(\.agent) }
+
+    private var reader: Reader? {
+        if selection == Self.customTag {
+            let name = customName.trimmingCharacters(in: .whitespaces)
+            return name.isEmpty ? nil : .custom(name)
+        }
+        return Agent(rawValue: selection).map { .agent($0) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AtlasSpace.l) {
+            Text("Add Skill Folder").font(AtlasFont.section)
+            Text((folder.path as NSString).abbreviatingWithTildeInPath)
+                .font(AtlasFont.mono).foregroundStyle(AtlasColor.muted)
+                .lineLimit(2).truncationMode(.middle)
+            Picker("Read By", selection: $selection) {
+                ForEach(agents) { agent in Text(agent.name).tag(agent.rawValue) }
+                Divider()
+                Text("Custom Agent…").tag(Self.customTag)
+            }
+            if selection == Self.customTag {
+                TextField("Agent Name", text: $customName)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Add Folder") {
+                    if let reader { onAdd(reader) }
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(reader == nil)
+            }
+        }
+        .padding(AtlasSpace.sheet)
+        .frame(width: 420)
     }
 }
