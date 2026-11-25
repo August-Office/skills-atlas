@@ -164,3 +164,31 @@ struct HealthRegressionTests {
         #expect(report.items.filter { $0.kind == .missingReferencedFile }.count == 2)
     }
 }
+
+struct EditorRegressionTests {
+    /// Lines of a CRLF file end in "\r", so the frontmatter wasn't recognised and duplicating failed
+    /// with "Atlas couldn’t rename the skill in its frontmatter".
+    @Test func duplicatesCRLFSkills() async throws {
+        let fixture = try TestHome()
+        defer { fixture.cleanUp() }
+        try fixture.write("---\r\nname: crlf\r\ndescription: Windows line endings\r\n---\r\n# Body\r\n",
+                          to: fixture.home.appending(path: ".claude/skills/crlf/SKILL.md"))
+        let location = try #require(await fixture.library.scan().skills.first?.locations.first)
+        let copy = try await fixture.library.duplicate(location, as: "crlf-copy", agent: .claude, project: nil)
+        let text = try String(contentsOf: copy.appending(path: "SKILL.md"), encoding: .utf8)
+        #expect(text == "---\r\nname: crlf-copy\r\ndescription: Windows line endings\r\n---\r\n# Body\r\n")
+        #expect(Library.replacingName(in: "\u{FEFF}---\nname: a\n---\n", with: "b") == "\u{FEFF}---\nname: b\n---\n")
+    }
+
+    /// The editor rejected delimiters the scan accepts, and never saw YAML errors in CRLF text.
+    @Test func editorReadsFrontmatterLikeTheScan() throws {
+        let fixture = try TestHome()
+        defer { fixture.cleanUp() }
+        #expect(fixture.library.validate(text: "--- \nname: sp\ndescription: Trailing spaces\n---\nBody\n", folderName: "sp").isEmpty)
+        let broken = fixture.library.validate(text: "---\r\nname: crlf\r\ndescription: Fine\r\nlist: [unclosed\r\n---\r\nBody\r\n",
+                                              folderName: "crlf")
+        #expect(broken.contains { $0.message.contains("isn’t valid YAML") })
+        #expect(!fixture.library.validate(text: "# No frontmatter\n", folderName: "x").isEmpty)
+        #expect(!fixture.library.validate(text: "---", folderName: "x").isEmpty)
+    }
+}

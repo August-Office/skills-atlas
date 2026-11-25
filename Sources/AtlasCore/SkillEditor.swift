@@ -177,7 +177,8 @@ extension Library {
     /// Spec checks that matter while typing. Deeper checks live in the health analysis.
     public nonisolated func validate(text: String, folderName: String) -> [ManifestProblem] {
         var problems: [ManifestProblem] = []
-        guard text.hasPrefix("---\n") || text.hasPrefix("---\r\n") else {
+        let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        guard let first = lines.first, isFrontmatterDelimiter(first), lines.count > 1 else {
             return [ManifestProblem(message: "Start SKILL.md with YAML frontmatter between --- lines.", line: 1)]
         }
         let manifest: SkillManifest
@@ -186,8 +187,7 @@ extension Library {
         } catch {
             return [ManifestProblem(message: error.localizedDescription, line: nil)]
         }
-        let frontmatter = text.split(separator: "\n", omittingEmptySubsequences: false).dropFirst()
-            .prefix { $0.trimmingCharacters(in: .whitespaces) != "---" }.joined(separator: "\n")
+        let frontmatter = lines.dropFirst().prefix { !isFrontmatterDelimiter($0) }.joined(separator: "\n")
         do { _ = try Yams.compose(yaml: frontmatter) } catch let error as YamlError {
             problems.append(ManifestProblem(message: "The frontmatter isn’t valid YAML. \(error)", line: nil))
         } catch {}
@@ -233,13 +233,14 @@ extension Library {
     }
 
     static func replacingName(in text: String, with name: String) -> String {
+        // Lines keep a trailing "\r" in CRLF files, so the delimiter check and the new line allow for it.
         var lines = text.components(separatedBy: "\n")
-        guard lines.first?.trimmingCharacters(in: .whitespaces) == "---" else { return text }
+        guard let first = lines.first, isFrontmatterDelimiter(first) else { return text }
         for index in lines.indices.dropFirst() {
             let line = lines[index]
-            if line.trimmingCharacters(in: .whitespaces) == "---" { break }
+            if isFrontmatterDelimiter(line) { break }
             if line.hasPrefix("name:") {
-                lines[index] = "name: \(name)"
+                lines[index] = "name: \(name)" + (line.hasSuffix("\r") ? "\r" : "")
                 break
             }
         }

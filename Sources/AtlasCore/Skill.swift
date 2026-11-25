@@ -113,6 +113,13 @@ public struct SkillInstructions: Sendable {
     }
 }
 
+/// A `---` line, as agents and the health check read it: trailing spaces, tabs or a carriage return
+/// are allowed, and so is a byte order mark before the opening line.
+func isFrontmatterDelimiter<Line: StringProtocol>(_ line: Line) -> Bool {
+    let line = line.hasPrefix("\u{FEFF}") ? line.dropFirst() : line[...]
+    return line.hasPrefix("---") && line.dropFirst(3).allSatisfy { $0 == " " || $0 == "\t" || $0 == "\r" }
+}
+
 private struct ManifestDocument {
     let frontmatter: Substring
     let body: Substring
@@ -121,10 +128,7 @@ private struct ManifestDocument {
         guard let source = String(data: data, encoding: .utf8) else {
             throw AtlasError("Save SKILL.md as UTF-8 text and try again.")
         }
-        // Agents and the health check accept trailing spaces or tabs after a `---` delimiter.
-        func isDelimiter(_ line: Substring) -> Bool {
-            line.hasPrefix("---") && line.dropFirst(3).allSatisfy { $0 == " " || $0 == "\t" }
-        }
+        let isDelimiter: (Substring) -> Bool = isFrontmatterDelimiter
         if let opening = source.firstIndex(where: \.isNewline), isDelimiter(source[..<opening]) {
             let start = source.index(after: opening)
             var line = start
