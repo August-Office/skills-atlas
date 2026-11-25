@@ -101,7 +101,7 @@ cat > "$contents/Info.plist" <<PLIST
     <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
     <key>LSMinimumSystemVersion</key><string>$minimum_macos</string>
     <key>NSHighResolutionCapable</key><true/>
-    <key>NSHumanReadableCopyright</key><string>Copyright © $year Teodorik and Skills Atlas contributors. MIT License.</string>
+    <key>NSHumanReadableCopyright</key><string>Copyright © $year Teodorik. MIT License.</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>NSDesktopFolderUsageDescription</key><string>Skills Atlas reads skill folders in projects you open from your Desktop.</string>
     <key>NSDocumentsFolderUsageDescription</key><string>Skills Atlas reads skill folders in projects you open from your Documents folder.</string>
