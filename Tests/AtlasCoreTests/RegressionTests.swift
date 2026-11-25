@@ -103,3 +103,29 @@ struct YAMLRegressionTests {
         _ = ManifestValidator.validate(Data(text.utf8), folderName: "deep", paths: [])
     }
 }
+
+struct ProjectScanRegressionTests {
+    /// Each nested scope used to rescan the whole personal library, which took about 20 s for a
+    /// 2,000-skill library and a 20-package monorepo. The personal skill is recorded in the history
+    /// only when its root is scanned, so the history shows whether it was walked.
+    @Test func lockfileScansOnlyProjectRoots() async throws {
+        let fixture = try TestHome()
+        defer { fixture.cleanUp() }
+        let personal = try fixture.makeSkill(at: ".claude/skills/personal", name: "personal")
+        let project = fixture.home.appending(path: "mono")
+        for index in 1...3 {
+            try fixture.makeSkill(at: "mono/packages/p\(index)/.claude/skills/s\(index)", name: "s\(index)")
+        }
+        let lockfile = await fixture.library.generateLockfile(project: project)
+        #expect(lockfile.skills.map(\.name) == ["s1", "s2", "s3"])
+        let history = try String(contentsOf: fixture.home.appending(path: "atlas-state/catalog.json"), encoding: .utf8)
+        #expect(!history.contains(personal.lastPathComponent + "\\/SKILL.md"))
+        #expect(history.contains("s1\\/SKILL.md"))
+
+        // A full scan still finds both, and scan(projects:) still tags each project copy.
+        let saved = try await fixture.library.addProject(folder: project)
+        let catalog = await fixture.library.scan(projects: [saved])
+        #expect(catalog.catalog.skills.map(\.id) == ["personal", "s1", "s2", "s3"])
+        #expect(catalog.catalog.skills.filter { $0.id != "personal" }.allSatisfy { $0.locations.first?.projectID == saved.id })
+    }
+}

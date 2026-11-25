@@ -77,10 +77,10 @@ extension Library {
         let root = root.standardizedFileURL
         var result: [(relativePath: String, url: URL, folders: [String])] = []
         var queue: [(URL, String, Int)] = [(root, "", 0)]
-        var visited = 0
-        while !queue.isEmpty, visited < 20_000 {
-            let (folder, relative, depth) = queue.removeFirst()
-            visited += 1
+        var next = 0
+        while next < queue.count, next < 20_000 {
+            let (folder, relative, depth) = queue[next]
+            next += 1
             let found = skillPaths.filter {
                 (try? folder.appending(path: $0, directoryHint: .isDirectory).resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
             }
@@ -124,6 +124,8 @@ extension Library {
             }
         }
         take(personal) { _ in nil }
+        // Project scans would otherwise walk every personal root again, once per scope.
+        let personalRoots = Set(discovery.roots(project: nil, includePluginCache: includePluginCache).map(\.url.path))
 
         var scanned: [Project] = []
         var unavailable: [ProjectStatus] = []
@@ -142,7 +144,9 @@ extension Library {
             // Deepest scope first, so a nested package wins over the root for its own copies.
             let byDepth = projectScopes.sorted { $0.url.path.count > $1.url.path.count }
             for projectScope in projectScopes {
-                let catalog = scan(project: projectScope.url, includePluginCache: includePluginCache, iCloudEnabled: iCloudEnabled)
+                let catalog = scan(project: projectScope.url, includePluginCache: includePluginCache, iCloudEnabled: iCloudEnabled) {
+                    !personalRoots.contains($0.url.path)
+                }
                 take(catalog) { location in
                     guard location.scope == .project else { return nil }
                     let path = location.folder.standardizedFileURL.path

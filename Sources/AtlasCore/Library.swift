@@ -72,6 +72,13 @@ public actor Library {
     }
 
     public func scan(project: URL? = nil, includePluginCache: Bool = false, iCloudEnabled: Bool = false) -> Catalog {
+        scan(project: project, includePluginCache: includePluginCache, iCloudEnabled: iCloudEnabled) { _ in true }
+    }
+
+    /// Scans only the roots `including` accepts. Callers that scan many project scopes use it to
+    /// skip the personal roots they already have, which otherwise made each scope a full rescan.
+    func scan(project: URL?, includePluginCache: Bool = false, iCloudEnabled: Bool = false,
+              including: (SkillRoot) -> Bool) -> Catalog {
         var issues: [ScanIssue] = []
         var history = History()
         var canSave = true
@@ -90,7 +97,9 @@ public actor Library {
         let cloudPaths = Set((history.iCloud ?? [:]).values.filter { $0.removedLocally != true }.map(\.path))
         let directoryOrigins = discovery.directoryOrigins(project: project)
 
-        for root in discovery.roots(project: project, includePluginCache: includePluginCache) {
+        let roots = discovery.roots(project: project, includePluginCache: includePluginCache)
+        let skipsRoots = roots.contains { !including($0) }
+        for root in roots where including(root) {
             if exists(root.url), !FileManager.default.isReadableFile(atPath: root.url.path) {
                 issues.append(ScanIssue(.unreadableFolder, path: root.url.path,
                                         "Atlas doesn’t have permission to read this folder. Check its permissions in Finder."))
@@ -176,7 +185,8 @@ public actor Library {
             catch { issues.append(ScanIssue(.history, path: historyFile.path, "Atlas couldn’t save its history. \(error.localizedDescription)")) }
         }
 
-        scannedManifests = nextManifests
+        // A partial scan keeps the cached manifests of the roots it skipped.
+        scannedManifests = skipsRoots ? scannedManifests.merging(nextManifests) { $1 } : nextManifests
         return Catalog(skills: SkillGrouping.group(locations), issues: issues)
     }
 
