@@ -8,6 +8,14 @@ All notable changes to Skills Atlas are documented here. The format is based on
 
 First public release candidate (0.1.0).
 
+### Security
+
+- Collection and backup archives are now extracted with Atlas's strict ZIP reader instead of `ditto`, so an entry that inflates past its declared size, or a Windows-made entry the size check skipped, can no longer fill the disk.
+- Links in a skill's instructions open only for `https`, `http` and `mailto`. A `file:` link or another app's URL scheme shows as plain text, and **Open** refuses a `SKILL.md` that links to anything other than a Markdown file.
+- Installed files get plain permissions (0644, or 0755 when executable); setuid, setgid, sticky and group/other write bits are dropped.
+- The GitHub token is attached only to HTTPS requests for api.github.com.
+- Release builds require a signed appcast and verify each update's EdDSA signature before extracting it.
+
 ### Added
 
 - Select several skills (⌘A, ⇧-click, ⌘-click) and press Delete to remove them. In an agent view only that agent’s copies are removed; shared folders stay unless you opt in.

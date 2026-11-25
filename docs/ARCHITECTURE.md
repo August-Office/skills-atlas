@@ -25,7 +25,7 @@ Dependencies: [Yams](https://github.com/jpsim/Yams) for YAML frontmatter, plus A
 | `Projects/ProjectScan.swift` | Monorepo scopes and `scan(projects:)`, which tags each copy with its project and scope. |
 | `Projects/AvailabilityMatrix.swift` | Skill × agent × scope presence, fingerprints and differences. |
 | `Projects/SkillPlacement.swift` | `copySkill`, `InstallPlan` and `execute`: every multi-install goes through the install pipeline with conflict detection and backups. |
-| `Portability/` | `BackupStore`, collections, collection export/import, inventory and skill export, project lockfiles, library backups, and the `ditto`/`zipinfo` archive helpers. |
+| `Portability/` | `BackupStore`, collections, collection export/import, inventory and skill export, project lockfiles, library backups, and the archive helpers (`ditto` to create, Atlas's own ZIP reader to extract). |
 
 | `Health/ManifestValidator.swift` | Checks SKILL.md against the Agent Skills specification and finds missing referenced files. |
 | `Health/SecurityScanner.swift` | Static checks for package contents, script patterns, prompt injection, invisible characters, requested permissions and size. |
@@ -72,7 +72,7 @@ Limits are 10,000 entries and 128 MB. Past either limit the fingerprint is `nil`
 
 1. The person reviews a `PackageInventory`. It lists every file, including hidden and executable files, links, and anything excluded.
 2. Atlas copies the source into a hidden staging folder next to the destination and removes the excluded names.
-3. It rejects links and special files, then fingerprints the staged copy. If the fingerprint differs from the reviewed one, it refuses.
+3. It rejects links and special files, resets permissions (folders 0755, files 0644, or 0755 when executable, so no setuid, setgid, sticky or group/other write bits survive), then fingerprints the staged copy. If the fingerprint differs from the reviewed one, it refuses.
 4. It records a receipt (date, source, fingerprint), then publishes the staged folder with `renamex_np(RENAME_EXCL)`. The rename is atomic and never replaces an existing folder. If the rename fails, Atlas rolls the receipt back.
 
 `installTargets(for:project:)` picks the fewest install folders that cover a set of agents. It also reports any unrequested agents that read the same folder.
@@ -213,7 +213,7 @@ The Skills CLI's `skills-lock.json` is read, never written. Its hashes are git t
 }
 ```
 
-A bare `.atlascollection` has no `package` fields; import resolves items to copies on the Mac by fingerprint, then source. The zip holds one folder with `collection.atlascollection` and `packages/<nn>-<name>/`. Import rejects archive entries with absolute paths, `..` or links, archives over 512 MB (1 GB expanded), package paths outside `packages/`, and any package whose fingerprint or `SKILL.md` name differs from the manifest. Local folder paths are never exported.
+A bare `.atlascollection` has no `package` fields; import resolves items to copies on the Mac by fingerprint, then source. The zip holds one folder with `collection.atlascollection` and `packages/<nn>-<name>/`. Collection and backup archives are extracted with the same strict reader as ZIP sources (see [ZIP safety](#remote-sources)), never `ditto -x`. Import rejects archive entries with absolute paths, `..` or links, archives over 512 MB (1 GB or 50,000 entries expanded), entries that inflate past their declared size, package paths outside `packages/`, and any package whose fingerprint or `SKILL.md` name differs from the manifest. Local folder paths are never exported.
 
 ### Library backup (`Skills Atlas Backup <date>.zip`)
 
@@ -243,7 +243,9 @@ The app is packaged by shell scripts, so it builds the same way with Xcode or th
   `AppUpdater` in `SkillsAtlasApp.swift` starts Sparkle only inside a bundle whose Info.plist has both
   `SUFeedURL` and `SUPublicEDKey`, so `swift run` and keyless builds never contact the network.
   `SUEnableAutomaticChecks` is left unset, so Sparkle asks before checking automatically. The feed is
-  `appcast.xml` on the latest GitHub release.
+  `appcast.xml` on the latest GitHub release. Builds with a key also set `SUVerifyUpdateBeforeExtraction`
+  and `SURequireSignedFeed`, so Sparkle checks an update's EdDSA signature before extracting it and
+  refuses an unsigned appcast; `generate_appcast` signs the feed because the app requires it.
 - **CI.** `ci.yml` tests, checks `docs/AGENTS.md` against the registry, builds the universal app and a
   DMG. `release.yml` runs on `v*` tags: it builds and signs with secrets in a job that can only read
   the repository, then a separate job with `contents: write` and no secrets creates the draft release.
@@ -263,13 +265,13 @@ Network access only happens when the person asks: search, preview, list a reposi
 
 Accepted GitHub forms: `owner/repo`, `github.com/owner/repo`, `https://github.com/owner/repo(.git)`, `/tree/<ref>/<path>`, `/blob/<ref>/<path>/SKILL.md`. The first segment after `tree`/`blob` is the ref, so branch names containing `/` are ambiguous.
 
-**GitHub quota.** `GitHubClient` sends `If-None-Match` with cached ETags (in memory, and on disk when given a cache folder), skips identical requests for `freshness` seconds (GitHub only exempts 304s from the quota for authenticated requests), records `x-ratelimit-*` in `rateLimit`, and throws `GitHubRateLimitError` with remaining quota and reset time. Batch update checks stop at the first rate-limit error. An optional token lives in the login Keychain (`KeychainGitHubToken`), is only sent to api.github.com, and is stripped on cross-host redirects; it's never written to files or messages.
+**GitHub quota.** `GitHubClient` sends `If-None-Match` with cached ETags (in memory, and on disk when given a cache folder), skips identical requests for `freshness` seconds (GitHub only exempts 304s from the quota for authenticated requests), records `x-ratelimit-*` in `rateLimit`, and throws `GitHubRateLimitError` with remaining quota and reset time. Batch update checks stop at the first rate-limit error. An optional token lives in the login Keychain (`KeychainGitHubToken`), is only attached to HTTPS requests for api.github.com (checked per request, whatever the client's base URL), and is stripped on cross-host redirects; it's never written to files or messages.
 
 **Integrity.** Every file downloaded from GitHub is checked against its git blob SHA from the tree, so a moved branch or a tampered response can't slip in. Links (mode 120000) and submodules are refused with the path named.
 
 **Git hardening.** `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `credential.helper=`, system and global config ignored, `protocol.allow=never` except https/ssh/git/file (never `ext::`), `GIT_TERMINAL_PROMPT=0`, `ssh -o BatchMode=yes`, LFS smudge off, a 120 s deadline and an output cap. URLs starting with `-` or containing `::` are rejected, and credentials are removed from URLs before they're stored. `isGitAvailable` checks `xcode-select -p` first so `/usr/bin/git` never triggers the Command Line Tools install prompt.
 
-**ZIP safety.** `ditto -x -k` would recreate links and only reveal sizes after writing, so Atlas reads the central directory itself and rejects the archive before writing anything: encrypted entries, methods other than stored/deflate, ZIP64, absolute paths, `..`, backslashes, links and special files (Unix mode bits), duplicate or case-colliding names, a path that is both a file and a folder, more than 10,000 entries or 128 MB declared. Deflate runs through the Compression framework with a hard cap at each entry's declared size (stopping lying "zip bombs" mid-stream), then CRC-32 is checked. `__MACOSX/` and `.DS_Store` are skipped.
+**ZIP safety.** `ditto -x -k` would recreate links and only reveal sizes after writing, so Atlas reads the central directory itself and rejects the archive before writing anything: encrypted entries, methods other than stored/deflate, ZIP64, absolute paths, `..`, backslashes, links and special files (Unix mode bits), duplicate or case-colliding names, a path that is both a file and a folder, more than 10,000 entries or 128 MB declared (collection and backup archives: 50,000 entries and 1 GB). Deflate runs through the Compression framework with a hard cap at each entry's declared size (stopping lying "zip bombs" mid-stream), then CRC-32 is checked. `__MACOSX/` and `.DS_Store` are skipped.
 
 ## Provenance and receipts
 

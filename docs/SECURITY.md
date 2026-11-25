@@ -6,6 +6,7 @@ Skills are instructions and scripts that an agent follows with your permissions.
 
 - **It never runs skill code.** Atlas reads files as bytes and text. It doesn't execute, source, import or interpret scripts, and it doesn't run hooks.
 - **It never follows instructions in a skill.** Analysis is pattern matching over text. Nothing in a skill is sent to a model or acted on.
+- **It only opens web and mail links from a skill.** Links in rendered instructions that use `file:` or another app's URL scheme show as plain text, and **Open** hands only a Markdown `SKILL.md` to your editor.
 - **It never installs automatically.** Every install starts from a review that lists every file, including hidden and executable files, links and excluded entries.
 - **It never deletes outright.** Removal moves the copy, or the link itself, to the Trash.
 
@@ -13,7 +14,7 @@ Skills are instructions and scripts that an agent follows with your permissions.
 
 - **Transparent:** the review shows exactly what Atlas would copy. `.git`, `.DS_Store` and `__MACOSX` are excluded and named in the review.
 - **Bound to the review:** Atlas fingerprints the reviewed package. If anything changes before install, Atlas refuses and asks for another review.
-- **Transactional:** Atlas copies into a hidden staging folder, rejects links and special files, then checks the fingerprint again. It publishes the folder with an atomic rename that never replaces an existing folder. If any step fails, nothing is installed.
+- **Transactional:** Atlas copies into a hidden staging folder, rejects links and special files, resets permissions (no setuid, setgid or world-writable files), then checks the fingerprint again. It publishes the folder with an atomic rename that never replaces an existing folder. If any step fails, nothing is installed.
 - **Recorded:** each install writes a receipt with the date, source and fingerprint, so later changes to the copy are visible.
 
 ## What Atlas checks

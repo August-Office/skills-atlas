@@ -1,3 +1,4 @@
+import AtlasCore
 import SwiftUI
 
 /// Renders SKILL.md bodies as readable blocks. Not a full CommonMark engine: headings, lists,
@@ -69,7 +70,8 @@ struct MarkdownDocument: View {
     private func inline(_ text: String) -> Text {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         if let attributed = try? AttributedString(markdown: text, options: options) {
-            return Text(attributed)
+            // Skill text is untrusted: only web and mail links stay clickable.
+            return Text(LinkPolicy.sanitized(attributed))
         }
         return Text(verbatim: text)
     }

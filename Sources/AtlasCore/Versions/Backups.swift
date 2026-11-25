@@ -262,6 +262,7 @@ extension Library {
         try manager.copyItem(at: source, to: staging)
         try PackageScanner.removeExcludedEntries(in: staging)
         try validatePackage(staging)
+        try PackageScanner.normalizePermissions(in: staging)
         let staged = try PackageScanner.inventory(of: staging)
         guard staged.limitMessage == nil, staged.fingerprint == expectedNew else {
             throw AtlasError("The new version changed after you reviewed it. Nothing was replaced. Review it again.")

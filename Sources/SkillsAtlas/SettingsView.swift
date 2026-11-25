@@ -22,6 +22,11 @@ enum ExternalEditor {
     static let key = "externalEditorPath"
 
     static func open(_ url: URL) {
+        // A SKILL.md that links to a script or app would be run by its default handler. Show it instead.
+        guard let url = LinkPolicy.openableInstructions(url) else {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+            return
+        }
         if let path = UserDefaults.standard.string(forKey: key), FileManager.default.fileExists(atPath: path) {
             NSWorkspace.shared.open([url], withApplicationAt: URL(fileURLWithPath: path), configuration: NSWorkspace.OpenConfiguration())
         } else {

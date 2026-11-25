@@ -27,29 +27,45 @@ struct ZipArchive {
         let localHeaderOffset: Int
     }
 
-    static let maxArchiveBytes = 64 * 1024 * 1024
+    /// How much an archive may hold. Every limit is checked against the central directory before
+    /// anything is written, and inflation stops at each entry's declared size.
+    struct Limits: Sendable {
+        var archiveBytes: Int
+        var entries: Int
+        var expandedBytes: Int64
+
+        /// One skill package: a ZIP source.
+        static let package = Limits(archiveBytes: 64 * 1024 * 1024, entries: PackageLimits.maxEntries,
+                                    expandedBytes: PackageLimits.maxBytes)
+    }
+
+    static let maxArchiveBytes = Limits.package.archiveBytes
     let data: Data
     let entries: [Entry]
     /// Entries skipped as Finder metadata.
     let skipped: [String]
 
-    init(_ data: Data) throws {
-        guard data.count <= Self.maxArchiveBytes else { throw AtlasError("This archive is larger than 64 MB.") }
+    init(_ data: Data, limits: Limits = .package) throws {
+        guard data.count <= limits.archiveBytes else {
+            throw AtlasError("This archive is larger than \(ByteCountFormatter.string(fromByteCount: Int64(limits.archiveBytes), countStyle: .file)).")
+        }
         self.data = data
-        let bytes = [UInt8](data)
+        // Read through the Data (which may be memory-mapped) rather than copying it into an array.
+        let base = data.startIndex
+        let length = data.count
         func u16(_ at: Int) throws -> Int {
-            guard at >= 0, at + 2 <= bytes.count else { throw Self.corrupt }
-            return Int(bytes[at]) | Int(bytes[at + 1]) << 8
+            guard at >= 0, at + 2 <= length else { throw Self.corrupt }
+            return Int(data[base + at]) | Int(data[base + at + 1]) << 8
         }
         func u32(_ at: Int) throws -> Int {
-            guard at >= 0, at + 4 <= bytes.count else { throw Self.corrupt }
+            guard at >= 0, at + 4 <= length else { throw Self.corrupt }
             return try u16(at) | u16(at + 2) << 16
         }
 
         // End of central directory: the last 22 bytes plus an optional comment of up to 64 KB.
         var eocd: Int?
-        var cursor = bytes.count - 22
-        while cursor >= max(0, bytes.count - 22 - 65_535) {
+        var cursor = length - 22
+        while cursor >= max(0, length - 22 - 65_535) {
             if try u32(cursor) == 0x0605_4b50 { eocd = cursor; break }
             cursor -= 1
         }
@@ -61,15 +77,15 @@ struct ZipArchive {
         guard count != 0xFFFF, directorySize != 0xFFFF_FFFF, directoryOffset != 0xFFFF_FFFF else {
             throw AtlasError("Atlas doesn’t open ZIP64 archives. Skill packages are far smaller than ZIP64 needs.")
         }
-        guard count <= PackageLimits.maxEntries else {
-            throw AtlasError("This archive has more than \(PackageLimits.maxEntries.formatted()) entries.")
+        guard count <= limits.entries else {
+            throw AtlasError("This archive has more than \(limits.entries.formatted()) entries.")
         }
         guard directoryOffset + directorySize <= eocd else { throw Self.corrupt }
 
         var entries: [Entry] = []
         var skipped: [String] = []
         var seen = Set<String>()
-        var total = 0
+        var total: Int64 = 0
         var offset = directoryOffset
         for _ in 0..<count {
             guard try u32(offset) == 0x0201_4b50 else { throw Self.corrupt }
@@ -85,8 +101,8 @@ struct ZipArchive {
             let external = try u32(offset + 38)
             let local = try u32(offset + 42)
             let nameStart = offset + 46
-            guard nameStart + nameLength <= bytes.count else { throw Self.corrupt }
-            guard let raw = String(bytes: bytes[nameStart..<nameStart + nameLength], encoding: .utf8) else {
+            guard nameStart + nameLength <= length else { throw Self.corrupt }
+            guard let raw = String(data: data[base + nameStart..<base + nameStart + nameLength], encoding: .utf8) else {
                 throw AtlasError("An archive entry name isn’t valid UTF-8.")
             }
             offset = nameStart + nameLength + extraLength + commentLength
@@ -117,9 +133,9 @@ struct ZipArchive {
                 throw AtlasError("The archive contains “\(trimmed)” more than once, or two names that differ only in case.")
             }
             if method == 0, compressed != size { throw Self.corrupt }
-            total += size
-            guard total <= Int(PackageLimits.maxBytes) else {
-                throw AtlasError("This archive expands to more than \(ByteCountFormatter.string(fromByteCount: PackageLimits.maxBytes, countStyle: .file)).")
+            total += Int64(size)
+            guard total <= limits.expandedBytes else {
+                throw AtlasError("This archive expands to more than \(ByteCountFormatter.string(fromByteCount: limits.expandedBytes, countStyle: .file)).")
             }
             entries.append(Entry(path: trimmed, isDirectory: isDirectory || type == 0o040000,
                                  isExecutable: !isDirectory && mode & 0o100 != 0, method: UInt16(method),
@@ -155,12 +171,12 @@ struct ZipArchive {
         let extraLength = try u16(header + 28)
         let nameStart = header + 30
         guard nameStart + nameLength <= bytes.count,
-              let localName = String(bytes: bytes[nameStart..<nameStart + nameLength], encoding: .utf8),
+              let localName = String(data: bytes[bytes.startIndex + nameStart..<bytes.startIndex + nameStart + nameLength], encoding: .utf8),
               localName == entry.path || localName == entry.path + "/"
         else { throw AtlasError("“\(entry.path)” has inconsistent headers in this archive.") }
         let start = nameStart + nameLength + extraLength
         guard start + entry.compressedSize <= bytes.count else { throw Self.corrupt }
-        let compressed = bytes[start..<start + entry.compressedSize]
+        let compressed = bytes[bytes.startIndex + start..<bytes.startIndex + start + entry.compressedSize]
 
         let output: Data
         if entry.method == 0 {

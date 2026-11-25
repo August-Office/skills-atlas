@@ -178,6 +178,32 @@ enum PackageScanner {
         return hasher.finalize().hex
     }
 
+    /// Gives a staged copy plain permissions before it's published: folders 0755, files 0644, or
+    /// 0755 when the file has any execute bit. A source folder can carry setuid, setgid or sticky
+    /// bits, or be writable by other users, and an installed skill is something an agent follows.
+    /// The fingerprint only records whether a file is executable, so it doesn't change.
+    static func normalizePermissions(in folder: URL) throws {
+        var stack = [folder.path]
+        while let directory = stack.popLast() {
+            try setMode(0o755, directory)
+            for name in try FileManager.default.contentsOfDirectory(atPath: directory) {
+                let path = directory + "/" + name
+                var info = stat()
+                guard lstat(path, &info) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+                switch info.st_mode & S_IFMT {
+                case S_IFDIR: stack.append(path)
+                case S_IFREG: try setMode(info.st_mode & 0o111 != 0 ? 0o755 : 0o644, path)
+                default: break // Links and special files are refused before install.
+                }
+            }
+        }
+    }
+
+    private static func setMode(_ mode: mode_t, _ path: String) throws {
+        // lchmod never follows a link that replaced the entry since it was checked.
+        guard lchmod(path, mode) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    }
+
     /// Removes excluded entries from a staged copy so the install matches the reviewed inventory.
     static func removeExcludedEntries(in folder: URL) throws {
         let manager = FileManager.default

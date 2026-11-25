@@ -72,7 +72,13 @@ func timestampForFileName(_ date: Date = Date()) -> String {
     return formatter.string(from: date)
 }
 
-/// Zip archives through the system's `ditto`, with checks before anything is extracted.
+/// Zip archives Atlas writes for people to keep: created with the system's `ditto`, and read back
+/// with Atlas's own strict reader (`ZipArchive`), never `ditto -x`.
+///
+/// `ditto -x` recreates links, and it inflates entries without checking them against their declared
+/// sizes, so a crafted archive that declares a few bytes can fill the disk. `zipinfo` listings also
+/// omit Unix permissions and sizes for some entries. The strict reader checks the whole central
+/// directory before writing anything and stops inflating at each entry's declared size.
 enum DittoArchive {
     static let maxArchiveBytes: Int64 = 512 * 1024 * 1024
     static let maxExtractedBytes: Int64 = 1024 * 1024 * 1024
@@ -85,50 +91,41 @@ enum DittoArchive {
                                     folder.path, archive.path])
     }
 
-    /// Extracts into `directory`, which must be new and empty. Rejects absolute paths, `..`
-    /// components, links, and archives whose declared size or entry count exceeds the limits, all
-    /// before writing a single file.
+    /// Extracts into `directory`, which must be new or empty. Rejects absolute paths, `..`
+    /// components, links, special files, encrypted or ZIP64 archives, and archives whose size, entry
+    /// count or declared expanded size exceeds the limits, all before writing a single file. An
+    /// entry that inflates past its declared size stops the extraction, and the folder is removed.
     static func extract(_ archive: URL, into directory: URL) throws {
         let size = (try? FileManager.default.attributesOfItem(atPath: archive.path))?[.size] as? NSNumber
         guard let size, !isSymbolicLink(archive) else { throw AtlasError("Atlas can’t open \(archive.lastPathComponent).") }
         guard size.int64Value <= maxArchiveBytes else {
             throw AtlasError("\(archive.lastPathComponent) is larger than \(ByteCountFormatter.string(fromByteCount: maxArchiveBytes, countStyle: .file)).")
         }
-        let names = try run("/usr/bin/zipinfo", ["-1", archive.path], capture: true)
-            .split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
-        guard !names.isEmpty, names.count <= maxEntries else { throw AtlasError("\(archive.lastPathComponent) is empty or has too many files.") }
-        for name in names {
-            let parts = name.split(separator: "/", omittingEmptySubsequences: false)
-            guard !name.hasPrefix("/"), !name.contains("\\"), !parts.contains(".."), !name.contains("\0") else {
-                throw AtlasError("\(archive.lastPathComponent) contains a path outside its folder (\(name)). Atlas won’t open it.")
-            }
+        let zip: ZipArchive
+        do {
+            let limits = ZipArchive.Limits(archiveBytes: Int(maxArchiveBytes), entries: maxEntries, expandedBytes: maxExtractedBytes)
+            zip = try ZipArchive(Data(contentsOf: archive, options: .alwaysMapped), limits: limits)
+        } catch let error as AtlasError {
+            throw AtlasError("\(archive.lastPathComponent) can’t be opened safely. \(error.localizedDescription)")
         }
-        // Long listing: permission string first, uncompressed size fourth.
-        let listing = try run("/usr/bin/zipinfo", ["-l", archive.path], capture: true)
-        var total: Int64 = 0
-        for line in listing.split(separator: "\n") {
-            let fields = line.split(separator: " ", omittingEmptySubsequences: true)
-            guard fields.count >= 4, let first = fields.first, first.count == 10,
-                  "-dl".contains(first.first ?? " ") || first.first == "?" else { continue }
-            if first.first == "l" { throw AtlasError("\(archive.lastPathComponent) contains links. Atlas only opens archives of regular files.") }
-            if let bytes = Int64(fields[3]) { total += bytes }
-        }
-        guard total <= maxExtractedBytes else { throw AtlasError("\(archive.lastPathComponent) expands to more than \(ByteCountFormatter.string(fromByteCount: maxExtractedBytes, countStyle: .file)).") }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        guard (try? FileManager.default.contentsOfDirectory(atPath: directory.path))?.isEmpty == true else {
+        guard !zip.entries.isEmpty else { throw AtlasError("\(archive.lastPathComponent) is empty or has too many files.") }
+        let manager = FileManager.default
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        guard (try? manager.contentsOfDirectory(atPath: directory.path))?.isEmpty == true else {
             throw AtlasError("Extraction folder isn’t empty.")
         }
-        try run("/usr/bin/ditto", ["-x", "-k", "--norsrc", "--noextattr", "--noqtn", "--noacl", archive.path, directory.path])
-        // zipinfo shows DOS- and NTFS-made entries without Unix permissions, so a link can slip past the
-        // listing check. Check what ditto actually created, and remove everything if it isn't plain.
-        let manager = FileManager.default
-        let entries = manager.enumerator(atPath: directory.path)
-        while let path = entries?.nextObject() as? String {
-            let type = (try? manager.attributesOfItem(atPath: directory.appending(path: path).path))?[.type] as? FileAttributeType
-            guard type == .typeRegular || type == .typeDirectory else {
-                try? manager.removeItem(at: directory)
-                throw AtlasError("\(archive.lastPathComponent) contains links or special files. Atlas only opens archives of regular files.")
+        do {
+            for entry in zip.entries {
+                if entry.isDirectory {
+                    try manager.createDirectory(at: directory.appending(path: entry.path, directoryHint: .isDirectory),
+                                                withIntermediateDirectories: true)
+                } else {
+                    try writeContained(zip.contents(of: entry), path: entry.path, under: directory, executable: entry.isExecutable)
+                }
             }
+        } catch {
+            try? manager.removeItem(at: directory)
+            throw error
         }
     }
 
