@@ -42,7 +42,7 @@ Open **Library Tools → Updates** and choose **Check for Updates**. Atlas compa
 
 Turn on **Check Daily** to have Atlas check once a day while it's open. The **Updates** row in the sidebar then shows how many skills have a newer version. Atlas never installs an update by itself: choose **Review Update…** to see the changes, or **Update All Without Local Changes…** for every skill you haven't edited. Atlas backs up the current copy first; restore it from the skill's **Versions** tab.
 
-Without a token, GitHub allows 60 requests an hour. For a large library, add one with **GitHub Token…**. Atlas keeps it in your Keychain.
+Without a token, GitHub allows 60 requests an hour. For a large library, add one with **GitHub Token…** on the Updates screen, or under **GitHub** in Settings. A token needs no scopes to read public repositories. Atlas keeps it in your Keychain.
 
 ## Sync between Macs
 

@@ -215,6 +215,34 @@ final class LibraryModel {
     private(set) var activitySummary: ActivitySummary?
     /// The last scan, for whole-library analysis such as Health.
     private(set) var catalog: Catalog?
+    /// The latest health pass, run in the background after each load so the sidebar can badge
+    /// the Health row. Nil until the first pass finishes.
+    private(set) var healthReport: HealthReport?
+    @ObservationIgnored private var healthTask: Task<Void, Never>?
+
+    /// Critical and warning findings, the number the Health row badges.
+    var healthAttentionCount: Int {
+        let counts = healthReport?.countsBySeverity ?? [:]
+        return (counts[.critical] ?? 0) + (counts[.warning] ?? 0)
+    }
+
+    var hasCriticalHealthFinding: Bool { (healthReport?.countsBySeverity[.critical] ?? 0) > 0 }
+
+    /// Runs one health pass for the current catalog, off the main actor. A newer request cancels
+    /// the one waiting or running, so bursts of reloads (file changes, iCloud) cost one pass. The
+    /// package results come from the health cache, so an unchanged library is cheap to check again.
+    func refreshHealth() {
+        healthTask?.cancel()
+        guard let catalog else { return }
+        let context = HealthContext(outdatedSkillIDs: outdatedSkillIDs)
+        let library = library
+        healthTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else { return }
+            guard let report = try? await library.health(for: catalog, context: context), !Task.isCancelled else { return }
+            self?.healthReport = report
+        }
+    }
     private(set) var activityWorking = false
     private(set) var activityPersistent = false
     var editing: EditorRequest?
@@ -287,6 +315,7 @@ final class LibraryModel {
             updateActivitySummary()
             issues = catalog.issues
             self.catalog = catalog
+            refreshHealth()
             agentStatuses = await library.agentStatuses()
             hasLoaded = true
             hasLoadedPluginCache = includePluginCache

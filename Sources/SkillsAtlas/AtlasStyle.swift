@@ -149,6 +149,13 @@ enum AtlasColor {
     static let focus = gray(light: 86, dark: 176)
     static let muted = gray(light: 102, dark: 161)
     static let ink = gray(light: 23, dark: 237)
+    /// Warning and critical findings. Clears 4.5:1 on the chrome in both appearances, so a count
+    /// in this colour stays readable at sidebar size.
+    static let warning = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(srgbRed: 1.0, green: 0.627, blue: 0.361, alpha: 1)
+            : NSColor(srgbRed: 0.651, green: 0.314, blue: 0.0, alpha: 1)
+    })
 
     private static func gray(light: UInt8, dark: UInt8) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
