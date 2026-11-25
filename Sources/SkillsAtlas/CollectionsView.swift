@@ -25,7 +25,10 @@ struct CollectionsView: View {
                         .foregroundStyle(AtlasColor.muted)
                 }
                 Spacer()
-                Button("Import…") { dismiss(); model.importCollection() }
+                Button("Import…") {
+                    model.afterSheet = { [model] in model.importCollection() }
+                    dismiss()
+                }
             }
             HStack(alignment: .top, spacing: 16) {
                 sidebar.frame(width: 220)
