@@ -77,6 +77,22 @@ struct ScanRegressionTests {
         #expect(await fixture.library.skillFolders(in: skillRoot, issues: &issues).count == 30)
         #expect(issues.isEmpty)
     }
+
+    /// Agent settings were read without following links, so a settings.json linked from a dotfiles
+    /// repository was ignored and every plugin's state showed as unknown.
+    @Test func linkedAgentSettingsAreRead() async throws {
+        let fixture = try TestHome()
+        defer { fixture.cleanUp() }
+        let off = fixture.home.appending(path: "plugins/off")
+        try fixture.makeSkill(at: "plugins/off/skills/beta", name: "beta")
+        try fixture.writeJSON(["version": 2, "plugins": ["off@market": [["scope": "user", "installPath": off.path]]]],
+                              to: ".claude/plugins/installed_plugins.json")
+        try fixture.writeJSON(["enabledPlugins": ["off@market": false]], to: "dotfiles/claude/settings.json")
+        try FileManager.default.createSymbolicLink(at: fixture.home.appending(path: ".claude/settings.json"),
+                                                   withDestinationURL: fixture.home.appending(path: "dotfiles/claude/settings.json"))
+        let catalog = await fixture.library.scan()
+        #expect(catalog.skills.first { $0.id == "beta" }?.locations.first?.availability == .disabled)
+    }
 }
 
 struct YAMLRegressionTests {

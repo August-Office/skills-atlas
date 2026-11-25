@@ -29,7 +29,7 @@ struct CodexConfig {
     }
 
     init?(file: URL) {
-        guard let data = readSmallFile(file, limit: 4 * 1_048_576),
+        guard let data = readConfigFile(file, limit: 4 * 1_048_576),
               let text = String(data: data, encoding: .utf8),
               let root = try? TOMLReader.parse(text)
         else { return nil }
@@ -231,7 +231,7 @@ struct GeminiEnablement {
             overrides = [:]
             return
         }
-        guard let data = readSmallFile(file, limit: 1_048_576),
+        guard let data = readConfigFile(file, limit: 1_048_576),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         else { return nil }
         var overrides: [String: [String]] = [:]
@@ -313,7 +313,7 @@ struct GeminiSettings {
         var skillsEnabled: [Bool] = []
         var disabled = Set<String>()
         for file in files where exists(file) {
-            guard let data = readSmallFile(file, limit: 1_048_576),
+            guard let data = readConfigFile(file, limit: 1_048_576),
                   let object = (try? JSONSerialization.jsonObject(with: data, options: [.json5Allowed])) as? [String: Any]
             else { return .unknown }
             let skills = object["skills"] as? [String: Any]
