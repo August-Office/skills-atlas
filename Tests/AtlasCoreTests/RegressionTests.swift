@@ -129,3 +129,15 @@ struct ProjectScanRegressionTests {
         #expect(catalog.catalog.skills.filter { $0.id != "personal" }.allSatisfy { $0.locations.first?.projectID == saved.id })
     }
 }
+
+struct SpecialFileRegressionTests {
+    /// The Skills CLI hash read every non-folder entry, so a FIFO blocked the Library actor forever.
+    @Test(.timeLimit(.minutes(1))) func computedHashSkipsSpecialFiles() throws {
+        let fixture = try TestHome()
+        defer { fixture.cleanUp() }
+        let folder = try fixture.makeSkill(at: "skill")
+        let before = try SkillsCLILock.computedHash(of: folder)
+        #expect(mkfifo(folder.appending(path: "pipe").path, 0o600) == 0)
+        #expect(try SkillsCLILock.computedHash(of: folder) == before)
+    }
+}
