@@ -27,29 +27,22 @@ struct LibraryView: View {
     @State private var projectName = ""
     @State private var detailWidth: CGFloat = 985
     @Namespace var sidebarSelection
+    @State var cache = SkillListCache()
 
     var currentFilter: LibraryFilter { filter ?? .home }
 
-    private var visibleSkills: [Skill] {
-        guard currentFilter.showsSkills else { return [] }
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        return model.skills.filter { skill in
-            currentFilter.contains(skill, favourites: model.favourites)
-                && (currentFilter != .all || !recentOnly || skill.isRecentlyAdded)
-                && (query.isEmpty || skill.locations.contains { location in
-                [location.manifest.name, location.manifest.description, location.id, location.origin ?? "",
-                 location.author?.name ?? ""]
-                    .contains { $0.localizedStandardContains(query) }
-            })
-        }
+    /// The list for the current filter, query and sort. Cached, so a render that changes none of
+    /// them doesn't filter and sort the catalog again.
+    var visible: VisibleSkills {
+        cache.visible(model: model, filter: currentFilter, search: search, recentOnly: recentOnly,
+                      sort: LibrarySort(rawValue: sortOrder) ?? .name)
     }
 
     var body: some View {
         @Bindable var model = model
-        let skills = visibleSortedSkills
-        let selection = skills.first { $0.id == model.selectedSkillID }
+        let visible = self.visible
 
-        navigation(skills, selection: selection)
+        navigation(visible)
         .font(AtlasFont.body)
         .toolbar { libraryToolbar }
         .task { await model.refresh() }
@@ -80,7 +73,7 @@ struct LibraryView: View {
             if currentFilter.isAgent { showAgents = true }
             if currentFilter == .cache { await model.loadPluginCache() }
         }
-        .onChange(of: skills.map(\.id), initial: true) { previousIDs, ids in
+        .onChange(of: visible.ids, initial: true) { previousIDs, ids in
             // Removed skills leave the selection; one left over goes back to single selection.
             model.multiSelection.formIntersection(ids)
             if model.multiSelection.count == 1 { model.selectedSkillID = model.multiSelection.first; model.multiSelection = [] }
@@ -95,12 +88,6 @@ struct LibraryView: View {
             }
             // Changing the List selection while the table is reloading is reentrant. Wait a turn.
             DispatchQueue.main.async { model.selectedSkillID = next }
-        }
-        .task(id: selection?.id) {
-            // Count a skill as opened only once someone stays on it, not when it's auto-selected.
-            guard let id = selection?.id else { return }
-            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
-            model.recordOpening(id)
         }
         .onChange(of: model.installedSkillID) { _, id in
             if let id {
@@ -148,16 +135,17 @@ struct LibraryView: View {
         }
         #if DEBUG
         .task { await runSnapshots() }
+        .task { await runPerf() }
         #endif
     }
 
-    private func navigation(_ skills: [Skill], selection: Skill?) -> some View {
+    private func navigation(_ visible: VisibleSkills) -> some View {
         NavigationSplitView {
             sidebar.navigationSplitViewColumnWidth(min: 260, ideal: 290, max: 320)
         } detail: {
             // The sidebar and the toolbar are one surface, the window's chrome. Pages sit on it as a
             // rounded panel, so the eye reads one frame and one working area, like a chat app.
-            detail(skills, selection: selection)
+            detail(visible)
                 .foregroundStyle(AtlasColor.ink)
                 .tint(AtlasColor.ink)
                 .background(AtlasColor.canvas)
@@ -174,7 +162,8 @@ struct LibraryView: View {
     }
 
     @ViewBuilder
-    private func detail(_ skills: [Skill], selection: Skill?) -> some View {
+    private func detail(_ visible: VisibleSkills) -> some View {
+            let skills = visible.skills
             switch currentFilter {
             case .home:
                 HomeDashboard(model: model, search: directorySearch, request: $homeRequest,
@@ -203,16 +192,15 @@ struct LibraryView: View {
                         .frame(width: Self.listWidth(for: detailWidth))
                     Rectangle().fill(AtlasColor.border).frame(width: 1)
                         .accessibilityHidden(true)
-                    Group {
-                        let chosen = skills.filter { model.multiSelection.contains($0.id) }
-                        if chosen.count > 1 {
-                            BulkSelectionView(count: chosen.count, agent: currentAgent,
-                                              remove: { reviewBulkRemoval(skills) },
-                                              clear: { model.multiSelection = [] })
-                        } else {
-                            inspector(selection)
-                        }
-                    }
+                    // Reads the selection itself, so choosing a skill redraws this pane and the rows
+                    // involved, not the whole window.
+                    LibraryInspectorPane(model: model, visible: visible, agent: currentAgent,
+                                         remove: { reviewBulkRemoval(skills) },
+                                         openDirectorySkill: { skill in
+                                             directorySearch.show(skill)
+                                             filter = .home
+                                             homeRequest = .showResults
+                                         })
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { detailWidth = $0 }
@@ -227,23 +215,6 @@ struct LibraryView: View {
     /// stops helping and only takes room from the inspector.
     private static func listWidth(for detailWidth: CGFloat) -> CGFloat {
         min(360, max(245, (detailWidth * 0.4).rounded()))
-    }
-
-    @ViewBuilder
-    private func inspector(_ selection: Skill?) -> some View {
-        if let selection {
-            SkillInspector(skill: selection, model: model, openDirectorySkill: { skill in
-                directorySearch.show(skill)
-                filter = .home
-                homeRequest = .showResults
-            })
-            .id(selection.id)
-        } else {
-            ContentUnavailableView("Choose a Skill", systemImage: "doc.text.magnifyingglass",
-                                   description: Text("Select a skill to read its instructions and see where it lives."))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(AtlasColor.canvas)
-        }
     }
 
     private func openLibrary(skillID: String? = nil) {
@@ -338,23 +309,7 @@ struct LibraryView: View {
         if case .agent(let agent) = currentFilter { agent } else { nil }
     }
 
-    var visibleSortedSkills: [Skill] {
-        LibrarySort(rawValue: sortOrder)?.sorted(visibleSkills) ?? visibleSkills
-    }
-
-    /// The agent set shared by the most skills in the list.
-    static func usualAgents(in skills: [Skill]) -> [Agent] {
-        var counts: [[Agent]: Int] = [:]
-        for skill in skills {
-            let found = Set(skill.locations.filter { $0.scope != .cache }.flatMap(\.agents))
-            counts[Agent.allCases.filter(found.contains), default: 0] += 1
-        }
-        return counts.max { $0.value < $1.value }?.key ?? []
-    }
-
-    private func isHighlighted(_ id: String) -> Bool {
-        model.multiSelection.count > 1 ? model.multiSelection.contains(id) : model.selectedSkillID == id
-    }
+    var visibleSortedSkills: [Skill] { visible.skills }
 
     func selectAllSkills() {
         guard currentFilter.showsSkills else { return }
@@ -503,54 +458,15 @@ struct LibraryView: View {
                             }
                         }
                     )
-                    let usualAgents = Self.usualAgents(in: skills)
+                    let usualAgents = visible.usualAgents
                     List(skills, selection: selection) { skill in
-                        // The highlight is a row input: the table doesn't redraw row backgrounds when
-                        // selection is set from code (⌘A from the sidebar), only when the row changes.
-                        HighlightedSkillRow(skill: skill, highlighted: model.multiSelection.count > 1 && model.multiSelection.contains(skill.id),
-                                            usualAgents: usualAgents)
+                        // The row reads the selection itself. A closure that read it would run again for
+                        // every skill in the list each time the selection moved, not just the visible rows.
+                        SkillListRow(skill: skill, usualAgents: usualAgents, model: model)
                             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-                            // A rounded pill inset from the edges, like the sidebar, instead of a full-width slab.
-                            .listRowBackground(
-                                ZStack {
-                                    AtlasColor.canvas
-                                    if isHighlighted(skill.id) {
-                                        SkillRowSelection.shape.fill(AtlasColor.selected)
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 2)
-                                    }
-                                }
-                            )
                             // Spacing and the avatar column separate rows; lines between them only added noise.
                             .listRowSeparator(.hidden)
-                            .tag(skill.id)
-                            .id(skill.id)
-                            .contextMenu {
-                                Button(model.favourites.contains(skill.id) ? "Remove from Favourites" : "Add to Favourites") {
-                                    model.toggleFavourite(skill.id)
-                                }
-                                Button("Edit Instructions…") { model.edit(skill.locations[0]) }
-                                Divider()
-                                Button("Install Copy…") { model.reviewImport(folder: skill.locations[0].folder) }
-                                Button("Copy to Project…") { model.portabilitySheet = .copyToProject(skill) }
-                                Button("Add to Collection…") { model.portabilitySheet = .addToCollection(skill) }
-                                Button("Export Skill…") { model.portabilitySheet = .exportSkill(skill) }
-                                Button("Reveal in Finder") {
-                                    NSWorkspace.shared.activateFileViewerSelecting(skill.locations.map(\.file))
-                                }
-                                Button("Copy Name") {
-                                    NSPasteboard.general.clearContents()
-                                    NSPasteboard.general.setString(skill.manifest.name, forType: .string)
-                                }
-                                if skill.locations.contains(where: \.canRemove) {
-                                    Divider()
-                                    Button(role: .destructive) {
-                                        model.reviewRemoval(of: skill)
-                                    } label: {
-                                        Label("Remove Copies…", systemImage: "trash")
-                                    }
-                                }
-                            }
+                            .contextMenu { SkillRowMenu(skill: skill, model: model) }
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)

@@ -129,7 +129,10 @@ final class AppUpdater {
 @Observable
 final class LibraryModel {
     let library: Library
-    private(set) var skills: [Skill] = []
+    private(set) var skills: [Skill] = [] { didSet { skillsVersion &+= 1 } }
+    /// Changes whenever `skills` is replaced. Views that cache what they work out from the catalog key
+    /// on it, and reading it is what tells them to redraw when the catalog changes.
+    private(set) var skillsVersion = 0
     private(set) var skillCountsByAgent: [Agent: Int] = [:]
     private(set) var issues: [ScanIssue] = []
     private(set) var loading = false {

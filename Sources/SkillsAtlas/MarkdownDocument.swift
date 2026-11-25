@@ -16,7 +16,7 @@ struct MarkdownDocument: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        LazyVStack(alignment: .leading, spacing: 10) {
             ForEach(Array(Self.parse(source).enumerated()), id: \.offset) { _, block in
                 view(for: block)
             }
