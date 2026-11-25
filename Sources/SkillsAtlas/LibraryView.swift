@@ -328,11 +328,7 @@ struct LibraryView: View {
                 Text(title(for: currentFilter)).atlasHeading()
                     .accessibilityAddTraits(.isHeader)
                 if currentFilter == .cache {
-                    Text("Codex keeps plugin versions here. Review the cache to see which older versions you can remove.")
-                        .font(AtlasFont.caption)
-                        .foregroundStyle(AtlasColor.muted)
-                    Button("Review Cache…") { model.reviewingPluginCache = true }
-                        .buttonStyle(AtlasButtonStyle())
+                    PluginCacheSummary(model: model)
                 }
                 HStack(spacing: 8) {
                     AtlasSearchField(prompt: "Search skills", accessibilityTitle: "Search skills",

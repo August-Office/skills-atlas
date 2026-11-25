@@ -39,7 +39,7 @@ struct PluginCacheReviewSheet: View {
             } else {
                 Text(removable.isEmpty
                      ? "There’s nothing to clean up. Atlas keeps versions that Codex may still need."
-                     : "Choose older plugin versions to move to Trash. Each version includes all its skills and supporting files.")
+                     : "These older versions have a newer copy in the cache and nothing reads from them, so they’re safe to move to Trash. Each includes all its skills and supporting files.")
                 if versions.count > 8 {
                     AtlasSearchField(prompt: "Find a plugin", accessibilityTitle: "Find a Plugin", text: $search, focus: $searchFocused)
                         .disabled(moving)
@@ -93,7 +93,13 @@ struct PluginCacheReviewSheet: View {
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).disabled(moving)
                 if !removable.isEmpty {
-                    Button(selection.isEmpty ? "Move to Trash" : "Move to Trash (\(selection.count))", role: .destructive) {
+                    if removable.count > 1 {
+                        Button(selection.count == removable.count ? "Select None" : "Select All") {
+                            selection = selection.count == removable.count ? [] : Set(removable.map(\.id))
+                        }
+                        .disabled(moving)
+                    }
+                    Button(selection.isEmpty ? "Move to Trash" : "Move to Trash (\(selectedSize))", role: .destructive) {
                         let chosen = removable.filter { selection.contains($0.id) }
                         moving = true
                         Task { await trash(chosen) }
@@ -108,6 +114,10 @@ struct PluginCacheReviewSheet: View {
         .task { await load() }
     }
 
+    private var selectedSize: String {
+        removable.filter { selection.contains($0.id) }.reduce(0) { $0 + $1.size }.formatted(.byteCount(style: .file))
+    }
+
     private func row(_ version: PluginCacheVersion) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 3) {
@@ -115,6 +125,10 @@ struct PluginCacheReviewSheet: View {
                 Text(version.reason).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
             }
             Spacer()
+            Text(version.size.formatted(.byteCount(style: .file)))
+                .font(AtlasFont.caption)
+                .monospacedDigit()
+                .foregroundStyle(AtlasColor.muted)
             Menu {
                 Button("Show in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([version.folder])
@@ -175,5 +189,70 @@ struct PluginCacheReviewSheet: View {
         await load()
         await model.reload()
         moving = false
+    }
+}
+
+/// The Plugin Cache list header: how much space the cache takes, how much is safe to free, and why.
+struct PluginCacheSummary: View {
+    let model: LibraryModel
+    @State private var versions: [PluginCacheVersion]?
+    @State private var failed = false
+
+    private static func bytes(_ count: Int64) -> String {
+        count.formatted(.byteCount(style: .file))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AtlasSpace.s) {
+            if let versions {
+                let removable = versions.filter(\.canRemove)
+                let total = versions.reduce(0) { $0 + $1.size }
+                let freeable = removable.reduce(0) { $0 + $1.size }
+                HStack(alignment: .firstTextBaseline, spacing: AtlasSpace.l) {
+                    stat(Self.bytes(total), "on disk")
+                    stat(Self.bytes(freeable), "safe to free")
+                }
+                Label {
+                    Text(removable.isEmpty
+                         ? "Nothing to clean up. Every cached version is current, in use, or one Atlas can’t verify, so it stays."
+                         : "\(removable.count) older \(removable.count == 1 ? "version has" : "versions have") a newer copy in the cache and no agent or project reads from \(removable.count == 1 ? "it" : "them"). Moving them to Trash is safe, and you can put them back from Trash.")
+                } icon: {
+                    Image(systemName: removable.isEmpty ? "checkmark.shield" : "arrow.3.trianglepath")
+                }
+                .font(AtlasFont.caption)
+                .foregroundStyle(AtlasColor.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                Button(removable.isEmpty ? "Review Cache…" : "Free \(Self.bytes(freeable))…") {
+                    model.reviewingPluginCache = true
+                }
+                .buttonStyle(AtlasButtonStyle(prominent: !removable.isEmpty))
+                .help("Choose which older plugin versions to move to Trash")
+            } else if failed {
+                Text("Codex keeps plugin versions here. Review the cache to see which older versions you can remove.")
+                    .font(AtlasFont.caption)
+                    .foregroundStyle(AtlasColor.muted)
+                Button("Review Cache…") { model.reviewingPluginCache = true }
+                    .buttonStyle(AtlasButtonStyle())
+            } else {
+                AtlasProgress("Measuring plugin cache…")
+            }
+        }
+        .task(id: "\(model.skills.count)-\(model.reviewingPluginCache)") {
+            guard !model.reviewingPluginCache else { return }
+            do {
+                versions = try await model.library.pluginCacheVersions()
+                failed = false
+            } catch {
+                failed = true
+            }
+        }
+    }
+
+    private func stat(_ value: String, _ label: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(value).font(AtlasFont.section).monospacedDigit()
+            Text(label).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+        }
+        .accessibilityElement(children: .combine)
     }
 }

@@ -10,6 +10,8 @@ public struct PluginCacheVersion: Identifiable, Sendable {
     public var version: String { folder.lastPathComponent }
     public var canRemove: Bool { fingerprint != nil }
     public fileprivate(set) var reason: String
+    /// Space the version takes on disk, in bytes. Links count as zero.
+    public fileprivate(set) var size: Int64 = 0
     fileprivate let identity: FileIdentity?
     fileprivate var fingerprint: String?
 }
@@ -99,6 +101,7 @@ extension Library {
                                            displayName: names[folder] ?? plugin.lastPathComponent,
                                            reason: "Codex manages this version. Atlas can’t confirm it is an older copy.",
                                            identity: FileIdentity(folder))
+            entry.size = diskSize(of: folder)
             if try fileType(folder) == .typeSymbolicLink {
                 entry.reason = "This is a link to another folder. Codex manages it."
                 return entry
@@ -124,6 +127,19 @@ extension Library {
             entry.reason = "Version \(latest.lastPathComponent) is available in the same cache."
             return entry
         }
+    }
+
+    /// Allocated size of everything under `folder`, without following links.
+    private func diskSize(of folder: URL) -> Int64 {
+        guard (try? fileType(folder)) == .typeDirectory else { return 0 }
+        let keys: [URLResourceKey] = [.totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .isRegularFileKey]
+        guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys) else { return 0 }
+        var total: Int64 = 0
+        for case let url as URL in walker {
+            guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
+            total += Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
+        }
+        return total
     }
 
     private func numericVersion(_ name: String) -> [UInt64]? {

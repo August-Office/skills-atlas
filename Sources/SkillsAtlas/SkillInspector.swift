@@ -264,7 +264,12 @@ struct SkillInspector: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if skill.hasDifferentInstructions {
+            if skill.hasDifferentPackages && !skill.isCacheOnly && skill.versionGroups.count > 1 {
+                VersionResolver(skill: skill, model: model) {
+                    instructionMode = InstructionView.Mode.compare.rawValue
+                    tab = .instructions
+                }
+            } else if skill.hasDifferentInstructions {
                 HStack(spacing: 10) {
                     Label("These copies have different instructions.", systemImage: "square.on.square")
                         .foregroundStyle(AtlasColor.muted)

@@ -13,9 +13,40 @@ final class DirectorySearch {
         case idle, loading, results([DirectorySkill]), failed(String)
     }
 
+    enum PopularStatus {
+        case idle, loading, loaded([DirectorySkill]), failed
+    }
+
     var query = ""
     private(set) var request: Request?
     private(set) var status: Status = .idle
+    /// Most-installed skills across the topic shortcuts, shown before the person searches.
+    private(set) var popular: PopularStatus = .idle
+
+    static let topics = ["Design", "Frontend", "Testing", "Documentation", "Mobile", "Databases"]
+
+    /// Skills.sh has no popularity listing, so Atlas searches each topic and ranks the union by installs.
+    /// Loaded once per launch.
+    func loadPopular() async {
+        switch popular {
+        case .loading, .loaded: return
+        case .idle, .failed: break
+        }
+        popular = .loading
+        let found = await withTaskGroup(of: [DirectorySkill].self) { group in
+            for topic in Self.topics {
+                group.addTask { (try? await SkillsDirectory.search(topic)) ?? [] }
+            }
+            var all: [DirectorySkill] = []
+            for await skills in group { all += skills }
+            return all
+        }
+        var seen = Set<String>()
+        let ranked = found
+            .filter { $0.canDownload && seen.insert($0.id.lowercased()).inserted }
+            .sorted { ($0.installs ?? 0) > ($1.installs ?? 0) }
+        popular = ranked.isEmpty ? .failed : .loaded(Array(ranked.prefix(12)))
+    }
 
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     var canSubmit: Bool { (2...2048).contains(trimmedQuery.count) }
@@ -76,7 +107,7 @@ struct DirectoryView: View {
         let message: String
     }
 
-    private let topics = ["Design", "Frontend", "Testing", "Documentation", "Mobile", "Databases"]
+    private var topics: [String] { DirectorySearch.topics }
 
     private var installed: [String: Skill] {
         var matches: [String: Skill] = [:]
@@ -101,11 +132,11 @@ struct DirectoryView: View {
                 }
                 searchBar
                 topicShortcuts
-                DiscoverSourcesSection(model: model, openLibrarySkill: openLibrarySkill)
                 if let failure = downloadFailure {
                     downloadError(failure)
                 }
                 results
+                DiscoverSourcesSection(model: model, openLibrarySkill: openLibrarySkill)
             }
             .frame(maxWidth: 1050, alignment: .leading)
             .padding(AtlasSpace.page)
@@ -119,6 +150,7 @@ struct DirectoryView: View {
                 downloading = nil
             }
         }
+        .task { await search.loadPopular() }
         .task(id: search.request?.id) {
             if let request = search.request, case .loading = search.status { await search.fetch(request) }
         }
@@ -175,10 +207,18 @@ struct DirectoryView: View {
     private var results: some View {
         switch search.status {
         case .idle:
-            Label("Choose Review to download a skill and check every file before anything is installed.",
-                  systemImage: "checkmark.shield")
-                .font(AtlasFont.caption)
-                .foregroundStyle(AtlasColor.muted)
+            switch search.popular {
+            case .loaded(let skills):
+                skillList(skills, title: "Popular on Skills.sh",
+                          subtitle: "Choose Review to download a skill and check every file before anything is installed.")
+            case .loading, .idle:
+                AtlasProgress("Loading popular skills…")
+            case .failed:
+                Label("Choose Review to download a skill and check every file before anything is installed.",
+                      systemImage: "checkmark.shield")
+                    .font(AtlasFont.caption)
+                    .foregroundStyle(AtlasColor.muted)
+            }
         case .loading:
             AtlasProgress("Searching Skills.sh…")
         case .failed(let message):
@@ -189,20 +229,31 @@ struct DirectoryView: View {
             Label("No matches. Try a shorter search or a different term.", systemImage: "magnifyingglass")
                 .foregroundStyle(AtlasColor.muted)
         case .results(let skills):
-            let installed = installed
-            AtlasCard {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    Text(skills.count == 1 ? "1 Skill" : "\(skills.count) Skills")
+            skillList(skills, title: skills.count == 1 ? "1 Skill" : "\(skills.count) Skills", subtitle: nil)
+        }
+    }
+
+    private func skillList(_ skills: [DirectorySkill], title: String, subtitle: String?) -> some View {
+        let installed = installed
+        return AtlasCard {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
                         .font(AtlasFont.section)
                         .accessibilityAddTraits(.isHeader)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(AtlasSpace.l)
-                        .background(AtlasColor.inset)
-                    AtlasDivider()
-                    ForEach(skills) { skill in
-                        resultRow(skill, installedSkill: installed[skill.id.lowercased()])
-                        if skill.id != skills.last?.id { AtlasDivider().padding(.horizontal, AtlasSpace.l) }
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(AtlasFont.caption)
+                            .foregroundStyle(AtlasColor.muted)
                     }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(AtlasSpace.l)
+                .background(AtlasColor.inset)
+                AtlasDivider()
+                ForEach(skills) { skill in
+                    resultRow(skill, installedSkill: installed[skill.id.lowercased()])
+                    if skill.id != skills.last?.id { AtlasDivider().padding(.horizontal, AtlasSpace.l) }
                 }
             }
         }

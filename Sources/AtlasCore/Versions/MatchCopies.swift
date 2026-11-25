@@ -1,0 +1,112 @@
+import Foundation
+
+/// One distinct package among a skill's active copies, for choosing which version to keep.
+public struct SkillVersionGroup: Identifiable, Sendable {
+    public var id: String { fingerprint }
+    public let fingerprint: String
+    public let locations: [SkillLocation]
+    /// The most recent modification date among the copies with this package.
+    public var modifiedAt: Date? { locations.compactMap(\.modifiedAt).max() }
+    public var manifestVersion: String? { locations.first?.manifest.version }
+    /// A copy to read this version from: a real folder before a link.
+    public var representative: SkillLocation { locations.first { !$0.linked } ?? locations[0] }
+}
+
+/// Why Atlas leaves a copy alone when making copies match.
+public enum CopyMatchSkip: Sendable {
+    case managed(SkillScope)
+    case link
+    case iCloud
+    case unreadable
+
+    public var explanation: String {
+        switch self {
+        case .managed(let scope): "\(scope.rawValue) copies are managed by their agent."
+        case .link: "This copy is a link. Atlas changes the original folder instead."
+        case .iCloud: "iCloud Drive manages this copy."
+        case .unreadable: "Atlas couldn’t fingerprint this copy."
+        }
+    }
+}
+
+public struct CopyMatchReport: Sendable {
+    public var replaced: [SkillLocation] = []
+    public var failed: [(location: SkillLocation, message: String)] = []
+}
+
+extension Skill {
+    /// Active copies grouped by package, newest first, with unfingerprinted copies left out.
+    public var versionGroups: [SkillVersionGroup] {
+        var order: [String] = []
+        var groups: [String: [SkillLocation]] = [:]
+        for location in activeLocations {
+            guard let fingerprint = location.fingerprint else { continue }
+            if groups[fingerprint] == nil { order.append(fingerprint) }
+            groups[fingerprint, default: []].append(location)
+        }
+        return order.map { SkillVersionGroup(fingerprint: $0, locations: groups[$0]!) }
+            .sorted { ($0.modifiedAt ?? .distantPast) > ($1.modifiedAt ?? .distantPast) }
+    }
+
+    /// Why a copy can't be replaced, or nil when Atlas can replace it.
+    public static func matchSkip(_ location: SkillLocation) -> CopyMatchSkip? {
+        switch location.scope {
+        case .personal, .project: break
+        default: return .managed(location.scope)
+        }
+        if location.linked { return .link }
+        if location.isICloudManaged || location.isICloudCopy { return .iCloud }
+        if location.fingerprint == nil { return .unreadable }
+        return nil
+    }
+}
+
+extension Library {
+    /// Replaces every replaceable copy of `skill` that differs from `source` with `source`'s package.
+    /// Each copy is backed up first, so it can be restored from Earlier Versions.
+    public func matchCopies(of skill: Skill, to source: SkillLocation, policy: BackupPolicy = .standard) throws -> CopyMatchReport {
+        guard let expected = source.fingerprint,
+              (try? PackageScanner.inventory(of: source.resolvedFolder))?.fingerprint == expected else {
+            throw AtlasError("The chosen copy changed after Atlas scanned it. Refresh the library and try again.")
+        }
+        var report = CopyMatchReport()
+        let targets = skill.activeLocations.filter { location in
+            location.fingerprint != expected && location.resolvedFolder.standardizedFileURL != source.resolvedFolder.standardizedFileURL
+                && Skill.matchSkip(location) == nil
+        }
+        for target in targets {
+            do {
+                try replace(target, with: source, fingerprint: expected, policy: policy)
+                report.replaced.append(target)
+            } catch {
+                report.failed.append((target, error.localizedDescription))
+            }
+        }
+        return report
+    }
+
+    private func replace(_ location: SkillLocation, with source: SkillLocation, fingerprint: String, policy: BackupPolicy) throws {
+        let folder = try replaceableFolder(location)
+        guard let current = try PackageScanner.inventory(of: folder).fingerprint, current == location.fingerprint else {
+            throw AtlasError("This copy changed after Atlas scanned it. Refresh the library and try again.")
+        }
+        let backup = try backups.save(folder, name: location.manifest.name, fingerprint: current, reason: .overwrite,
+                                      pinned: location.hasLocalModifications, receipt: receipt(for: location),
+                                      version: location.manifest.version)
+        var history = try loadHistory()
+        let key = folder.appending(path: "SKILL.md").path
+        let previous = history.locations[key]
+        let now = Date()
+        let installation = Installation(
+            date: previous?.installation?.date ?? now,
+            source: source.resolvedFolder.path,
+            fingerprint: fingerprint,
+            provenance: nil,
+            updated: now,
+            restoredFrom: nil
+        )
+        try replacePackage(at: folder, with: source.resolvedFolder, expectedNew: fingerprint, expectedOld: current,
+                           installation: installation, firstSeen: previous?.firstSeen ?? now, history: &history)
+        backups.prune(policy, keeping: [backup.id])
+    }
+}
