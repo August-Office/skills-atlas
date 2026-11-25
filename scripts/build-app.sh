@@ -43,7 +43,11 @@ for arch in "${archs[@]}"; do
     if [[ "$configuration" == release ]]; then flags+=(-Xswiftc -Osize); fi
     if swift build "${flags[@]}"; then
         path="$(swift build --configuration "$configuration" --arch "$arch" --show-bin-path)"
-        binaries+=("$path/SkillsAtlas")
+        # Xcode can reuse the same product path for both builds. Save each slice before the next build.
+        binary="$work/SkillsAtlas-$arch"
+        lipo -verify_arch "$arch" "$path/SkillsAtlas" || fail "the build output is missing $arch"
+        cp "$path/SkillsAtlas" "$binary"
+        binaries+=("$binary")
         if [[ "$arch" == "$native" || -z "$bin" ]]; then bin="$path"; fi
     elif [[ "$arch" != "$native" && "${REQUIRE_UNIVERSAL:-0}" != 1 ]]; then
         warn "couldn't cross-compile for $arch with this toolchain; this app will run on $native only."
@@ -61,7 +65,7 @@ executable="$contents/MacOS/SkillsAtlas"
 if [[ ${#binaries[@]} -gt 1 ]]; then
     lipo -create "${binaries[@]}" -output "$executable"
 else
-    cp "${binaries[0]}" "$executable"
+    mv "${binaries[0]}" "$executable"
 fi
 
 # Sparkle ships one universal framework. ditto keeps its symlinks and signatures intact.
