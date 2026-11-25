@@ -60,4 +60,5 @@ Read scripts before you let an agent run them, and keep your agent's approval pr
 
 ## Reporting a problem
 
-To report a security issue in Atlas itself, contact the maintainer privately rather than opening a public issue.
+To report a security issue in Atlas itself, follow [SECURITY.md](../SECURITY.md): use GitHub's private
+vulnerability reporting rather than a public issue.

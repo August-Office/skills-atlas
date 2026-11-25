@@ -9,23 +9,17 @@ Apple silicon and Intel Macs.
 2. Open it and drag **Skills Atlas** onto **Applications**.
 3. Open Skills Atlas from Applications.
 
-Releases signed with a Developer ID and notarised by Apple open normally. If a release is marked
-**Unsigned build**, macOS blocks the first launch: right-click the app, choose **Open**, then **Open**
-again. Each release lists the DMG's SHA-256; check it with `shasum -a 256 SkillsAtlas-<version>.dmg`.
+Releases are signed with a Developer ID and notarised by Apple, so they open normally. A pre-release
+marked **Unsigned pre-release** is the exception: macOS blocks its first launch, so right-click the app,
+choose **Open**, then **Open** again. Each release lists the DMG's SHA-256; check it with
+`shasum -a 256 SkillsAtlas-<version>.dmg`.
 
 ## Homebrew
 
-Once the cask is published:
+Skills Atlas is in the August Office tap:
 
 ```sh
-brew install --cask skills-atlas
-```
-
-Until then, install from the cask attached to each release:
-
-```sh
-curl -LO https://github.com/August-Office/skills-atlas/releases/latest/download/skills-atlas.rb
-brew install --cask ./skills-atlas.rb
+brew install --cask august-office/tap/skills-atlas
 ```
 
 `brew uninstall --cask --zap skills-atlas` also removes Atlas's settings and install history. It never

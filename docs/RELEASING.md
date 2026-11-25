@@ -6,61 +6,98 @@ publishes it.
 
 ## One-time setup
 
-### 1. Sparkle update key (required)
+Do these once, in order. The release workflow checks every item it can and stops before building,
+naming whatever is missing.
+
+### 1. Sparkle update key
 
 Every release must be signed for Sparkle, otherwise installed copies can't update. Follow
 [packaging/sparkle/README.md](../packaging/sparkle/README.md) to generate the key pair, commit the
-public key to `packaging/sparkle/public-ed-key.txt`, and store the private key as a secret. The release
-workflow fails without both.
+public key to `packaging/sparkle/public-ed-key.txt`, and keep the private key for the secret below.
 
-### 2. Repository secrets
+### 2. Apple credentials
 
-Create these under **Settings → Environments → release** (recommended: limit the environment to
-`v*` tags and require your approval) or as repository secrets. None are needed for CI on pull requests.
+You need a paid Apple Developer Program membership.
 
-| Secret | Required | What it is |
-|---|---|---|
-| `SPARKLE_ED_PRIVATE_KEY` | Yes | Output of `generate_keys -x`. Signs the DMG for Sparkle. |
-| `DEVELOPER_ID_APPLICATION` | For signing | The identity name, e.g. `Developer ID Application: Jane Doe (ABCDE12345)`. Leaving it unset produces an ad-hoc signed draft with a warning. |
-| `DEVELOPER_ID_CERTIFICATE_P12` | For signing | The Developer ID Application certificate and private key, exported as `.p12` and base64-encoded: `base64 -i cert.p12 \| pbcopy`. |
-| `DEVELOPER_ID_CERTIFICATE_PASSWORD` | For signing | The `.p12` export password. |
-| `APPLE_TEAM_ID` | Optional | Ten-character team ID. The build checks the identity belongs to it. |
-| `APP_STORE_CONNECT_API_KEY_P8` | For notarisation | Contents of the App Store Connect API key (`AuthKey_XXXX.p8`, role **Developer**). |
-| `APP_STORE_CONNECT_KEY_ID` | For notarisation | The key's ID. |
-| `APP_STORE_CONNECT_ISSUER_ID` | For notarisation | The issuer ID shown above the keys list. |
+- **Developer ID Application certificate.** Create it in Xcode (**Settings → Accounts → Manage
+  Certificates → + → Developer ID Application**) or on
+  [developer.apple.com](https://developer.apple.com/account/resources/certificates). Export it with
+  its private key from Keychain Access as a `.p12` with a strong password.
+- **App Store Connect API key** for notarisation: **App Store Connect → Users and Access →
+  Integrations → App Store Connect API**, role **Developer**. Download `AuthKey_<KEY ID>.p8` (it can
+  only be downloaded once) and note the key ID and the issuer ID shown above the list.
 
-A Developer ID certificate needs a paid Apple Developer Program membership. Create it in Xcode
-(**Settings → Accounts → Manage Certificates → + → Developer ID Application**) or on
-[developer.apple.com](https://developer.apple.com/account/resources/certificates).
+### 3. The `release` environment and its secrets
 
-Secrets are only ever passed to tools through environment variables or files in `$RUNNER_TEMP`, which
-the workflow deletes at the end. The scripts never print them, and `set -x` is never used.
+Create **Settings → Environments → release**. Under **Deployment branches and tags**, allow only tags
+matching `v*`, and add yourself as a **required reviewer** so every release run waits for approval.
+Then add these environment secrets. The names must match exactly.
+
+| Secret | Value |
+|---|---|
+| `SPARKLE_ED_PRIVATE_KEY` | Contents of the file written by `generate_keys -x`. Signs each update for Sparkle. |
+| `DEVELOPER_ID_APPLICATION` | The identity name exactly as `security find-identity -v -p codesigning` prints it, e.g. `Developer ID Application: August Office (ABCDE12345)`. |
+| `DEVELOPER_ID_CERTIFICATE_P12` | The exported `.p12`, base64-encoded: `base64 -i DeveloperID.p12 \| pbcopy`. |
+| `DEVELOPER_ID_CERTIFICATE_PASSWORD` | The `.p12` export password. |
+| `APP_STORE_CONNECT_API_KEY_P8` | Full contents of `AuthKey_<KEY ID>.p8`, including the `BEGIN` and `END` lines. |
+| `APP_STORE_CONNECT_KEY_ID` | The API key's ID (10 characters). |
+| `APP_STORE_CONNECT_ISSUER_ID` | The issuer ID (a UUID). |
+| `APPLE_TEAM_ID` | Optional. Your 10-character team ID; the build checks the identity belongs to it. |
+
+All but `APPLE_TEAM_ID` are required for a stable release. CI on pull requests and pushes to main uses
+none of them.
+
+To try the pipeline before you have Apple credentials, set the repository **variable** (not secret)
+`ALLOW_UNSIGNED_PRERELEASE` to `true` and tag a pre-release such as `v0.1.0-rc.1`. The workflow then
+builds an ad-hoc signed draft marked **Unsigned pre-release**. It still needs the Sparkle key, and it
+never applies to stable versions. Delete the variable once signing works.
+
+Secrets reach tools only through environment variables or files in `$RUNNER_TEMP`, which the workflow
+deletes at the end. The scripts never print them, and `set -x` is never used.
+
+### 4. Homebrew tap
+
+Create a public repository `August-Office/homebrew-tap` with a `Casks/` folder. People install with
+`brew install --cask august-office/tap/skills-atlas`. See [Homebrew](#homebrew) below.
+
+### 5. Repository settings for a public project
+
+- **Settings → Code security → Private vulnerability reporting**: enable it. [SECURITY.md](../SECURITY.md)
+  sends reporters there.
+- **Settings → Rules**: protect `main` (require pull requests and the CI check) and add a tag ruleset
+  so only maintainers can create `v*` tags.
+- **Settings → Actions → General**: keep **Workflow permissions** at *Read repository contents*, and
+  require approval for workflows from outside contributors.
+- Fill in the contact address in [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md).
 
 ## Cutting a release
 
 1. Update `VERSION` (semantic version, e.g. `0.2.0`; a suffix such as `0.2.0-beta.1` makes a pre-release).
 2. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [0.2.0] - YYYY-MM-DD` and start a new empty
    `## [Unreleased]` above it. The section becomes the release notes and the in-app update notes.
-3. Commit, then tag and push:
+3. Merge those changes to `main` through a pull request, wait for CI, then tag the merged commit:
 
    ```sh
-   git tag v0.2.0
-   git push origin main v0.2.0
+   git fetch origin
+   git tag -a v0.2.0 -m "Skills Atlas 0.2.0" origin/main
+   git push origin v0.2.0
    ```
 
-4. The workflow checks the tag matches `VERSION`, runs the tests, builds a universal app, signs and
-   notarises it (when the secrets exist), makes the DMG, generates `appcast.xml`, renders the Homebrew
-   cask, and creates a draft release with:
+4. Approve the run in the `release` environment. The workflow checks the tag matches `VERSION` and
+   is on `main`, checks the secrets, runs the tests, builds a universal app, signs and notarises it,
+   verifies the signatures and stapled tickets, makes the DMG, generates `appcast.xml`, renders the
+   Homebrew cask, and creates a draft release with:
    - `SkillsAtlas-<version>.dmg`
    - `appcast.xml`: the Sparkle feed, containing only this release
    - `skills-atlas.rb`: the cask with `version` and `sha256` filled in
    - `SHA256SUMS`
-5. Review the draft, then **Publish**. Installed copies find the update through
+5. Review the draft: download the DMG, open it on a Mac that didn't build it, and check it launches
+   without a Gatekeeper warning. Then **Publish**. Installed copies find the update through
    `https://github.com/August-Office/skills-atlas/releases/latest/download/appcast.xml`, which only resolves
    to published, non-pre-release releases. The repository must be public for the feed to be reachable.
 
 The build number (`CFBundleVersion`) is the commit count of the tagged commit, so it always increases.
-Sparkle compares build numbers, so never release from a branch with fewer commits than the last release.
+Sparkle compares build numbers, so the workflow refuses tags that aren't on `main`.
 
 ## Building a release locally
 
@@ -88,14 +125,23 @@ spctl --assess --type open --context context:primary-signature -vv .build/Skills
 The workflow attaches a ready cask (`skills-atlas.rb`) to every release. It's generated from
 [`packaging/homebrew/skills-atlas.rb`](../packaging/homebrew/skills-atlas.rb).
 
-### Personal tap (available immediately)
+### August Office tap
 
-1. Create a public repository named `homebrew-tap` under the August Office organization.
-2. Copy the release's `skills-atlas.rb` to `Casks/skills-atlas.rb` in it and push.
-3. People install with `brew install --cask august-office/tap/skills-atlas`.
+After publishing each release:
 
-Update the file for each release, by hand or with a workflow in the tap that downloads the cask from
-the latest release.
+```sh
+gh release download v0.1.0 -R August-Office/skills-atlas -p skills-atlas.rb -D /tmp/cask
+cp /tmp/cask/skills-atlas.rb <path to homebrew-tap>/Casks/skills-atlas.rb
+cd <path to homebrew-tap>
+brew style --fix Casks/skills-atlas.rb
+brew audit --cask --online august-office/tap/skills-atlas
+git commit -am "skills-atlas 0.1.0" && git push
+brew install --cask august-office/tap/skills-atlas     # smoke test
+```
+
+People install with `brew install --cask august-office/tap/skills-atlas`. Because the cask sets
+`auto_updates true`, installed copies update through Sparkle; the tap only needs to keep up for new
+installs.
 
 ### homebrew/cask (official)
 

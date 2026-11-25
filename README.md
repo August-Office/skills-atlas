@@ -17,6 +17,9 @@ Atlas runs locally on macOS. It's free under the [MIT License](LICENSE) and has 
 - Send individual copies to the Trash. For a symlink, Atlas moves the link and leaves its target in place.
 - Sync personal skills between Macs through iCloud Drive.
 - Scan local agent history to see which skills and models appear in your sessions.
+- Check skills for risky scripts, prompt injection and broad permissions before you trust them.
+  See the [security model](docs/SECURITY.md).
+- Run the same checks from scripts and CI with the `atlas` command-line tool (build from source).
 
 ## Install
 
@@ -24,7 +27,7 @@ Requires macOS 14 Sonoma or later, on Apple silicon or Intel.
 
 - **Download:** get the DMG from [Releases](https://github.com/August-Office/skills-atlas/releases), open it
   and drag Skills Atlas to Applications.
-- **Homebrew:** `brew install --cask skills-atlas` once the cask is published. See [docs/INSTALL.md](docs/INSTALL.md).
+- **Homebrew:** `brew install --cask august-office/tap/skills-atlas`. See [docs/INSTALL.md](docs/INSTALL.md).
 - **Build from source:**
 
   ```sh
@@ -50,6 +53,15 @@ for storage and update settings.
 
 - [Install](docs/INSTALL.md) · [Using Atlas](docs/USAGE.md) · [Supported agents](docs/AGENTS.md) · [Privacy](docs/PRIVACY.md)
 - [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md)
-- [Contributing](CONTRIBUTING.md) · [Releasing](docs/RELEASING.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+- [Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Releasing](docs/RELEASING.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+
+## Security
+
+Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md).
+
+## Licence
+
+Skills Atlas is released under the [MIT License](LICENSE). Bundled components keep their own licences,
+listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 Agent names and logos belong to their owners. Skills Atlas isn't affiliated with any of them.
