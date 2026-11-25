@@ -1,3 +1,23 @@
+# SwiftPM and Xcode
 .build/
 .swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+
+# Release output
+dist/
+*.dmg
+appcast.xml
+
+# Signing material: never commit these
+*.p12
+*.p8
+*.cer
+*.keychain-db
+sparkle-private-key.txt
+.env
+.env.*
+
+# macOS
 .DS_Store

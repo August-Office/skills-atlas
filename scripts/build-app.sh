@@ -5,6 +5,7 @@
 #   ARCHS="arm64 x86_64"          Architectures for a release build. Default: both (universal).
 #   REQUIRE_UNIVERSAL=1           Fail instead of falling back to a native-only build.
 #   REQUIRE_UPDATE_KEY=1          Fail when packaging/sparkle/public-ed-key.txt is empty.
+#   REQUIRE_NOTARIZATION=1        Fail unless the app is Developer ID signed and notarised.
 #   BUILD_NUMBER=N                Override CFBundleVersion (default: git commit count).
 #   SPARKLE_PUBLIC_ED_KEY=...     Override the public update key from packaging/sparkle.
 #
@@ -20,6 +21,7 @@ version="$(app_version)"
 build="$(build_number)"
 native="$(uname -m)"
 check_team
+check_notarization_required
 
 if [[ "$configuration" == release ]]; then
     read -r -a archs <<< "${ARCHS:-arm64 x86_64}"
@@ -101,6 +103,9 @@ cat > "$contents/Info.plist" <<PLIST
     <key>NSHighResolutionCapable</key><true/>
     <key>NSHumanReadableCopyright</key><string>Copyright © $year Teodorik and Skills Atlas contributors. MIT License.</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>NSDesktopFolderUsageDescription</key><string>Skills Atlas reads skill folders in projects you open from your Desktop.</string>
+    <key>NSDocumentsFolderUsageDescription</key><string>Skills Atlas reads skill folders in projects you open from your Documents folder.</string>
+    <key>NSDownloadsFolderUsageDescription</key><string>Skills Atlas reads skill folders you choose to review or install from your Downloads folder.</string>
     <key>SUFeedURL</key><string>$feed_url</string>
 </dict>
 </plist>
