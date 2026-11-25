@@ -22,7 +22,8 @@ jobs:
           fetch-depth: 0 # the build number is the commit count
           persist-credentials: false
       - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_16.4.app
+        # The newest Xcode 26 on the runner. Nuke 12.9 needs the macOS 26 SDK, where NSImage is Sendable.
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
       - name: Show toolchain
         run: swift --version
       - name: Cache SwiftPM
