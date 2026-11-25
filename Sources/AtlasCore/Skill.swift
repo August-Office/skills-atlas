@@ -121,18 +121,22 @@ private struct ManifestDocument {
         guard let source = String(data: data, encoding: .utf8) else {
             throw AtlasError("Save SKILL.md as UTF-8 text and try again.")
         }
-        if let opening = source.firstIndex(where: \.isNewline), source[..<opening] == "---" {
+        // Agents and the health check accept trailing spaces or tabs after a `---` delimiter.
+        func isDelimiter(_ line: Substring) -> Bool {
+            line.hasPrefix("---") && line.dropFirst(3).allSatisfy { $0 == " " || $0 == "\t" }
+        }
+        if let opening = source.firstIndex(where: \.isNewline), isDelimiter(source[..<opening]) {
             let start = source.index(after: opening)
             var line = start
             while let newline = source[line...].firstIndex(where: \.isNewline) {
-                if source[line..<newline] == "---" {
+                if isDelimiter(source[line..<newline]) {
                     frontmatter = source[start..<line]
                     body = source[source.index(after: newline)...]
                     return
                 }
                 line = source.index(after: newline)
             }
-            if source[line...] == "---" {
+            if isDelimiter(source[line...]) {
                 frontmatter = source[start..<line]
                 body = ""
                 return
