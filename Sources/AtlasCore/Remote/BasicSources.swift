@@ -1,49 +1,5 @@
 import Foundation
 
-/// skills.sh search and download, through the existing `SkillsDirectory` client.
-///
-/// Uses the endpoints the `skills` CLI calls (`/api/search`, `/api/download/...`). They are
-/// unauthenticated but undocumented, so they may change without notice. skills.sh is the only
-/// source that reports popularity (install counts).
-public struct SkillsShSource: SkillSource {
-    public let query: String
-
-    public init(query: String) { self.query = query }
-
-    public var displayName: String { "Skills.sh" }
-
-    public func list() async throws -> RemoteListing {
-        let results = try await SkillsDirectory.search(query)
-        return RemoteListing(skills: results.map(Self.remoteSkill), warnings: [], revision: nil)
-    }
-
-    static func remoteSkill(_ skill: DirectorySkill) -> RemoteSkill {
-        let parts = skill.source.split(separator: "/")
-        let repository = parts.count == 2 ? "https://github.com/\(skill.source)" : nil
-        return RemoteSkill(
-            id: "skills.sh/" + skill.id, name: skill.name,
-            repository: repository, installs: skill.installs, origin: .skillsSh(skill),
-            provenance: ProvenanceRecord(kind: .skillsSh, repository: repository)
-        )
-    }
-
-    public func stage(_ skill: RemoteSkill) async throws -> StagedPackage {
-        guard case .skillsSh(let entry) = skill.origin else { throw AtlasError("This skill doesn’t come from Skills.sh.") }
-        return try await Self.stage(SkillsDirectory.download(entry), remote: skill)
-    }
-
-    /// Stages an already downloaded package so it reviews and installs like any other source.
-    public static func stage(_ package: DirectoryPackage, remote: RemoteSkill? = nil) async throws -> StagedPackage {
-        let repository = DirectorySkill(page: package.page).flatMap { entry in
-            entry.source.split(separator: "/").count == 2 ? "https://github.com/\(entry.source)" : nil
-        }
-        let provenance = ProvenanceRecord(kind: .skillsSh, repository: repository, contentHash: package.hash)
-        return try await StagedPackage.make(provenance: provenance, origin: package.page.absoluteString, remote: remote) {
-            try package.write(to: $0)
-        }
-    }
-}
-
 /// A folder on this Mac, or a folder of skill folders.
 public struct LocalFolderSource: SkillSource {
     public let folder: URL

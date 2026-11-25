@@ -41,10 +41,6 @@ public struct ProjectCatalog: Sendable {
     public func scope(of location: SkillLocation) -> LibraryScope? { scopeByLocation[location.id] }
 
     public func project(_ id: UUID) -> Project? { projects.first { $0.id == id } }
-
-    public func scopeURL(_ scope: LibraryScope) -> URL? {
-        scopes.first { $0.id == scope }?.url
-    }
 }
 
 /// Folders a monorepo walk never enters: dependencies, build output and caches.

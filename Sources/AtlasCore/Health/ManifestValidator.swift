@@ -6,8 +6,6 @@ import Yams
 ///
 /// The validator only parses text. It never follows instructions in the file.
 public enum ManifestValidator {
-    /// Fields defined by the specification.
-    static let specFields: Set<String> = ["name", "description", "license", "compatibility", "metadata", "allowed-tools"]
     /// Fields agents add on top of the specification. Atlas doesn't flag these as unknown.
     static let agentFields: Set<String> = Set([
         "model", "disable-model-invocation", "user-invocable", "argument-hint", "context", "agent", "hooks",

@@ -290,12 +290,6 @@ public struct Skill: Identifiable, Sendable {
         return locations.filter { seen.insert($0.manifest.digest).inserted }
     }
 
-    /// One copy per distinct package that differs from `location`, in library order.
-    public func otherPackages(than location: SkillLocation) -> [SkillLocation] {
-        var seen: Set<String> = [location.fingerprint ?? location.id]
-        return locations.filter { seen.insert($0.fingerprint ?? $0.id).inserted }
-    }
-
     public var isCacheOnly: Bool { locations.allSatisfy { $0.scope == .cache } }
 
     /// Name plus qualifier, for places that must tell same-named skills apart.

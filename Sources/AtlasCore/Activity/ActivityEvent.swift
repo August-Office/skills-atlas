@@ -77,30 +77,6 @@ public struct ActivityEvent: Hashable, Sendable, Codable {
     }
 }
 
-/// What a source's log format is known from.
-public enum ActivityFormatBasis: String, Sendable {
-    /// Checked against files a shipped build wrote on a real Mac.
-    case verifiedLocally
-    /// Read from the agent's source code or published schema, but not seen in real files yet.
-    case documentedOnly
-    /// The log location or shape is not confirmed. Atlas reads it defensively.
-    case unverified
-}
-
-extension ActivitySource {
-    /// How Atlas knows this format. See docs/research/activity-and-discovery.md.
-    public var formatBasis: ActivityFormatBasis {
-        switch self {
-        case .claudeTranscripts, .codexRollouts: .verifiedLocally
-        case .geminiSessions, .openCodeDatabase, .qwenTranscripts: .documentedOnly
-        case .copilotSessions: .unverified
-        }
-    }
-
-    /// Whether this source records only explicit activations, or also needs inference.
-    public var recordsModelChoices: Bool { self != .codexRollouts }
-}
-
 enum ActivityDates {
     nonisolated(unsafe) private static let fractional: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
