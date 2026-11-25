@@ -21,3 +21,4 @@ sparkle-private-key.txt
 
 # macOS
 .DS_Store
+.claude/worktrees/

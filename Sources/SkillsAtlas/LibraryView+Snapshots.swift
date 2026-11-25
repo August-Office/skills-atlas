@@ -91,7 +91,7 @@ extension LibraryView {
     }
 
     /// Walks every screen and writes PNGs when `ATLAS_SNAPSHOTS` is set. `ATLAS_SNAPSHOT_ONLY`
-    /// picks one mode: promo, health, command, cache-review, bulk, sidebar, narrow, portability or
+    /// picks one mode: promo, health, settings, command, cache-review, bulk, sidebar, narrow, portability or
     /// light. Quits when done.
     func runSnapshots() async {
         guard SnapshotCapture.folder != nil else { return }
@@ -108,6 +108,14 @@ extension LibraryView {
         while !model.hasLoaded { await SnapshotCapture.settle(0.2) }
         if only == "health" {
             await runHealthSnapshots()
+            NSApp.terminate(nil)
+            return
+        }
+        if only == "settings" {
+            // Opens the Settings scene the way the app menu does, then captures its window.
+            NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+            await SnapshotCapture.settle(1.5)
+            SnapshotCapture.capture("settings")
             NSApp.terminate(nil)
             return
         }

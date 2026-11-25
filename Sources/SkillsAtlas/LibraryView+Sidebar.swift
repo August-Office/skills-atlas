@@ -204,11 +204,17 @@ extension LibraryView {
 
     private func sidebarCount(for filter: LibraryFilter) -> Int? {
         if filter == .updates { return model.outdatedSkillIDs.isEmpty ? nil : model.outdatedSkillIDs.count }
+        // Critical and high findings only. Nothing shows when the library is clean.
+        if filter == .health { return model.healthAttentionCount > 0 ? model.healthAttentionCount : nil }
         guard filter.showsSkills, model.hasLoaded else { return nil }
         if case .agent(let agent) = filter { return model.skillCountsByAgent[agent, default: 0] }
         if filter == .cache && !model.hasLoadedPluginCache { return nil }
         return model.skills.count { filter.contains($0, favourites: model.favourites) }
     }
+
+    /// The cache holds copies the library doesn't install, so its count reads as background
+    /// information. It stays muted and fades further, so it doesn't outshout All Skills.
+    private static let quietCountOpacity = 0.6
 
     private func filterRow(_ value: LibraryFilter) -> some View {
         let selected = currentFilter == value
@@ -223,7 +229,9 @@ extension LibraryView {
                 selected: selected,
                 // An installed agent no skill reaches yet reads quieter than the ones in use.
                 muted: agent != nil && count == 0 && !selected,
-                subtitle: agent.flatMap(agentSubtitle)
+                subtitle: agent.flatMap(agentSubtitle),
+                countTint: value == .health ? AtlasColor.warning : AtlasColor.muted,
+                countOpacity: value == .cache ? Self.quietCountOpacity : 1
             )
         }
         .help(agent.map(agentHelp) ?? "")
@@ -241,6 +249,8 @@ private struct SidebarRow: View {
     var muted = false
     /// A quiet second line, such as who makes an agent and what kind it is.
     var subtitle: String? = nil
+    var countTint: Color = AtlasColor.muted
+    var countOpacity = 1.0
 
     var body: some View {
         HStack(spacing: AtlasSpace.s) {
@@ -271,7 +281,8 @@ private struct SidebarRow: View {
                 Text(count, format: .number)
                     .font(AtlasFont.metadata)
                     .monospacedDigit()
-                    .foregroundStyle(AtlasColor.muted)
+                    .foregroundStyle(countTint)
+                    .opacity(countOpacity)
                     .contentTransition(.numericText())
             }
         }

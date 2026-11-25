@@ -92,6 +92,7 @@ final class UpdatesStore {
             .filter { $0.state == .updateAvailable && !updated.contains($0.id) }
             .map { $0.candidate.location.id })
         model.outdatedSkillIDs = Set(model.skills.filter { $0.locations.contains { copies.contains($0.id) } }.map(\.id))
+        model.refreshHealth()
     }
 
     /// Updates that need no decision: an update is available and the copy has no local changes.

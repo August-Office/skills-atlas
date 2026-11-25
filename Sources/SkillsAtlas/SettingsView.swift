@@ -44,6 +44,11 @@ enum ExternalEditor {
 private struct GeneralSettings: View {
     @AppStorage(ExternalEditor.key) private var editorPath = ""
     @AppStorage(AuthorProfiles.settingKey) private var showAuthorProfiles = true
+    /// The Updates screen's token state, so this section and its sheet agree on whether one is saved.
+    private let updates = UpdatesStore.shared
+    @State private var token = ""
+    @State private var tokenError: String?
+    private static let tokenPage = URL(string: "https://github.com/settings/personal-access-tokens/new")!
 
     var body: some View {
         Form {
@@ -80,6 +85,32 @@ private struct GeneralSettings: View {
                 Text("Loads the avatar, name and bio of a skill’s author from GitHub when you open the skill. Each author is fetched at most once a day and kept in Atlas’s caches folder, so the list can show avatars without going online.")
                     .foregroundStyle(AtlasColor.muted)
             }
+            Section {
+                LabeledContent("Status") {
+                    Text(updates.hasToken ? "Saved in Keychain" : "None saved")
+                        .foregroundStyle(AtlasColor.muted)
+                }
+                SecureField(updates.hasToken ? "Replace Token" : "Paste Token", text: $token)
+                    .onSubmit(saveToken)
+                HStack {
+                    Button("Save Token", action: saveToken)
+                        .disabled(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if updates.hasToken {
+                        Button("Remove Token", role: .destructive, action: removeToken)
+                    }
+                    Spacer()
+                    Link("Create a Token", destination: Self.tokenPage)
+                }
+                if let tokenError {
+                    Label(tokenError, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(AtlasColor.muted)
+                }
+            } header: {
+                Text("GitHub")
+            } footer: {
+                Text("Without a token, GitHub allows 60 requests an hour, shared by update checks, Featured Collections and author avatars. A token needs no scopes to read public repositories.")
+                    .foregroundStyle(AtlasColor.muted)
+            }
             Section("Privacy") {
                 Text("""
                     Your library stays on this Mac unless you choose to sync personal skills through iCloud. \
@@ -90,6 +121,30 @@ private struct GeneralSettings: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear { updates.refreshTokenState() }
+    }
+
+    /// Uses the same Keychain store as the Updates screen. The token is cleared after a save and never shown.
+    private func saveToken() {
+        guard !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        do {
+            try RemoteAccess.token.save(token)
+            token = ""
+            tokenError = nil
+        } catch {
+            tokenError = error.localizedDescription
+        }
+        updates.refreshTokenState()
+    }
+
+    private func removeToken() {
+        do {
+            try RemoteAccess.token.delete()
+            tokenError = nil
+        } catch {
+            tokenError = error.localizedDescription
+        }
+        updates.refreshTokenState()
     }
 
     private func chooseEditor() {
