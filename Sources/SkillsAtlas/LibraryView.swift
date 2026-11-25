@@ -76,6 +76,7 @@ struct LibraryView: View {
     @AppStorage("librarySort") private var sortOrder = LibrarySort.name.rawValue
     @State private var renamingProject: ProjectStatus?
     @State private var projectName = ""
+    @State private var detailWidth: CGFloat = 985
     @Namespace private var sidebarSelection
 
     private var currentFilter: LibraryFilter { filter ?? .home }
@@ -208,11 +209,13 @@ struct LibraryView: View {
             case .health:
                 HealthView(model: model, openSkill: { openLibrary(skillID: $0) })
             default:
-                HSplitView {
-                    // HSplitView keeps panes proportional when the window shrinks, so cap the list:
-                    // past ~360 pt it stops helping and starts pushing the inspector off-screen.
+                // An HStack with a computed list width, not HSplitView: when the window shrank, the
+                // split view kept the list at its width and pushed the inspector and sidebar off-screen.
+                HStack(spacing: 0) {
                     libraryList(skills)
-                        .frame(minWidth: 245, idealWidth: 315, maxWidth: 360)
+                        .frame(width: Self.listWidth(for: detailWidth))
+                    Rectangle().fill(AtlasColor.border).frame(width: 1)
+                        .accessibilityHidden(true)
                     Group {
                         let chosen = skills.filter { model.multiSelection.contains($0.id) }
                         if chosen.count > 1 {
@@ -223,9 +226,16 @@ struct LibraryView: View {
                             inspector(selection)
                         }
                     }
-                    .frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { detailWidth = $0 }
             }
+    }
+
+    /// The list takes about 40% of the detail column, between 245 and 360 pt. Past 360 pt it
+    /// stops helping and only takes room from the inspector.
+    private static func listWidth(for detailWidth: CGFloat) -> CGFloat {
+        min(360, max(245, (detailWidth * 0.4).rounded()))
     }
 
     @ViewBuilder
