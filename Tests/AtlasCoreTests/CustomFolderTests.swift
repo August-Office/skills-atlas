@@ -51,6 +51,41 @@ struct CustomFolderTests {
         #expect(await library.scan().skills.count == 1)
     }
 
+    @Test func overlappingPersonalFoldersIncludeEachAgentThatReadsTheCopy() async throws {
+        let fixture = try TestHome()
+        defer { fixture.cleanUp() }
+        try fixture.makeSkill(at: ".agents/skills/team/review", name: "review")
+        let library = library(fixture)
+        var settings = AgentSettings()
+        try settings.addFolder(fixture.home.appending(path: ".agents/skills/team").path, readBy: .claude)
+        try await library.updateAgentSettings(settings)
+
+        let location = try #require(await library.scan().skills.only?.locations.only)
+        #expect(location.agents.contains(.codex))
+        #expect(location.agents.contains(.claude))
+        #expect(location.activityName == "review")
+    }
+
+    @Test func aCustomFolderDoesNotHidePluginOwnershipOfTheSameCopy() async throws {
+        let fixture = try TestHome()
+        defer { fixture.cleanUp() }
+        let plugin = fixture.home.appending(path: "plugins/tools")
+        try fixture.makeSkill(at: "plugins/tools/skills/review", name: "review")
+        try fixture.writeJSON([
+            "plugins": ["tools@market": [["installPath": plugin.path, "scope": "user"]]]
+        ], to: ".claude/plugins/installed_plugins.json")
+        let library = library(fixture)
+        var settings = AgentSettings()
+        try settings.addFolder(plugin.appending(path: "skills").path, readBy: .claude)
+        try await library.updateAgentSettings(settings)
+
+        let location = try #require(await library.scan().skills.only?.locations.only)
+        #expect(location.scope == .plugin)
+        #expect(location.origin == "tools@market")
+        #expect(location.activityName == "tools:review")
+        #expect(location.removalKind == nil)
+    }
+
     @Test func removingAFolderStopsTheScan() async throws {
         let fixture = try TestHome()
         defer { fixture.cleanUp() }

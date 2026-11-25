@@ -27,15 +27,16 @@ final class SourceBrowser {
     var showAllSkills = false
     private var generation = 0
 
-    var canSubmit: Bool { !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !listingWorking && staging == nil }
+    var isBusy: Bool { listingWorking || staging != nil }
+    var canSubmit: Bool { !isBusy && !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     func listAddress() async {
+        guard canSubmit else { return }
         let text = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        clear()
         if SkillsCLICommand.looksLikeCommand(text) {
             let parsed: SkillsCLICommand
             do { parsed = try SkillsCLICommand(text) } catch {
-                clear()
                 fail(error.localizedDescription)
                 return
             }
@@ -65,6 +66,7 @@ final class SourceBrowser {
             fail("Paste a GitHub link, a git URL (https://, ssh:// or git@host:path) or a Skills CLI command.")
             return
         }
+        listingName = git.displayName
         listingWorking = true
         let available = await GitSource.isGitAvailable()
         listingWorking = false
@@ -76,6 +78,7 @@ final class SourceBrowser {
     }
 
     func choose(zip: Bool) async {
+        guard !isBusy else { return }
         let panel = NSOpenPanel()
         panel.title = zip ? "Choose a ZIP File" : "Choose a Folder"
         panel.prompt = "List Skills"
@@ -84,12 +87,13 @@ final class SourceBrowser {
         panel.canChooseDirectories = !zip
         panel.allowsMultipleSelection = false
         if zip { panel.allowedContentTypes = [.zip] }
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard panel.runModal() == .OK, let url = panel.url, !isBusy else { return }
         address = ""
         await list(zip ? ZipSource(file: url) : LocalFolderSource(folder: url), command: nil)
     }
 
     func list(_ next: any SkillSource, command: SkillsCLICommand? = nil) async {
+        guard !isBusy else { return }
         generation += 1
         let current = generation
         self.command = command
@@ -113,7 +117,7 @@ final class SourceBrowser {
 
     /// Downloads one skill into a private folder for the install review.
     func stage(_ skill: RemoteSkill) async -> StagedPackage? {
-        guard let source, staging == nil else { return nil }
+        guard !isBusy, let source, listing?.skills.contains(where: { $0.id == skill.id }) == true else { return nil }
         staging = skill.id
         error = nil
         defer { staging = nil }
@@ -224,10 +228,10 @@ struct DiscoverSourcesSection: View {
                 .help("Read the list of skills from this link or command. GitHub sources use one request. Atlas never runs the command.")
             Button("Choose ZIP…") { Task { await browser.choose(zip: true) } }
                 .buttonStyle(AtlasButtonStyle())
-                .disabled(browser.listingWorking || browser.staging != nil)
+                .disabled(browser.isBusy)
             Button("Choose Folder…") { Task { await browser.choose(zip: false) } }
                 .buttonStyle(AtlasButtonStyle())
-                .disabled(browser.listingWorking || browser.staging != nil)
+                .disabled(browser.isBusy)
         }
     }
 

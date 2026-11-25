@@ -6,6 +6,7 @@ struct SkillVersionsView: View {
     let model: LibraryModel
     let skill: Skill
     let location: SkillLocation
+    var showsHistory = true
     @State private var receipt: InstallReceipt?
     @State private var lock: SkillsCLILockEntry?
     @State private var lockModified: Bool?
@@ -31,14 +32,16 @@ struct SkillVersionsView: View {
 
     var body: some View {
         Group {
-            source
-            versions
+            if showsHistory {
+                source
+                versions
+            }
             otherCopies
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true)
             }
         }
-        .task(id: location.id + (location.fingerprint ?? "")) { await load() }
+        .task(id: location.id + (location.fingerprint ?? "")) { if showsHistory { await load() } }
         .sheet(item: $comparison) { item in
             DiffSheet(title: item.title, subtitle: item.subtitle, difference: item.difference,
                       oldLabel: "This Copy", newLabel: item.newLabel,

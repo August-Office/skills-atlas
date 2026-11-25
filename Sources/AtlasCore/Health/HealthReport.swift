@@ -106,7 +106,7 @@ struct HealthAnalyzer: Sendable {
             for location in skill.activeLocations {
                 let name = location.folder.lastPathComponent
                 let cacheKey = location.fingerprint.map { HealthCache.key(fingerprint: $0, folderName: name) }
-                let key = cacheKey ?? "path:" + location.resolvedFolder.path
+                let key = cacheKey ?? "path:" + location.folder.path
                 jobKey[location.id] = key
                 if jobs[key] == nil { jobs[key] = Job(key: key, cacheKey: cacheKey, folder: location.folder) }
             }
@@ -163,11 +163,8 @@ struct HealthAnalyzer: Sendable {
             guard let analysis = analyses[key] else { continue }
             for location in locations { locationFindings[location.id] = analysis.findings }
             let paths = locations.map(\.folder.path)
-            // A package without a fingerprint is keyed by its path, whose tail is often the same in
-            // every agent's folder (`/skills/name`), so hash the whole key instead.
-            let packageID = key.hasPrefix("path:")
-                ? "path-" + SHA256.hash(data: Data(key.utf8)).hex.prefix(12)
-                : String(key.split(separator: "|").first?.suffix(12) ?? Substring(key))
+            // Identical packages in differently named folders can have distinct manifest findings.
+            let packageID = SHA256.hash(data: Data(key.utf8)).hex.prefix(16)
             var groups: [HealthItemKind: [Finding]] = [:]
             for finding in analysis.findings {
                 guard let kind = Self.kind(for: finding) else { continue }
@@ -211,12 +208,14 @@ struct HealthAnalyzer: Sendable {
         let first = findings[0]
         switch kind {
         case .missingMetadata:
-            return ("Missing name or description", first.explanation, first.suggestion)
+            let suggestion = count == 1 ? first.suggestion : "Add a name and a description that says when to use the skill."
+            return ("Missing name or description", first.explanation, suggestion)
         case .invalidManifest:
             return count == 1 ? (first.title, first.explanation, first.suggestion)
                 : ("SKILL.md has \(count) problems", "SKILL.md doesn’t follow the Agent Skills format in \(count) places, so some agents may skip or misread it.", "Open the details and fix each one.")
         case .manifestSuggestions:
-            return ("SKILL.md suggestions", "\(count) small thing\(count == 1 ? "" : "s") in SKILL.md could be tidied up. Agents still load the skill.", "Open the details if you maintain this skill.")
+            let suggestion = count == 1 ? first.suggestion : "Review the suggested edits if you maintain this skill."
+            return ("SKILL.md suggestions", "\(count) small thing\(count == 1 ? "" : "s") in SKILL.md could be tidied up. Agents still load the skill.", suggestion)
         case .missingReferencedFile:
             let files = findings.compactMap(\.evidence).prefix(3).map { "`\($0)`" }.joined(separator: ", ")
             return ("Missing referenced file\(count == 1 ? "" : "s")", "The instructions mention \(files)\(count > 3 ? " and more" : ""), but the package doesn’t contain \(count == 1 ? "it" : "them"). An agent following the instructions will fail at that step.", "Add the files or fix the paths in SKILL.md.")
@@ -226,7 +225,8 @@ struct HealthAnalyzer: Sendable {
             let critical = findings.count { $0.severity == .critical }
             let warnings = findings.count { $0.severity == .warning }
             let counts = [critical > 0 ? "\(critical) critical" : nil, warnings > 0 ? "\(warnings) warning\(warnings == 1 ? "" : "s")" : nil].compactMap { $0 }.joined(separator: ", ")
-            return ("Check this skill before using it", "Some files match patterns that need a careful read (\(counts)). First: \(first.title.lowercased()).", "Open the Security tab and read each finding before you use the skill.")
+            let suggestion = count == 1 ? first.suggestion : "Review each flagged file before using this copy."
+            return ("Check this skill before using it", "Some files match patterns that need a careful read (\(counts)). First: \(first.title.lowercased()).", suggestion)
         default:
             return (first.title, first.explanation, first.suggestion)
         }
@@ -250,13 +250,13 @@ struct HealthAnalyzer: Sendable {
                 : "\(skill.versionCount) different versions are installed (\(scopes)). \(confused.map(\.name).prefix(4).joined(separator: ", ")) \(confused.count == 1 ? "reads" : "read") more than one, so the agent decides which version it uses."
             items.append(HealthItem(id: "conflictingVersions|\(skill.id)", kind: .conflictingVersions,
                                     severity: confused.isEmpty ? .info : .warning, title: "Different versions of this skill",
-                                    explanation: explanation, suggestion: "Compare the versions and keep the one you want, or remove the others.",
+                                    explanation: explanation, suggestion: "Compare the copies and choose the version each agent should use.",
                                     skillIDs: [skill.id], paths: active.map(\.folder.path), findings: []))
         }
         if skill.isCacheOnly {
             items.append(HealthItem(id: "cacheOnly|\(skill.id)", kind: .cacheOnly, severity: .info, title: "Only in a plugin cache",
                                     explanation: "This skill is only in a plugin’s cache. Cached copies may be old, or belong to a plugin you no longer have, so agents may not use it.",
-                                    suggestion: "Install the plugin, or copy the skill into a skills folder, if you want to use it.",
+                                    suggestion: "Install the original plugin or install a copy for the agent you want to use it with.",
                                     skillIDs: [skill.id], paths: skill.locations.map(\.folder.path), findings: []))
         }
         let unattributed = skill.locations.filter(\.agents.isEmpty)
@@ -275,7 +275,7 @@ struct HealthAnalyzer: Sendable {
             items.append(HealthItem(id: "unsupportedConfiguration|reserved|\(skill.id)", kind: .unsupportedConfiguration, severity: .info,
                                     title: "Name can’t be uploaded to Claude",
                                     explanation: "Claude doesn’t allow “anthropic” or “claude” in skill names. Claude apps and the API reject uploads with these names, but Claude Code can still load this copy.",
-                                    suggestion: "Rename the skill if you plan to upload it to Claude.",
+                                    suggestion: "If you plan to upload this skill to Claude, rename both the folder and the name in SKILL.md.",
                                     skillIDs: [skill.id], paths: reserved.map(\.folder.path), findings: []))
         }
         if context.outdatedSkillIDs.contains(skill.id) {
@@ -313,21 +313,28 @@ struct HealthAnalyzer: Sendable {
             return HealthItem(id: "nameCollision|\(name)", kind: .nameCollision, severity: .info,
                               title: "\(skills.count) skills share the name “\(skills[0].manifest.name)”",
                               explanation: "These skills come from different sources but have the same name. An agent that reads more than one may use either, and you can’t tell which from the name.",
-                              suggestion: "Remove the one you don’t use, or rename one of them.",
+                              suggestion: "Compare the sources. Keep the skill you use, or give the skills distinct names if you need both.",
                               skillIDs: skills.map(\.id).sorted(), paths: skills.flatMap { $0.locations.map(\.folder.path) }, findings: [])
         }
     }
 
     private func issueItem(_ issue: ScanIssue) -> HealthItem {
-        let kind: HealthItemKind = switch issue.kind {
-        case .brokenLink: .brokenLink
-        case .invalidManifest: .invalidManifest
-        case .unreadableFolder, .tooManyFolders: .unreadableFolder
-        case .oversizedPackage: .oversizedPackage
-        case .history: .historyProblem
+        let (kind, suggestion): (HealthItemKind, String) = switch issue.kind {
+        case .brokenLink:
+            (.brokenLink, "Restore the missing target, or move the broken link to the Trash.")
+        case .invalidManifest:
+            (.invalidManifest, "Restore a readable SKILL.md from the original source, then choose Check Again.")
+        case .unreadableFolder:
+            (.unreadableFolder, "Check the folder’s read permissions in Finder, then choose Check Again.")
+        case .tooManyFolders:
+            (.unreadableFolder, "Look for links to large directories in this skills folder. Move links you don’t need out of that folder, then choose Check Again.")
+        case .oversizedPackage:
+            (.oversizedPackage, "Move large assets and generated files the skill doesn’t need out of its folder, then choose Check Again.")
+        case .history:
+            (.historyProblem, "Check the history file and its folder permissions. Restore the file from a backup if it’s damaged, then choose Check Again.")
         }
         return HealthItem(id: "scan|\(issue.id)", kind: kind, severity: .warning, title: issue.title, explanation: issue.message,
-                          suggestion: kind == .brokenLink ? "Remove the broken link, or put back the file it points to." : "Follow the steps above, then scan again.",
+                          suggestion: suggestion,
                           skillIDs: [], paths: issue.path.map { [$0] } ?? [], findings: [])
     }
 }

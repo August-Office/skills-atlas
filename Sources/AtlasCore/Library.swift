@@ -103,15 +103,19 @@ public actor Library {
         var nextManifests: [String: SkillManifest] = [:]
         var locations: [SkillLocation] = []
         var seenPaths = Set<String>()
+        var locationIndices: [String: Int] = [:]
         var walked: [String: Result<PackageInventory, any Error>] = [:]
         var historyChanged = false
         let now = AtlasClock.now
         let cloudPaths = Set((history.iCloud ?? [:]).values.filter { $0.removedLocally != true }.map(\.path))
         let directoryOrigins = discovery.directoryOrigins(project: project)
 
+        let localScopes: Set<SkillScope> = [.personal, .project]
         let roots = discovery.roots(project: project, includePluginCache: includePluginCache)
         let skipsRoots = roots.contains { !including($0) }
-        for root in roots where including(root) {
+        // When a custom folder also exposes a managed copy, keep its managed scope and protections.
+        let orderedRoots = roots.filter { !localScopes.contains($0.scope) } + roots.filter { localScopes.contains($0.scope) }
+        for root in orderedRoots where including(root) {
             if exists(root.url), !FileManager.default.isReadableFile(atPath: root.url.path) {
                 issues.append(ScanIssue(.unreadableFolder, path: root.url.path,
                                         "Atlas doesn’t have permission to read this folder. Check its permissions in Finder."))
@@ -120,7 +124,14 @@ public actor Library {
             for folder in skillFolders(in: root, issues: &issues) {
                 let file = folder.appending(path: "SKILL.md")
                 let agents = discovery.agents(for: root, folder: folder)
-                guard !agents.isEmpty, seenPaths.insert(file.path).inserted else { continue }
+                guard !agents.isEmpty else { continue }
+                guard seenPaths.insert(file.path).inserted else {
+                    if let index = locationIndices[file.path],
+                       localScopes.contains(root.scope), root.scope == locations[index].scope {
+                        locations[index].agents = Set(locations[index].agents).union(agents).sorted()
+                    }
+                    continue
+                }
                 do {
                     let readable = try readableManifest(file)
                     let data = try Data(contentsOf: readable)
@@ -145,9 +156,8 @@ public actor Library {
                     let directoryOrigin = directoryOrigins[resolved.deletingLastPathComponent().path]
                     let modified = try? resolved.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate?.plausibleFileDate
                     let linked = resolved.path != file.standardizedFileURL.path
-                    let invocation = root.claudeNamespace.map { "\($0):\(folder.lastPathComponent)" } ?? folder.lastPathComponent
                     let isICloudCopy = root.scope == .personal && cloudPaths.contains(folder.path)
-                    let removal = if canSave, [.personal, .project].contains(root.scope), folder.path != root.url.path {
+                    let removal = if canSave, localScopes.contains(root.scope), folder.path != root.url.path {
                         removableItem(at: folder)
                     } else {
                         nil as SkillRemoval?
@@ -176,16 +186,17 @@ public actor Library {
                     if let switches = root.skillSwitches {
                         availability = switches.availability(availability, name: manifest.name, file: readable)
                     }
+                    locationIndices[file.path] = locations.count
                     locations.append(SkillLocation(
                         file: file, folder: folder, resolvedFolder: resolved.deletingLastPathComponent(),
                         scope: root.scope, agents: agents, manifest: manifest, origin: origin,
                         provenance: Provenance.key(origin: origin, scope: root.scope),
                         namespace: root.claudeNamespace,
-                        activityName: agents.contains(.claude) ? invocation : nil,
                         linked: linked, firstSeen: firstSeen, installedAt: installed?.date, folderCreatedAt: id?.created?.plausibleFileDate, modifiedAt: modified,
                         isICloudManaged: iCloudEnabled && isICloudCopy,
                         isICloudCopy: isICloudCopy,
                         fingerprint: inventory?.fingerprint,
+                        hasUncomparedContents: inventory?.hasUnrestorableContents ?? true,
                         installedFingerprint: installed?.fingerprint,
                         availability: availability,
                         removal: removal
@@ -553,6 +564,8 @@ public actor Library {
         var updated: Date?
         /// Set when the current package was restored from a backup: the backup's ID.
         var restoredFrom: String?
+        /// Preserved when Atlas changes a package it has already recorded.
+        var installer: RecordedSkillInstaller?
     }
 
 }

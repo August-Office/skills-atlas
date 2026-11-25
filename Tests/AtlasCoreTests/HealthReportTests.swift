@@ -64,6 +64,7 @@ struct HealthReportTests {
         let security = try #require(report.items(of: .securityFindings).first)
         #expect(security.skillIDs == ["risky"])
         #expect(security.severity == .critical)
+        #expect(security.suggestion == security.findings.first?.suggestion)
         #expect(report.items(of: .invalidManifest).contains { $0.skillIDs == ["other-name"] })
         // Most severe first.
         #expect(report.items.first?.severity == .critical)
@@ -82,8 +83,10 @@ struct HealthReportTests {
         try FileManager.default.removeItem(at: skills.appending(path: "notes/SKILL.md"))
         try FileManager.default.createSymbolicLink(atPath: skills.appending(path: "notes/SKILL.md").path, withDestinationPath: "/nonexistent/SKILL.md")
         let (_, report) = try await home.report()
-        #expect(report.items(of: .brokenLink).count == 1)
-        #expect(report.items(of: .invalidManifest).count == 1)
+        let brokenLink = try #require(report.items(of: .brokenLink).first)
+        #expect(brokenLink.suggestion == "Restore the missing target, or move the broken link to the Trash.")
+        let invalidManifest = try #require(report.items(of: .invalidManifest).first)
+        #expect(invalidManifest.suggestion.contains("readable SKILL.md"))
     }
 
     @Test func collisionsCacheOnlyReservedAndOutdated() async throws {
@@ -114,6 +117,19 @@ struct HealthReportTests {
         try home.skill(".claude/skills/tidy")
         let (_, report) = try await home.report()
         #expect(report.items.isEmpty, "\(report.items.map(\.id))")
+    }
+
+    @Test func identicalPackagesWithDifferentFolderNamesHaveDistinctFindingIDs() async throws {
+        let home = try Home()
+        defer { home.fixture.cleanUp() }
+        let first = try home.skill(".claude/skills/one", name: "original")
+        let second = try home.skill(".agents/skills/two", name: "original")
+        let (_, report) = try await home.report()
+
+        let findings = report.items(of: .invalidManifest)
+        #expect(findings.count == 2)
+        #expect(Set(findings.flatMap(\.paths)) == [first.path, second.path])
+        #expect(Set(findings.map(\.id)).count == 2)
     }
 
     @Test func packagesAreCachedByFingerprint() async throws {

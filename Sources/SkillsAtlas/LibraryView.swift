@@ -71,6 +71,7 @@ struct LibraryView: View {
             if Self.toolFilters.contains(currentFilter) { showLibraryTools = true }
             if case .project = currentFilter { showProjects = true }
             if currentFilter.isAgent { showAgents = true }
+            if currentFilter == .variants { model.inspectorTab = .overview }
             if currentFilter == .cache { await model.loadPluginCache() }
         }
         .onChange(of: visible.ids, initial: true) { previousIDs, ids in
@@ -179,7 +180,8 @@ struct LibraryView: View {
             case .updates:
                 UpdatesView(model: model, openSkill: { openLibrary(skillID: $0) })
             case .health:
-                HealthView(model: model, openSkill: { openLibrary(skillID: $0) })
+                HealthView(model: model, openSkill: { openLibrary(skillID: $0, tab: $1, locationID: $2) },
+                           openUpdates: { filter = .updates })
             default:
                 if skills.isEmpty && !model.loading {
                     // Nothing to choose, so no inspector beside it: the empty state takes the page.
@@ -217,12 +219,16 @@ struct LibraryView: View {
         min(360, max(245, (detailWidth * 0.4).rounded()))
     }
 
-    private func openLibrary(skillID: String? = nil) {
+    private func openLibrary(skillID: String? = nil, tab: InspectorTab? = nil, locationID: String? = nil) {
         filter = .all
         recentOnly = false
         search = ""
         if let skillID {
             model.selectedSkillID = skillID
+            if let tab {
+                model.inspectorTab = tab
+                model.inspectorLocationID = locationID
+            }
             skillToReveal = skillID
         }
     }

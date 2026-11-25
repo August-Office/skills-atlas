@@ -30,8 +30,8 @@ struct SkillInspector: View {
     let model: LibraryModel
     let openDirectorySkill: (DirectorySkill) -> Void
     @Namespace private var tabSelection
-    @State private var locationID: String?
     @State private var cloudAction: ICloudSkillAction?
+    @State private var installationDetails: [String: SkillInstallationDetails] = [:]
     @AppStorage(InstructionView.modeKey) private var instructionMode = InstructionView.Mode.formatted.rawValue
     @AppStorage(AuthorProfiles.settingKey) private var showAuthorProfiles = true
 
@@ -40,8 +40,18 @@ struct SkillInspector: View {
         nonmutating set { model.inspectorTab = newValue }
     }
 
+    private var locationID: String? {
+        get { model.inspectorLocationID }
+        nonmutating set { model.inspectorLocationID = newValue }
+    }
+
     private var location: SkillLocation {
         skill.locations.first { $0.id == locationID } ?? skill.locations[0]
+    }
+
+    private struct InstallationDetailsKey: Equatable {
+        let locations: [SkillLocation]
+        let project: URL?
     }
 
     var body: some View {
@@ -284,10 +294,15 @@ struct SkillInspector: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if skill.hasDifferentPackages && !skill.isCacheOnly && skill.versionGroups.count > 1 {
-                VersionResolver(skill: skill, model: model) {
-                    instructionMode = InstructionView.Mode.compare.rawValue
-                    tab = .instructions
+            if skill.hasDifferentPackages && !skill.isCacheOnly {
+                VersionResolver(skill: skill, model: model) { source in
+                    locationID = source.id
+                    if source.fingerprint == nil {
+                        instructionMode = InstructionView.Mode.compare.rawValue
+                        tab = .instructions
+                    } else {
+                        tab = .versions
+                    }
                 }
             } else if skill.hasDifferentInstructions {
                 HStack(spacing: 10) {
@@ -321,6 +336,7 @@ struct SkillInspector: View {
                 ForEach(skill.locations) { row in
                     LocationRow(
                         location: row,
+                        installation: installationDetails[row.id],
                         cloudAgents: model.iCloudEnabled && !model.iCloudWorking &&
                             row.scope == .personal && !row.linked && !row.isICloudManaged && row.manifest.warning == nil
                             ? row.agents : [],
@@ -332,10 +348,15 @@ struct SkillInspector: View {
                         trash: { model.reviewRemoval(of: skill, location: row) },
                         addToICloud: { cloudAction = .add(row, $0) },
                         stopSyncing: { cloudAction = .stop(row) },
-                        openDirectorySkill: openDirectorySkill
+                        openDirectorySkill: openDirectorySkill,
+                        reviewInstall: { model.reviewImport(folder: row.folder) }
                     )
                     if row.id != skill.locations.last?.id { AtlasDivider().padding(.vertical, AtlasSpace.xs) }
                 }
+            }
+            .task(id: InstallationDetailsKey(locations: skill.locations, project: model.project)) {
+                let details = await model.library.installationDetails(for: skill.locations, project: model.project)
+                if !Task.isCancelled { installationDetails = details }
             }
 
             // Only when there's something to show: a cached plugin copy often has no dates and no source.
@@ -438,6 +459,7 @@ struct SkillInspector: View {
 
 private struct LocationRow: View {
     let location: SkillLocation
+    let installation: SkillInstallationDetails?
     let cloudAgents: [Agent]
     let canStopSyncing: Bool
     let open: () -> Void
@@ -445,6 +467,7 @@ private struct LocationRow: View {
     let addToICloud: (Agent) -> Void
     let stopSyncing: () -> Void
     let openDirectorySkill: (DirectorySkill) -> Void
+    let reviewInstall: () -> Void
 
     private var primaryPath: String { (location.folder.path as NSString).abbreviatingWithTildeInPath }
 
@@ -469,6 +492,12 @@ private struct LocationRow: View {
             HStack(alignment: .top, spacing: AtlasSpace.s) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(scopeLabel).font(AtlasFont.rowTitle)
+                    if let attribution = installation?.attribution, location.scope != .cache {
+                        Text(attribution.caption(linked: location.linked))
+                            .font(AtlasFont.caption)
+                            .foregroundStyle(AtlasColor.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     agentDirectories
                 }
                 Spacer(minLength: 0)
@@ -508,6 +537,7 @@ private struct LocationRow: View {
                 .menuStyle(.borderlessButton)
                 .fixedSize()
             }
+            if let recommendation = installation?.recommendation { reinstallAdvice(recommendation) }
             DisclosureGroup("Folder Details") {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(primaryPath)
@@ -534,6 +564,31 @@ private struct LocationRow: View {
         }
     }
 
+    private func reinstallAdvice(_ recommendation: DirectInstallRecommendation) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label("Reinstall Recommended", systemImage: "arrow.down.circle")
+                .font(AtlasFont.label)
+            Text(recommendation.reinstallMessage)
+                .font(AtlasFont.caption)
+                .foregroundStyle(AtlasColor.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: AtlasSpace.s) {
+                if let source = location.directorySkill {
+                    Button("Open Original Source") { openDirectorySkill(source) }
+                } else if let origin = location.origin, GitHubReference(origin) != nil,
+                          let url = URL(string: origin), url.scheme == "https" {
+                    Link("Open Original Source", destination: url)
+                }
+                if location.fingerprint != nil, location.manifest.warning == nil {
+                    Button("Install Copy…", action: reviewInstall)
+                        .help("Review this copy and choose an install destination")
+                }
+            }
+            .buttonStyle(.link)
+            .font(AtlasFont.caption)
+        }
+    }
+
     private var dateSummary: String {
         let short = { (date: Date) in date.formatted(date: .abbreviated, time: .omitted) }
         var parts = [location.installedAt.map { "Installed \(short($0))" } ?? "First seen \(short(location.firstSeen))"]
@@ -543,7 +598,7 @@ private struct LocationRow: View {
 
     private var dateDetail: String {
         var lines: [String] = []
-        if let date = location.installedAt { lines.append("Installed by Atlas \(formattedDate(date))") }
+        if let date = location.installedAt { lines.append("Install record \(formattedDate(date))") }
         lines.append("First seen \(formattedDate(location.firstSeen))")
         if let date = location.folderCreatedAt { lines.append("Folder created \(formattedDate(date))") }
         if let date = location.modifiedAt { lines.append("Instructions modified \(formattedDate(date))") }
@@ -554,7 +609,7 @@ private struct LocationRow: View {
         Group {
             if location.scope == .cache {
                 Label {
-                    Text("Cached by Codex. This copy may be inactive.")
+                    Text(installation?.attribution?.caption(linked: false) ?? "Cached by Codex. This copy may be inactive.")
                 } icon: {
                     AgentLogo(agent: .codex)
                 }
@@ -583,6 +638,38 @@ private struct LocationRow: View {
         if names.isEmpty { return "No known agent reads this folder" }
         if names.count <= 3 { return names.formatted(.list(type: .and)) }
         return "\(names.prefix(2).joined(separator: ", ")) and \(names.count - 2) more"
+    }
+}
+
+private extension SkillInstallAttribution {
+    func caption(linked: Bool) -> String {
+        switch self {
+        case .atlas: linked ? "Target installed by Skills Atlas" : "Installed by Skills Atlas"
+        case .atlasManaged: linked ? "Target managed by Skills Atlas" : "Managed by Skills Atlas"
+        case .skillsCLI: linked ? "Target installed by Skills CLI" : "Installed by Skills CLI"
+        case .iCloud: linked ? "Target restored from iCloud" : "Restored from iCloud"
+        case .plugin(let agent): agent == .gemini ? "Provided by a Gemini CLI extension" : "Provided by a \(agent.name) plugin"
+        case .cache(let agent): "Cached by \(agent.name). This copy may be inactive."
+        case .builtIn(let agent): "Built into \(agent.name)"
+        case .account(let agent): "Synced by \(agent.name)"
+        }
+    }
+}
+
+private extension DirectInstallRecommendation {
+    var reinstallMessage: String {
+        switch self {
+        case .unrecorded:
+            "Atlas found this folder without an install record. Reinstall from the original source to record where the skill came from."
+        case .linked:
+            "This folder points to another copy. Reinstall from the original source if this agent needs its own copy."
+        case .plugin:
+            "A plugin provides this copy. Reinstall from the original source if you want to manage the skill separately."
+        case .pluginCache:
+            "This copy is in a plugin cache. Reinstall from the original source to give your agent a direct copy."
+        case .iCloud:
+            "iCloud restored this copy. Reinstall from the original source if you want to manage it separately."
+        }
     }
 }
 

@@ -183,12 +183,17 @@ final class LibraryModel {
     var bulkRemoval: BulkRemovalRequest?
     var removalSummary: String?
     var notification: String?
-    var selectedSkillID: String?
+    var selectedSkillID: String? {
+        didSet {
+            if oldValue != selectedSkillID, inspectorLocationID != nil { inspectorLocationID = nil }
+        }
+    }
     /// Two or more skills chosen with ⌘A, ⇧- or ⌘-click. One skill uses `selectedSkillID`.
     var multiSelection: Set<String> = []
     /// Skills with a newer version, from the last update check in the Updates tab. Empty until one runs.
     var outdatedSkillIDs: Set<String> = []
     var inspectorTab: InspectorTab = .overview
+    var inspectorLocationID: String?
     var installedSkillID: String?
     /// Set by Quick Find: the library window shows All Skills with this skill selected, then clears it.
     var revealSkillID: String?
@@ -228,7 +233,8 @@ final class LibraryModel {
     /// `activity` matched to the current skills. Kept here so views don't re-match on every render.
     private(set) var activitySummary: ActivitySummary?
     /// The last scan, for whole-library analysis such as Health.
-    private(set) var catalog: Catalog?
+    private(set) var catalog: Catalog? { didSet { catalogVersion &+= 1 } }
+    private(set) var catalogVersion = 0
     /// The latest health pass, run in the background after each load so the sidebar can badge
     /// the Health row. Nil until the first pass finishes.
     private(set) var healthReport: HealthReport?

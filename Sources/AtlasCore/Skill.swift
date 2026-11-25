@@ -190,7 +190,7 @@ public struct SkillLocation: Identifiable, Equatable, Sendable {
     /// The folder after following links, so a link and its target compare equal.
     public let resolvedFolder: URL
     public let scope: SkillScope
-    public let agents: [Agent]
+    public internal(set) var agents: [Agent]
     public let manifest: SkillManifest
     public let origin: String?
     /// Normalised source, such as `github.com/owner/repo` or `plugin:name@market`, when known.
@@ -200,7 +200,10 @@ public struct SkillLocation: Identifiable, Equatable, Sendable {
     public var directorySkill: DirectorySkill? {
         origin.flatMap { URL(string: $0) }.flatMap(DirectorySkill.init(page:))
     }
-    public let activityName: String?
+    public var activityName: String? {
+        guard agents.contains(.claude) else { return nil }
+        return namespace.map { "\($0):\(folder.lastPathComponent)" } ?? folder.lastPathComponent
+    }
     public let linked: Bool
     public let firstSeen: Date
     public let installedAt: Date?
@@ -210,6 +213,8 @@ public struct SkillLocation: Identifiable, Equatable, Sendable {
     public let isICloudCopy: Bool
     /// Digest of every file in the package, or nil when the package is too large or unreadable.
     public let fingerprint: String?
+    /// Git metadata, links or special files make matching package fingerprints insufficient for cleanup.
+    public let hasUncomparedContents: Bool
     /// The fingerprint Atlas recorded when it installed this copy.
     public let installedFingerprint: String?
     public let availability: SkillAvailability

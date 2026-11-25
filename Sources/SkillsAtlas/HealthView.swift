@@ -5,41 +5,42 @@ import SwiftUI
 /// Library-wide health: manifests, conflicts, broken links, security findings.
 struct HealthView: View {
     let model: LibraryModel
-    let openSkill: (String) -> Void
+    let openSkill: (String, InspectorTab?, String?) -> Void
+    let openUpdates: () -> Void
     @State private var report: HealthReport?
     @State private var checkedAt: Date?
     @State private var error: String?
     @State private var running = false
+    @State private var rescanning = false
     @State private var minimum: FindingSeverity = .warning
     @State private var refreshes = 0
+    @State private var resolvingSkill: Skill?
     @AppStorage("showHealthChecks") private var showChecks = false
     @Environment(\.atlasReduceMotion) private var reduceMotion
 
-    /// Changes whenever a scan produces different skills or different package contents.
-    private var libraryKey: Int {
-        var hasher = Hasher()
-        for skill in model.skills {
-            hasher.combine(skill.id)
-            for location in skill.locations { hasher.combine(location.id); hasher.combine(location.fingerprint) }
-        }
-        model.issues.forEach { hasher.combine($0.id) }
-        model.outdatedSkillIDs.sorted().forEach { hasher.combine($0) }
-        hasher.combine(refreshes)
-        return hasher.finalize()
+    private struct ReportKey: Equatable {
+        let catalogVersion: Int
+        let outdatedSkillIDs: Set<String>
+        let refreshes: Int
+    }
+
+    private var reportKey: ReportKey {
+        ReportKey(catalogVersion: model.catalogVersion, outdatedSkillIDs: model.outdatedSkillIDs, refreshes: refreshes)
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: AtlasSpace.xl) {
                 header
+                if let error {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                }
                 if let report {
                     verdict(report)
                     summary(report)
                     findings(report)
                     checksCard
-                } else if let error {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                } else {
+                } else if error == nil {
                     AtlasProgress("Checking \(model.skills.count) skills")
                         .frame(maxWidth: .infinity, minHeight: 240)
                 }
@@ -51,7 +52,10 @@ struct HealthView: View {
         .background(AtlasColor.canvas)
         .foregroundStyle(AtlasColor.ink)
         // Re-runs when the library changes. Leaving the screen cancels the task and the run.
-        .task(id: libraryKey) { await run() }
+        .task(id: reportKey) { await run() }
+        .sheet(item: $resolvingSkill) { skill in
+            VersionResolutionSheet(skill: skill, model: model)
+        }
     }
 
     private var header: some View {
@@ -76,19 +80,19 @@ struct HealthView: View {
     }
 
     private var subtitle: String {
-        if running, report != nil { return "Checking again" }
+        if running || rescanning, report != nil { return "Checking again" }
         guard report != nil, let checkedAt else { return "Find skills with missing files, conflicting copies or security warnings." }
         return "Last checked at \(checkedAt.formatted(date: .omitted, time: .shortened))"
     }
 
     @ViewBuilder
     private var controls: some View {
-        Button { refreshes += 1 } label: {
-            Label(running ? "Checking" : "Check Again", systemImage: "arrow.clockwise")
+        Button { Task { await recheck() } } label: {
+            Label(running || rescanning ? "Checking" : "Check Again", systemImage: "arrow.clockwise")
         }
         .buttonStyle(AtlasButtonStyle())
-        .disabled(running || !model.hasLoaded)
-        .help("Read every package again. Unchanged packages come from the cache.")
+        .disabled(running || rescanning || model.loading || !model.hasLoaded)
+        .help("Scan the library for file changes and check Health again")
     }
 
     /// The answer first: is the library healthy, and if not, how bad is it.
@@ -198,7 +202,7 @@ struct HealthView: View {
 
     @ViewBuilder
     private func findings(_ report: HealthReport) -> some View {
-        let names = Dictionary(model.skills.map { ($0.id, $0.displayName) }, uniquingKeysWith: { first, _ in first })
+        let skills = Dictionary(model.skills.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let levels = FindingSeverity.allCases.reversed().filter { $0 >= minimum }
         let visible = report.items.filter { $0.severity >= minimum }
         ForEach(levels, id: \.self) { severity in
@@ -208,12 +212,23 @@ struct HealthView: View {
                     ForEach(HealthItemKind.allCases, id: \.self) { kind in
                         let group = items.filter { $0.kind == kind }.sorted { $0.title < $1.title }
                         if !group.isEmpty {
-                            HealthKindSection(kind: kind, items: group, names: names, openSkill: openSkill)
+                            HealthKindSection(kind: kind, items: group, skills: skills, model: model,
+                                              openSkill: openSkill, openUpdates: openUpdates,
+                                              resolveVersions: { resolvingSkill = $0 })
                         }
                     }
                 }
             }
         }
+    }
+
+    private func recheck() async {
+        guard !running, !rescanning, !model.loading else { return }
+        rescanning = true
+        defer { rescanning = false }
+        let revision = model.catalogVersion
+        await model.reload()
+        if model.catalogVersion == revision { refreshes += 1 }
     }
 
     private var checks: some View {
@@ -236,9 +251,9 @@ struct HealthView: View {
     }
 
     private func run() async {
-        guard let catalog = model.catalog else { return }
+        guard !Task.isCancelled, let catalog = model.catalog else { return }
         running = true
-        defer { running = false }
+        defer { if !Task.isCancelled { running = false } }
         do {
             let result = try await model.library.health(for: catalog, context: HealthContext(outdatedSkillIDs: model.outdatedSkillIDs))
             try Task.checkCancellation()
@@ -247,7 +262,7 @@ struct HealthView: View {
             error = nil
         } catch is CancellationError {
         } catch {
-            self.error = error.localizedDescription
+            if !Task.isCancelled { self.error = error.localizedDescription }
         }
     }
 }
@@ -256,8 +271,11 @@ struct HealthView: View {
 private struct HealthKindSection: View {
     let kind: HealthItemKind
     let items: [HealthItem]
-    let names: [String: String]
-    let openSkill: (String) -> Void
+    let skills: [String: Skill]
+    let model: LibraryModel
+    let openSkill: (String, InspectorTab?, String?) -> Void
+    let openUpdates: () -> Void
+    let resolveVersions: (Skill) -> Void
     @State private var showingAll = false
     private static let limit = 12
 
@@ -272,7 +290,8 @@ private struct HealthKindSection: View {
             .foregroundStyle(AtlasColor.muted)
             .padding(.top, AtlasSpace.xs)
             ForEach(showingAll ? items : Array(items.prefix(Self.limit))) { item in
-                HealthItemRow(item: item, names: names, openSkill: openSkill)
+                HealthItemRow(item: item, skills: item.skillIDs.compactMap { skills[$0] }, model: model,
+                              openSkill: openSkill, openUpdates: openUpdates, resolveVersions: resolveVersions)
                 if item.id != items.last?.id { AtlasDivider() }
             }
             if items.count > Self.limit {
@@ -285,14 +304,22 @@ private struct HealthKindSection: View {
 
 private struct HealthItemRow: View {
     let item: HealthItem
-    let names: [String: String]
-    let openSkill: (String) -> Void
+    let skills: [Skill]
+    let model: LibraryModel
+    let openSkill: (String, InspectorTab?, String?) -> Void
+    let openUpdates: () -> Void
+    let resolveVersions: (Skill) -> Void
     @State private var expanded: Bool
 
-    init(item: HealthItem, names: [String: String], openSkill: @escaping (String) -> Void) {
+    init(item: HealthItem, skills: [Skill], model: LibraryModel,
+         openSkill: @escaping (String, InspectorTab?, String?) -> Void, openUpdates: @escaping () -> Void,
+         resolveVersions: @escaping (Skill) -> Void) {
         self.item = item
-        self.names = names
+        self.skills = skills
+        self.model = model
         self.openSkill = openSkill
+        self.openUpdates = openUpdates
+        self.resolveVersions = resolveVersions
         _expanded = State(initialValue: item.severity == .critical)
     }
 
@@ -308,31 +335,35 @@ private struct HealthItemRow: View {
                     Text(atlasMessage: item.explanation).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     if !item.suggestion.isEmpty {
-                        Text(atlasMessage: item.suggestion).font(AtlasFont.caption).fixedSize(horizontal: false, vertical: true)
+                        Text(atlasMessage: item.suggestion)
+                            .font(AtlasFont.caption)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 3)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if let folder { RevealButton(url: folder) }
+                if let action = recommendedAction {
+                    Button(action.title, action: action.perform)
+                        .buttonStyle(AtlasButtonStyle())
+                        .fixedSize()
+                    if let folder { RevealButton(url: folder) }
+                } else if let folder {
+                    Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+                        .buttonStyle(AtlasButtonStyle())
+                        .fixedSize()
+                }
             }
             if hasDetails {
-                DisclosureGroup(isExpanded: $expanded) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(item.findings) { FindingRow(finding: $0, folder: folder) }
-                        if item.paths.count > 1 {
-                            ForEach(item.paths, id: \.self) { path in
-                                HStack {
-                                    Text((path as NSString).abbreviatingWithTildeInPath)
-                                        .font(AtlasFont.mono).copyable(path)
-                                        .lineLimit(1).truncationMode(.middle)
-                                    Spacer(minLength: 4)
-                                    RevealButton(url: URL(fileURLWithPath: path))
-                                }
-                            }
+                Group {
+                    if reviewsCopies {
+                        if expanded { details }
+                    } else {
+                        DisclosureGroup(isExpanded: $expanded) {
+                            details.padding(.top, AtlasSpace.xs)
+                        } label: {
+                            Text(detailLabel).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                         }
                     }
-                    .padding(.top, AtlasSpace.xs)
-                } label: {
-                    Text(detailLabel).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                 }
                 .padding(.leading, AtlasSpace.xl)
             }
@@ -340,19 +371,75 @@ private struct HealthItemRow: View {
         .padding(.vertical, 6)
     }
 
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(item.findings) { FindingRow(finding: $0, folder: folder) }
+            if item.paths.count > 1 {
+                ForEach(item.paths, id: \.self) { path in
+                    HStack {
+                        Text((path as NSString).abbreviatingWithTildeInPath)
+                            .font(AtlasFont.mono).copyable(path)
+                            .lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 4)
+                        RevealButton(url: URL(fileURLWithPath: path))
+                    }
+                }
+            }
+        }
+    }
+
+    private var reviewsCopies: Bool {
+        item.kind == .duplicatePackage || item.kind == .nameCollision
+    }
+
+    private var affectedLocation: SkillLocation? {
+        skills.lazy.flatMap(\.locations).first { item.paths.contains($0.folder.path) }
+    }
+
+    private var recommendedAction: (title: String, perform: () -> Void)? {
+        switch item.kind {
+        case .duplicatePackage, .nameCollision:
+            if hasDetails { return (expanded ? "Hide Copies" : "Review Copies", { expanded.toggle() }) }
+        case .conflictingVersions:
+            if let skill = skills.first {
+                let title = skill.versionGroups.count > 1 ? "Resolve Versions" : "Review Copies"
+                return (title, { resolveVersions(skill) })
+            }
+        case .securityFindings:
+            if let skill = skills.first, let location = affectedLocation {
+                return ("Review Security", { openSkill(skill.id, .security, location.id) })
+            }
+        case .invalidManifest, .missingMetadata, .missingReferencedFile, .manifestSuggestions:
+            if let location = affectedLocation, !location.linked, [.personal, .project].contains(location.scope) {
+                return ("Edit Instructions…", { model.edit(location) })
+            }
+        case .oversizedPackage:
+            if let skill = skills.first, let location = affectedLocation {
+                return ("Review Files", { openSkill(skill.id, .files, location.id) })
+            }
+        case .cacheOnly:
+            if let folder { return ("Install Copy…", { model.reviewImport(folder: folder) }) }
+        case .outdated:
+            return ("Open Updates", openUpdates)
+        case .brokenLink, .unreadableFolder, .historyProblem, .unsupportedConfiguration:
+            break
+        }
+        return nil
+    }
+
     private var skillLinks: some View {
-        let shown = item.skillIDs.prefix(4)
+        let shown = skills.prefix(4)
         return HStack(spacing: 10) {
-            ForEach(shown, id: \.self) { id in
-                Button { openSkill(id) } label: {
-                    Text(names[id] ?? id).underline().lineLimit(1)
+            ForEach(shown) { skill in
+                Button { openSkill(skill.id, nil, nil) } label: {
+                    Text(skill.displayName).underline().lineLimit(1)
                 }
                     .buttonStyle(.plain)
                     .font(AtlasFont.caption)
-                    .help("Open \(names[id] ?? id) in the library")
+                    .help("Open \(skill.displayName) in the library")
             }
-            if item.skillIDs.count > shown.count {
-                Text("and \(item.skillIDs.count - shown.count) more").font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+            if skills.count > shown.count {
+                Text("and \(skills.count - shown.count) more").font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
             }
         }
     }

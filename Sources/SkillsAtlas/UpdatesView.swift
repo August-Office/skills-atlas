@@ -22,8 +22,8 @@ final class UpdatesStore {
     private(set) var candidates: [UpdateCandidate] = []
     private(set) var loadedCandidates = false
     private(set) var statuses: [String: UpdateStatus] = [:]
-    /// Copies updated since the last check.
-    private(set) var updated: Set<String> = []
+    /// Fingerprints installed by Atlas since the last check, keyed by copy ID.
+    private var updated: [String: String] = [:]
     private(set) var checking = false
     private(set) var checkedAt: Date?
     private(set) var rateLimit: GitHubRateLimit?
@@ -50,9 +50,14 @@ final class UpdatesStore {
     }
 
     func loadCandidates(_ model: LibraryModel) async {
-        candidates = await model.library.updateCandidates(in: model.skills, project: model.project)
+        let version = model.skillsVersion
+        let project = model.project
+        let candidates = await model.library.updateCandidates(in: model.skills, project: project)
+        guard !Task.isCancelled, version == model.skillsVersion, project == model.project else { return }
+        self.candidates = candidates
         loadedCandidates = true
         refreshTokenState()
+        publishOutdated(to: model)
     }
 
     func refreshTokenState() {
@@ -67,7 +72,7 @@ final class UpdatesStore {
         defer { checking = false }
         let results = await UpdateChecker(client: RemoteAccess.client).check(candidates)
         statuses = Dictionary(results.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        updated = []
+        updated = [:]
         checkedAt = Date()
         UserDefaults.standard.set(checkedAt, forKey: Self.lastCheckKey)
         rateLimit = await RemoteAccess.client.rateLimit
@@ -84,21 +89,36 @@ final class UpdatesStore {
         }
     }
 
-    func markUpdated(_ id: String) { updated.insert(id) }
+    func markUpdated(_ plan: UpdatePlan) { updated[plan.location.id] = plan.staged.fingerprint }
+
+    func wasUpdated(_ candidate: UpdateCandidate) -> Bool {
+        guard let installed = updated[candidate.id] else { return false }
+        return installed == candidate.location.fingerprint
+    }
+
+    func status(for candidate: UpdateCandidate) -> UpdateStatus? {
+        guard let status = statuses[candidate.id],
+              status.candidate.location == candidate.location,
+              status.candidate.reference == candidate.reference,
+              status.candidate.pathKnown == candidate.pathKnown,
+              status.candidate.recordedTree == candidate.recordedTree,
+              status.candidate.installedFingerprint == candidate.installedFingerprint,
+              status.candidate.lockEntry == candidate.lockEntry else { return nil }
+        return status
+    }
 
     /// Tells Health which skills have a newer version, from the last check minus copies updated since.
     func publishOutdated(to model: LibraryModel) {
-        let copies = Set(candidates.compactMap { statuses[$0.id] }
-            .filter { $0.state == .updateAvailable && !updated.contains($0.id) }
-            .map { $0.candidate.location.id })
-        model.outdatedSkillIDs = Set(model.skills.filter { $0.locations.contains { copies.contains($0.id) } }.map(\.id))
+        let copies = Dictionary(availableUpdates.map { ($0.id, $0.candidate.location) }, uniquingKeysWith: { first, _ in first })
+        let ids = Set(model.skills.filter { $0.locations.contains { copies[$0.id] == $0 } }.map(\.id))
+        guard ids != model.outdatedSkillIDs else { return }
+        model.outdatedSkillIDs = ids
         model.refreshHealth()
     }
 
-    /// Updates that need no decision: an update is available and the copy has no local changes.
-    var quietUpdates: [UpdateStatus] {
-        candidates.compactMap { statuses[$0.id] }.filter {
-            $0.state == .updateAvailable && $0.localModifications == .unmodified && !updated.contains($0.id)
+    var availableUpdates: [UpdateStatus] {
+        candidates.filter { !wasUpdated($0) }.compactMap { status(for: $0) }.filter {
+            $0.state == .updateAvailable
         }
     }
 
@@ -123,9 +143,16 @@ struct UpdatesView: View {
     @State private var store = UpdatesStore.shared
     @State private var preparing: String?
     @State private var showingToken = false
-    @State private var showingBatch = false
+    @State private var batch: BatchSelection?
 
-    private var candidateKey: String { "\(model.skills.count)|\(model.project?.path ?? "")|\(store.updated.count)" }
+    private struct CandidateKey: Equatable {
+        let skillsVersion: Int
+        let project: URL?
+    }
+
+    private var candidateKey: CandidateKey {
+        CandidateKey(skillsVersion: model.skillsVersion, project: model.project)
+    }
 
     var body: some View {
         ScrollView {
@@ -161,7 +188,9 @@ struct UpdatesView: View {
             UpdateReviewSheet(plan: box.plan, model: model, store: store)
         }
         .sheet(isPresented: $showingToken) { GitHubTokenSheet(store: store) }
-        .sheet(isPresented: $showingBatch) { BatchUpdateSheet(statuses: store.quietUpdates, model: model, store: store) }
+        .sheet(item: $batch) { selection in
+            BatchUpdateSheet(statuses: selection.statuses, model: model, store: store)
+        }
     }
 
     private var header: some View {
@@ -219,9 +248,10 @@ struct UpdatesView: View {
     }
 
     private var totals: some View {
-        let statuses = store.candidates.compactMap { store.statuses[$0.id] }
-        let available = statuses.count { $0.state == .updateAvailable && !store.updated.contains($0.id) }
-        let current = statuses.count { $0.state == .upToDate || store.updated.contains($0.id) }
+        let updated = store.candidates.count { store.wasUpdated($0) }
+        let statuses = store.candidates.filter { !store.wasUpdated($0) }.compactMap { store.status(for: $0) }
+        let available = statuses.count { $0.state == .updateAvailable }
+        let current = statuses.count { $0.state == .upToDate } + updated
         let edited = statuses.count { $0.localModifications == .modified }
         let failed = statuses.count { if case .failed = $0.state { true } else { $0.state == .notFound } }
         return HStack(spacing: AtlasSpace.s) {
@@ -240,7 +270,7 @@ struct UpdatesView: View {
 
     private var sortedCandidates: [UpdateCandidate] {
         func rank(_ candidate: UpdateCandidate) -> Int {
-            guard let status = store.statuses[candidate.id], !store.updated.contains(candidate.id) else { return 3 }
+            guard let status = store.status(for: candidate), !store.wasUpdated(candidate) else { return 3 }
             switch status.state {
             case .updateAvailable: return 0
             case .failed, .notFound: return 1
@@ -254,7 +284,7 @@ struct UpdatesView: View {
     }
 
     private var list: some View {
-        let quiet = store.quietUpdates.count
+        let updates = store.availableUpdates
         let candidates = sortedCandidates
         return AtlasCard {
             LazyVStack(alignment: .leading, spacing: 0) {
@@ -263,15 +293,13 @@ struct UpdatesView: View {
                         .font(AtlasFont.section)
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
-                    if quiet > 0 {
-                        Button("Update All Without Local Changes…") { showingBatch = true }
-                            .buttonStyle(AtlasButtonStyle())
-                            .disabled(preparing != nil)
-                            .help("Review and update \(quiet == 1 ? "1 skill" : "\(quiet) skills") that have no local changes")
-                    }
+                    Button("Update All") { batch = BatchSelection(statuses: updates) }
+                        .buttonStyle(AtlasButtonStyle())
+                        .disabled(store.checking || preparing != nil || updates.isEmpty)
+                        .help("Review and install all available skill updates")
                 }
                 .padding(.horizontal, AtlasSpace.l)
-                .padding(.vertical, quiet > 0 ? AtlasSpace.s : AtlasSpace.l)
+                .padding(.vertical, AtlasSpace.s)
                 ForEach(candidates) { candidate in
                     row(candidate)
                     if candidate.id != candidates.last?.id { AtlasDivider().padding(.horizontal, AtlasSpace.l) }
@@ -281,8 +309,8 @@ struct UpdatesView: View {
     }
 
     private func row(_ candidate: UpdateCandidate) -> some View {
-        let status = store.statuses[candidate.id]
-        let updated = store.updated.contains(candidate.id)
+        let status = store.status(for: candidate)
+        let updated = store.wasUpdated(candidate)
         let local = status?.localModifications ?? Self.uncheckedLocalState(candidate)
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
@@ -402,6 +430,11 @@ struct UpdatesView: View {
         let plan: UpdatePlan
         var id: String { plan.status.id }
     }
+
+    private struct BatchSelection: Identifiable {
+        let id = UUID()
+        let statuses: [UpdateStatus]
+    }
 }
 
 /// Shows exactly what an update changes, then applies the person's decision.
@@ -420,7 +453,7 @@ private struct UpdateReviewSheet: View {
         self.plan = plan
         self.model = model
         self.store = store
-        _decision = State(initialValue: plan.requiresDecision ? .keepBoth : .update)
+        _decision = State(initialValue: plan.decisionPreservingLocalChanges)
     }
 
     var body: some View {
@@ -543,7 +576,7 @@ private struct UpdateReviewSheet: View {
             defer { working = false }
             do {
                 let outcome = try await model.library.applyUpdate(plan, decision: decision)
-                store.markUpdated(plan.location.id)
+                store.markUpdated(plan)
                 await model.reload()
                 store.publishOutdated(to: model)
                 if case .skipped = outcome.lock { lockNote = outcome.lock.note } else { dismiss() }
@@ -554,7 +587,7 @@ private struct UpdateReviewSheet: View {
     }
 }
 
-/// Downloads every update that needs no decision, shows what each changes, then applies them.
+/// Reviews all available updates together and keeps a permanent backup of any potentially edited copy.
 private struct BatchUpdateSheet: View {
     @Environment(\.dismiss) private var dismiss
     let statuses: [UpdateStatus]
@@ -572,10 +605,8 @@ private struct BatchUpdateSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Update Without Local Changes").atlasHeading().accessibilityAddTraits(.isHeader)
-                Text(phase == .preparing
-                     ? "Downloading \(min(plans.count + skipped.count + 1, statuses.count)) of \(statuses.count) to show what changes"
-                     : "These copies have no local changes. Atlas backs up each one before replacing it.")
+                Text("Update All").atlasHeading().accessibilityAddTraits(.isHeader)
+                Text(summary)
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
             }
@@ -584,7 +615,7 @@ private struct BatchUpdateSheet: View {
                     ForEach(plans, id: \.location.id) { plan in planRow(plan) }
                     if phase == .preparing { AtlasProgress("Downloading updates") }
                     if !skipped.isEmpty {
-                        DetailGroup(title: "Skipped", icon: "arrow.uturn.right") {
+                        DetailGroup(title: "Couldn’t Prepare", icon: "exclamationmark.triangle") {
                             ForEach(Array(skipped.enumerated()), id: \.offset) { _, item in
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.name).font(AtlasFont.rowTitle)
@@ -600,7 +631,9 @@ private struct BatchUpdateSheet: View {
             .frame(maxHeight: .infinity)
             AtlasDivider()
             HStack {
-                if phase == .applying { AtlasProgress("Updating") }
+                if phase == .applying {
+                    AtlasProgress("Updating \(min(results.count + failures.count + 1, plans.count)) of \(plans.count)")
+                }
                 Spacer()
                 if phase == .done {
                     Button("Done") { dismiss() }
@@ -628,6 +661,17 @@ private struct BatchUpdateSheet: View {
         .onDisappear { for plan in plans { plan.staged.discard() } }
     }
 
+    private var summary: String {
+        switch phase {
+        case .preparing:
+            "Downloading \(min(plans.count + skipped.count + 1, statuses.count)) of \(statuses.count) to show what changes"
+        case .ready, .applying:
+            "Atlas backs up every copy before updating it. Copies with possible local changes get a permanent backup."
+        case .done:
+            "\(results.count) updated · \(failures.count + skipped.count) couldn’t update"
+        }
+    }
+
     private func planRow(_ plan: UpdatePlan) -> some View {
         let id = plan.location.id
         let isExpanded = expanded == id
@@ -646,6 +690,9 @@ private struct BatchUpdateSheet: View {
                     Spacer()
                     if let result = results[id] {
                         Label(result, systemImage: "checkmark.circle").font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                    } else if plan.requiresDecision && failures[id] == nil {
+                        Label("Permanent backup", systemImage: "archivebox")
+                            .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                     }
                     Button(isExpanded ? "Hide Changes" : "Show Changes") { expanded = isExpanded ? nil : id }
                         .buttonStyle(AtlasButtonStyle())
@@ -663,39 +710,39 @@ private struct BatchUpdateSheet: View {
     }
 
     private func prepare() async {
+        var rateLimitError: GitHubRateLimitError?
         for status in statuses {
             guard !Task.isCancelled else { return }
             let name = status.candidate.location.manifest.name
+            if let rateLimitError {
+                skipped.append((name, rateLimitError.localizedDescription))
+                continue
+            }
             do {
                 let plan = try await store.plan(status)
-                if plan.requiresDecision {
-                    plan.staged.discard()
-                    skipped.append((name, "Has local changes. Review it on its own to choose what to keep."))
-                } else if plan.difference.isIdentical {
-                    plan.staged.discard()
-                    skipped.append((name, "Already matches the latest version."))
-                } else {
-                    plans.append(plan)
-                }
+                try Task.checkCancellation()
+                plans.append(plan)
             } catch {
+                guard !Task.isCancelled else { return }
                 skipped.append((name, error.localizedDescription))
-                if error is GitHubRateLimitError { break }
+                rateLimitError = error as? GitHubRateLimitError
             }
         }
-        phase = .ready
+        phase = plans.isEmpty ? .done : .ready
     }
 
     private func apply() async {
+        guard phase == .ready else { return }
         phase = .applying
         for plan in plans {
             do {
-                let outcome = try await model.library.applyUpdate(plan, decision: .update)
+                let outcome = try await model.library.applyUpdate(plan, decision: plan.decisionPreservingLocalChanges)
+                store.markUpdated(plan)
                 if case .skipped = outcome.lock, let note = outcome.lock.note {
                     results[plan.location.id] = "Updated. " + note
                 } else {
                     results[plan.location.id] = "Updated"
                 }
-                store.markUpdated(plan.location.id)
             } catch {
                 failures[plan.location.id] = error.localizedDescription
             }

@@ -1,12 +1,63 @@
 import AtlasCore
 import SwiftUI
 
-/// Shown on a skill whose copies differ: each distinct version, which is newest, and ways to settle
-/// on one — use it everywhere, or edit one to merge changes by hand and then use that.
+/// Lets people resolve a Health finding without leaving the report.
+struct VersionResolutionSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let skill: Skill
+    let model: LibraryModel
+    @State private var comparisonLocation: SkillLocation?
+
+    var body: some View {
+        let current = model.skills.first { $0.id == skill.id }
+        VStack(alignment: .leading, spacing: AtlasSpace.l) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(comparisonLocation == nil ? "Resolve Versions" : "Compare Versions")
+                    .atlasHeading()
+                    .accessibilityAddTraits(.isHeader)
+                Text(current?.displayName ?? skill.displayName)
+                    .foregroundStyle(AtlasColor.muted)
+            }
+            ScrollView {
+                if let current {
+                    if let comparisonLocation {
+                        SkillVersionsView(model: model, skill: current, location: comparisonLocation, showsHistory: false)
+                    } else {
+                        VersionResolver(skill: current, model: model) { comparisonLocation = $0 }
+                    }
+                } else {
+                    Text("This skill is no longer in the library.")
+                        .foregroundStyle(AtlasColor.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .id(comparisonLocation?.id)
+            .frame(maxHeight: .infinity)
+            AtlasDivider()
+            HStack {
+                if comparisonLocation != nil {
+                    Button("Back") { comparisonLocation = nil }
+                        .buttonStyle(AtlasButtonStyle())
+                }
+                Spacer()
+                Button("Done") { dismiss() }
+                    .buttonStyle(AtlasButtonStyle(prominent: true))
+                    .keyboardShortcut(.cancelAction)
+            }
+        }
+        .font(AtlasFont.body)
+        .foregroundStyle(AtlasColor.ink)
+        .padding(AtlasSpace.sheet)
+        .frame(width: 730, height: 560)
+        .background(AtlasColor.canvas)
+    }
+}
+
+/// Shows what to keep when copies differ, with a comparison and a way to make copies match.
 struct VersionResolver: View {
     let skill: Skill
     let model: LibraryModel
-    let compare: () -> Void
+    let compare: (SkillLocation) -> Void
     @State private var confirming: SkillVersionGroup?
     @State private var working = false
     @State private var result: String?
@@ -15,19 +66,17 @@ struct VersionResolver: View {
     private var groups: [SkillVersionGroup] { skill.versionGroups }
 
     var body: some View {
-        DetailGroup(title: "Resolve \(skill.versionCount) Versions") {
-            Text("Copies of this skill differ, so agents may behave differently depending on which one they load. Pick the version to keep and Atlas makes the other copies match. Each replaced copy is backed up first, so you can restore it from Versions.")
-                .font(AtlasFont.caption)
-                .foregroundStyle(AtlasColor.muted)
-                .fixedSize(horizontal: false, vertical: true)
-            ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
-                versionCard(group, newest: index == 0)
-            }
-            HStack(spacing: AtlasSpace.s) {
-                Button("Compare Versions", action: compare)
-                    .buttonStyle(AtlasButtonStyle())
-                    .help("See line by line where the copies differ")
-                if working { AtlasProgress("Updating copies…") }
+        let different = skill.hasDifferentPackages
+        let multipleCopies = skill.activeLocations.count > 1
+        let title = if different { "Resolve \(skill.versionCount) Versions" }
+                    else if multipleCopies { "Versions Match" }
+                    else { "One Copy" }
+        DetailGroup(title: title) {
+            if different {
+                versionChoices
+            } else if result == nil {
+                Text(multipleCopies ? "All copies have the same files." : "This skill has one copy in the library.")
+                    .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
             }
             if let result {
                 Label(result, systemImage: "checkmark.circle").font(AtlasFont.caption)
@@ -39,64 +88,73 @@ struct VersionResolver: View {
             }
         }
         .alert(confirmTitle, isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } })) {
-            Button("Replace \(replaceable(for: confirming).count) \(replaceable(for: confirming).count == 1 ? "Copy" : "Copies")") {
-                if let group = confirming { apply(group) }
+            if let group = confirming, !replaceable(for: group).isEmpty {
+                let count = replaceable(for: group).count
+                Button(count == 1 ? "Replace 1 Copy" : "Replace \(count) Copies") { apply(group) }
+                Button("Cancel", role: .cancel) {}
+            } else {
+                Button("Close", role: .cancel) {}
             }
-            .disabled(replaceable(for: confirming).isEmpty)
-            Button("Cancel", role: .cancel) {}
         } message: {
             Text(confirmMessage)
         }
     }
 
-    private func versionCard(_ group: SkillVersionGroup, newest: Bool) -> some View {
-        VStack(alignment: .leading, spacing: AtlasSpace.s) {
+    @ViewBuilder
+    private var versionChoices: some View {
+        let recommendation = skill.versionRecommendation
+        let unchecked = skill.activeLocations.filter { $0.fingerprint == nil }
+        Text(cleanupSummary(recommendation))
+            .font(AtlasFont.caption)
+            .foregroundStyle(AtlasColor.muted)
+            .fixedSize(horizontal: false, vertical: true)
+        if let recommendation {
+            versionCard(recommendation.version, recommendation: recommendation)
+        }
+        ForEach(groups.filter { $0.id != recommendation?.version.id }) { group in
+            versionCard(group, recommendation: recommendation)
+        }
+        if !unchecked.isEmpty {
+            Text("Keep copies Atlas couldn’t compare until you’ve reviewed their files.")
+                .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+            ForEach(unchecked) { location in
+                copyRow(location, preferred: false, keeper: nil)
+            }
+        }
+        HStack(spacing: AtlasSpace.s) {
+            if let location = recommendation?.version.representative ?? skill.activeLocations.first,
+               groups.count > 1 || skill.hasDifferentInstructions {
+                Button("Compare Versions") { compare(location) }
+                    .buttonStyle(AtlasButtonStyle())
+                    .help(location.fingerprint == nil ? "Compare versions of this skill" : "Compare SKILL.md and supporting files")
+            }
+            if working { AtlasProgress("Updating copies…") }
+        }
+    }
+
+    private func versionCard(_ group: SkillVersionGroup, recommendation: SkillVersionRecommendation?) -> some View {
+        let preferred = group.id == recommendation?.version.id
+        return VStack(alignment: .leading, spacing: AtlasSpace.s) {
             HStack(alignment: .firstTextBaseline, spacing: AtlasSpace.s) {
                 Text(title(for: group)).font(AtlasFont.rowTitle)
-                if newest {
-                    Text("Newest")
-                        .font(AtlasFont.caption)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(AtlasColor.fill, in: Capsule())
-                        .overlay(Capsule().strokeBorder(AtlasColor.border))
-                }
                 Spacer(minLength: 0)
-                Menu {
-                    Button("Use This Version Everywhere…") { confirming = group }
-                        .disabled(replaceable(for: group).isEmpty)
-                    Button("Edit This Version to Merge…") { model.edit(group.representative) }
-                        .help("Bring over the changes you want from the other versions, save, then use this version everywhere")
-                } label: {
-                    Text("Keep This")
-                }
-                .menuStyle(.button)
-                .buttonStyle(AtlasButtonStyle(prominent: newest))
-                .fixedSize()
-                .disabled(working)
+                Button("Keep This") { confirming = group }
+                    .buttonStyle(AtlasButtonStyle(prominent: preferred))
+                    .fixedSize()
+                    .disabled(working)
+            }
+            if preferred, let recommendation {
+                Label("Recommended to Keep", systemImage: "checkmark.circle.fill")
+                    .font(AtlasFont.label)
+                Text(reasonText(recommendation.reason))
+                    .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Text(detail(for: group))
                 .font(AtlasFont.caption)
                 .foregroundStyle(AtlasColor.muted)
             ForEach(group.locations) { location in
-                HStack(spacing: 6) {
-                    Text(InstructionView.shortPath(location))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .help(location.folder.path)
-                    if !location.agents.isEmpty {
-                        Text("· " + location.agents.map(\.name).joined(separator: ", "))
-                            .foregroundStyle(AtlasColor.muted)
-                            .lineLimit(1)
-                    }
-                    if let skip = Skill.matchSkip(location) {
-                        Image(systemName: "lock")
-                            .foregroundStyle(AtlasColor.muted)
-                            .help(skip.explanation)
-                            .accessibilityLabel(skip.explanation)
-                    }
-                }
-                .font(AtlasFont.caption)
+                copyRow(location, preferred: preferred, keeper: recommendation?.removableCopies[location.id])
             }
         }
         .padding(AtlasSpace.m)
@@ -105,9 +163,79 @@ struct VersionResolver: View {
         .overlay(RoundedRectangle(cornerRadius: AtlasRadius.tile, style: .continuous).strokeBorder(AtlasColor.border))
     }
 
+    private func copyRow(_ location: SkillLocation, preferred: Bool, keeper: SkillLocation?) -> some View {
+        let advice = copyAdvice(location, preferred: preferred, keeper: keeper)
+        let agents = location.agents.map(\.name).joined(separator: ", ")
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: AtlasSpace.s) {
+                Text(InstructionView.shortPath(location))
+                    .lineLimit(1).truncationMode(.middle)
+                    .help(location.folder.path)
+                Spacer(minLength: 0)
+                Text(advice.title)
+                    .font(AtlasFont.label)
+                    .fixedSize()
+                    .help(advice.detail)
+                    .accessibilityHint(advice.detail)
+            }
+            if !agents.isEmpty {
+                Text(agents).foregroundStyle(AtlasColor.muted).lineLimit(1).help(agents)
+            }
+        }
+        .font(AtlasFont.caption)
+    }
+
+    private func copyAdvice(_ location: SkillLocation, preferred: Bool, keeper: SkillLocation?) -> (title: String, detail: String) {
+        if let keeper {
+            return ("Can Remove", "\(InstructionView.shortPath(keeper)) has the same files and is available to the same agents.")
+        }
+        if let skip = Skill.matchSkip(location) {
+            let title: String = switch skip {
+            case .iCloud: "Keep iCloud Copy"
+            case .managed: "Keep Managed Copy"
+            case .link: "Keep Link"
+            case .unreadable: "Keep Unchecked Copy"
+            case .unrestorable: "Review Files First"
+            }
+            return (title, skip.explanation)
+        }
+        if location.hasLocalModifications {
+            return ("Keep Local Edits", "Compare this copy and merge edits you want to preserve.")
+        }
+        if location.scope == .project {
+            return ("Keep Project Copy", "Keep this installation for the agents working in its project.")
+        }
+        if preferred { return ("Keep Copy", "Keep this installation of the recommended version.") }
+        return ("Compare First", "Review this copy’s files and check whether its agents have another copy before removing it.")
+    }
+
+    private func cleanupSummary(_ recommendation: SkillVersionRecommendation?) -> String {
+        guard let recommendation else { return "Atlas couldn’t read enough files to recommend a version." }
+        if recommendation.hasCompetingLocalEdits {
+            return "More than one version has local edits. Compare and merge the edits you want to keep."
+        }
+        if recommendation.removableCopies.isEmpty {
+            return "Keep these copies until you’ve reviewed the differences and checked which agents need them."
+        }
+        return "Copies marked Can Remove have an identical copy available to the same agents. Compare the other versions before removing them."
+    }
+
+    private func reasonText(_ reason: SkillVersionRecommendation.Reason) -> String {
+        switch reason {
+        case .localEdits: "This version contains local edits worth preserving."
+        case .agentCoverage: "More agents can find this version than any other."
+        case .recentChanges: "Its SKILL.md was edited most recently among versions available to the same number of agents."
+        case .comparableCopy: "Start with this version when comparing copies."
+        }
+    }
+
     private func title(for group: SkillVersionGroup) -> String {
-        if let version = group.manifestVersion, !version.isEmpty { return "Version \(version)" }
-        return "Version " + String(group.fingerprint.suffix(7))
+        let fingerprint = group.fingerprint.suffix(7)
+        guard let version = group.manifestVersion, !version.isEmpty else { return "Version \(fingerprint)" }
+        if groups.contains(where: { $0.id != group.id && $0.manifestVersion == version }) {
+            return "Version \(version) · \(fingerprint)"
+        }
+        return "Version \(version)"
     }
 
     private func detail(for group: SkillVersionGroup) -> String {
@@ -126,7 +254,9 @@ struct VersionResolver: View {
     }
 
     private var confirmTitle: String {
-        confirming.map { "Use \(title(for: $0)) Everywhere?" } ?? ""
+        guard let group = confirming else { return "" }
+        if replaceable(for: group).isEmpty { return "These Copies Are Protected" }
+        return "Use \(title(for: group)) Everywhere?"
     }
 
     private var confirmMessage: String {

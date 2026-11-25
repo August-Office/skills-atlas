@@ -50,6 +50,8 @@ public struct UpdatePlan: Sendable {
     public var location: SkillLocation { status.candidate.location }
     /// True when applying needs `.overwriteLocalChanges` or `.keepBoth`.
     public var requiresDecision: Bool { localModifications != .unmodified }
+    /// Keep a permanent backup whenever the current copy may contain local changes.
+    public var decisionPreservingLocalChanges: UpdateDecision { requiresDecision ? .keepBoth : .update }
 }
 
 public enum UpdateDecision: Sendable {
@@ -83,7 +85,11 @@ public struct UpdateChecker: Sendable {
         _ candidates: [UpdateCandidate],
         didCheck: @Sendable ([UpdateStatus]) async -> Void = { _ in }
     ) async -> [UpdateStatus] {
-        let groups = Dictionary(grouping: candidates) { "\($0.reference.owner)/\($0.reference.repo)@\($0.reference.ref ?? "")".lowercased() }
+        let groups = Dictionary(grouping: candidates) { candidate in
+            let reference = candidate.reference
+            let repository = "\(reference.owner)/\(reference.repo)".lowercased()
+            return "\(repository)@\(reference.ref ?? "")"
+        }
         var results: [String: UpdateStatus] = [:]
         var stop: String?
         for key in groups.keys.sorted() {
@@ -130,11 +136,15 @@ public struct UpdateChecker: Sendable {
                             remotePath: path, remoteTree: remote, localModifications: local)
     }
 
-    static func localModifications(_ candidate: UpdateCandidate) -> LocalModificationState {
-        if let installed = candidate.installedFingerprint, let current = candidate.location.fingerprint {
+    static func localModifications(_ candidate: UpdateCandidate, fingerprint: String? = nil) -> LocalModificationState {
+        if let installed = candidate.installedFingerprint, let current = fingerprint ?? candidate.location.fingerprint {
             return installed == current ? .unmodified : .modified
         }
         if let recorded = candidate.recordedTree, let local = try? GitHash.tree(of: candidate.location.folder) {
+            return recorded == local ? .unmodified : .modified
+        }
+        if let recorded = candidate.lockEntry?.computedHash, !recorded.isEmpty,
+           let local = try? SkillsCLILock.computedHash(of: candidate.location.folder) {
             return recorded == local ? .unmodified : .modified
         }
         return .unknown
@@ -152,11 +162,10 @@ public struct UpdateChecker: Sendable {
         let staged = try await GitHubSource.stage(target, client: client)
         let inventory = try PackageScanner.inventory(of: candidate.location.folder)
         guard let fingerprint = inventory.fingerprint else { throw AtlasError("Atlas can’t fingerprint the current copy.") }
+        try inventory.validateReplacementTarget()
         let difference = try PackageComparison.compare(old: candidate.location.folder, new: staged.folder)
-        var local = Self.localModifications(candidate)
-        if local == .unmodified, let installed = candidate.installedFingerprint, installed != fingerprint { local = .modified }
         return UpdatePlan(status: status, staged: staged, difference: difference, localFingerprint: fingerprint,
-                          localModifications: local)
+                          localModifications: Self.localModifications(candidate, fingerprint: fingerprint))
     }
 }
 
@@ -215,6 +224,7 @@ extension Library {
         guard inventory.fingerprint == plan.localFingerprint else {
             throw AtlasError("This copy changed after you reviewed the update. Check for updates again.")
         }
+        try inventory.validateReplacementTarget()
         var history = try loadHistory()
         let key = target.appending(path: "SKILL.md").path
         let previous = history.locations[key]
@@ -230,7 +240,8 @@ extension Library {
         let now = Date()
         let installation = Installation(
             date: installed?.date ?? now, source: plan.staged.origin, fingerprint: plan.staged.fingerprint,
-            provenance: plan.staged.provenance, updated: now, restoredFrom: nil
+            provenance: plan.staged.provenance, updated: now, restoredFrom: nil,
+            installer: installed.map(InstallReceipt.init)?.originalInstaller
         )
         try replacePackage(at: target, with: plan.staged.folder, expectedNew: plan.staged.fingerprint,
                            expectedOld: plan.localFingerprint, installation: installation,

@@ -87,6 +87,34 @@ struct PackageComparisonTests {
     }
 }
 
+struct MatchCopiesTests {
+    @Test func keepsEveryBackupFromTheSameMatch() async throws {
+        let home = try TestHome()
+        defer { home.cleanUp() }
+        let sourceFolder = try home.makeSkill(at: ".cursor/skills/pdf", name: "pdf", body: "Keep this version")
+        _ = try home.makeSkill(at: ".claude/skills/pdf", name: "pdf", body: "Claude version")
+        let sharedFolder = try home.makeSkill(at: ".agents/skills/pdf", name: "pdf", body: "Shared version")
+        let lockHash = String(repeating: "a", count: 40)
+        try home.writeSkillLock(["pdf": ["source": "octo/skills", "sourceType": "github", "skillFolderHash": lockHash]])
+        let skill = try #require(await home.library.scan().skills.first { $0.manifest.name == "pdf" })
+        let source = try #require(skill.locations.first { $0.folder.path == sourceFolder.path })
+        let policy = BackupPolicy(maxVersionsPerSkill: 1, maxTotalBytes: .max)
+        let report = try await home.library.matchCopies(of: skill, to: source, policy: policy)
+
+        #expect(report.failed.isEmpty)
+        #expect(report.replaced.count == 2)
+        let backups = await home.library.versionHistory(for: source)
+        #expect(Set(backups.map(\.originalPath)) == Set(report.replaced.map { $0.folder.path }))
+        let sharedBackup = try #require(backups.first { $0.originalPath == sharedFolder.path })
+        #expect(sharedBackup.lock?.skillFolderHash == lockHash)
+        let updated = await home.library.scan()
+        let matchedSharedCopy = try #require(updated.skills.flatMap(\.locations).first { $0.folder.path == sharedFolder.path })
+        try await home.library.rollback(location: matchedSharedCopy, to: sharedBackup)
+        let lockEntry = try #require(await home.library.skillsCLIEntries().first { $0.name == "pdf" })
+        #expect(lockEntry.skillFolderHash == lockHash)
+    }
+}
+
 /// Installs a skill from a fake GitHub repository, then exercises updates, backups and rollback.
 struct UpdateTests {
     let github = FakeGitHub([
@@ -137,15 +165,18 @@ struct UpdateTests {
         #expect(plan.difference.added.map(\.path) == ["extra.md"])
         #expect(plan.difference.modified.first?.hunks.first?.lines.contains { $0.kind == .added && $0.text == "Version two" } == true)
 
-        let outcome = try await home.library.applyUpdate(plan, decision: .update)
+        let outcome = try await home.library.applyUpdate(plan, decision: plan.decisionPreservingLocalChanges)
         let updated = try await location()
         #expect(try String(contentsOf: updated.file, encoding: .utf8).contains("Version two"))
         #expect(updated.installedAt == original.installedAt)
         #expect(!updated.hasLocalModifications)
+        #expect(await home.library.installationDetails(for: [updated])[updated.id]?.attribution == .atlas)
         let receipt = try #require(await home.library.receipt(for: updated))
         #expect(receipt.provenance?.tree == status.remoteTree)
         #expect(receipt.updatedAt != nil)
         #expect(outcome.backup.fingerprint == original.fingerprint)
+        #expect(outcome.backup.reason == .update)
+        #expect(!outcome.backup.pinned)
         #expect(try String(contentsOf: outcome.backup.packageFolder.appending(path: "SKILL.md"), encoding: .utf8).contains("Version one"))
         #expect(try await self.status(client).state == .upToDate)
         // No staging folders are left next to the skill.
@@ -167,11 +198,53 @@ struct UpdateTests {
         await #expect(throws: AtlasError.self) { try await home.library.applyUpdate(plan, decision: .update) }
         #expect(try String(contentsOf: original.file, encoding: .utf8).contains("My local edit"))
 
-        let outcome = try await home.library.applyUpdate(plan, decision: .keepBoth)
+        let outcome = try await home.library.applyUpdate(plan, decision: plan.decisionPreservingLocalChanges)
         #expect(outcome.backup.pinned)
         #expect(outcome.backup.reason == .keepBoth)
         #expect(try String(contentsOf: outcome.backup.packageFolder.appending(path: "SKILL.md"), encoding: .utf8).contains("My local edit"))
         #expect(try String(contentsOf: original.file, encoding: .utf8).contains("Version two"))
+    }
+
+    @Test func updatePreparationUsesEditsOnDiskAfterTheCheck() async throws {
+        defer { home.cleanUp() }
+        let (original, client) = try await installed()
+        let installedText = try String(contentsOf: original.file, encoding: .utf8)
+        github.set("skills/pdf/SKILL.md", skillText("pdf", body: "Version two"))
+        let cleanStatus = try await status(client)
+
+        try home.write(skillText("pdf", body: "My local edit"), to: original.file)
+        let editedPlan = try await UpdateChecker(client: client).plan(cleanStatus)
+        #expect(editedPlan.localModifications == .modified)
+
+        let editedStatus = try await status(client)
+        try home.write(installedText, to: original.file)
+        let cleanPlan = try await UpdateChecker(client: client).plan(editedStatus)
+        #expect(cleanPlan.localModifications == .unmodified)
+    }
+
+    @Test func checksCaseDistinctRefsSeparately() async throws {
+        defer { home.cleanUp() }
+        let upper = FakeGitHub(["skills/pdf/SKILL.md": skillText("pdf", body: "Published version")])
+        let lower = FakeGitHub(["skills/pdf/SKILL.md": skillText("pdf", body: "Development version")])
+        let (upperClient, _) = upper.client()
+        let (lowerClient, _) = lower.client()
+        let upperReference = try #require(GitHubReference("https://github.com/octo/skills/tree/Release/skills/pdf"))
+        let lowerReference = try #require(GitHubReference("https://github.com/octo/skills/tree/release/skills/pdf"))
+        let upperPackage = try await GitHubSource.stage(upperReference, client: upperClient)
+        let lowerPackage = try await GitHubSource.stage(lowerReference, client: lowerClient)
+        _ = try await home.library.install(upperPackage, agent: .claude, project: nil)
+        _ = try await home.library.install(lowerPackage, agent: .codex, project: nil)
+        lower.set("skills/pdf/SKILL.md", skillText("pdf", body: "New development version"))
+        let transport = StubTransport { request in
+            if request.url?.lastPathComponent == "Release" { return upper.reply(request) }
+            return lower.reply(request)
+        }
+        let candidates = await home.library.updateCandidates(in: home.library.scan().skills)
+        let results = await UpdateChecker(client: GitHubClient(transport: transport)).check(candidates)
+
+        #expect(results.first { $0.candidate.reference.ref == "Release" }?.state == .upToDate)
+        #expect(results.first { $0.candidate.reference.ref == "release" }?.state == .updateAvailable)
+        #expect(transport.apiRequests.count == 2)
     }
 
     @Test func failedUpdatesLeaveTheOriginalIntact() async throws {
@@ -196,6 +269,25 @@ struct UpdateTests {
         #expect(try String(contentsOf: current.file, encoding: .utf8).contains("Version one"))
         let siblings = try FileManager.default.contentsOfDirectory(atPath: current.folder.deletingLastPathComponent().path)
         #expect(siblings == ["pdf"])
+    }
+
+    @Test func updateAndRestoreLeaveGitCheckoutsIntact() async throws {
+        defer { home.cleanUp() }
+        let (original, client) = try await installed()
+        let saved = try await home.library.backUp(original)
+        github.set("skills/pdf/SKILL.md", skillText("pdf", body: "Version two"))
+        let plan = try await UpdateChecker(client: client).plan(try await status(client))
+
+        // Package fingerprints intentionally exclude Git metadata. It can appear after review.
+        let gitHead = original.folder.appending(path: ".git/HEAD")
+        try home.write("ref: refs/heads/main", to: gitHead)
+        await #expect(throws: AtlasError.self) { try await home.library.applyUpdate(plan, decision: .update) }
+        #expect(FileManager.default.fileExists(atPath: gitHead.path))
+
+        try home.write(skillText("pdf", body: "A checkout with changes"), to: original.file)
+        try home.write("ref: refs/heads/main", to: gitHead)
+        await #expect(throws: AtlasError.self) { try await home.library.rollback(location: try await location(), to: saved) }
+        #expect(FileManager.default.fileExists(atPath: gitHead.path))
     }
 
     @Test func rollsBackAndCanUndoTheRollback() async throws {

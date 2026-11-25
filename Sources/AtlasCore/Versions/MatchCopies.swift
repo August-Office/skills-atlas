@@ -18,6 +18,7 @@ public enum CopyMatchSkip: Sendable {
     case link
     case iCloud
     case unreadable
+    case unrestorable
 
     public var explanation: String {
         switch self {
@@ -25,6 +26,7 @@ public enum CopyMatchSkip: Sendable {
         case .link: "This copy is a link. Atlas changes the original folder instead."
         case .iCloud: "iCloud Drive manages this copy."
         case .unreadable: "Atlas couldn’t fingerprint this copy."
+        case .unrestorable: "This copy contains Git metadata or files Atlas can’t restore."
         }
     }
 }
@@ -57,6 +59,7 @@ extension Skill {
         if location.linked { return .link }
         if location.isICloudManaged || location.isICloudCopy { return .iCloud }
         if location.fingerprint == nil { return .unreadable }
+        if location.hasUncomparedContents { return .unrestorable }
         return nil
     }
 }
@@ -70,29 +73,35 @@ extension Library {
             throw AtlasError("The chosen copy changed after Atlas scanned it. Refresh the library and try again.")
         }
         var report = CopyMatchReport()
+        var backupIDs = Set<String>()
         let targets = skill.activeLocations.filter { location in
             location.fingerprint != expected && location.resolvedFolder.standardizedFileURL != source.resolvedFolder.standardizedFileURL
                 && Skill.matchSkip(location) == nil
         }
         for target in targets {
             do {
-                try replace(target, with: source, fingerprint: expected, policy: policy)
+                let backup = try replace(target, with: source, fingerprint: expected)
+                backupIDs.insert(backup.id)
                 report.replaced.append(target)
             } catch {
                 report.failed.append((target, error.localizedDescription))
             }
         }
+        if !backupIDs.isEmpty { backups.prune(policy, keeping: backupIDs) }
         return report
     }
 
-    private func replace(_ location: SkillLocation, with source: SkillLocation, fingerprint: String, policy: BackupPolicy) throws {
+    private func replace(_ location: SkillLocation, with source: SkillLocation, fingerprint: String) throws -> BackupVersion {
         let folder = try replaceableFolder(location)
-        guard let current = try PackageScanner.inventory(of: folder).fingerprint, current == location.fingerprint else {
+        let inventory = try PackageScanner.inventory(of: folder)
+        guard let current = inventory.fingerprint, current == location.fingerprint else {
             throw AtlasError("This copy changed after Atlas scanned it. Refresh the library and try again.")
         }
+        try inventory.validateReplacementTarget()
+        let previousReceipt = receipt(for: location)
         let backup = try backups.save(folder, name: location.manifest.name, fingerprint: current, reason: .overwrite,
-                                      pinned: location.hasLocalModifications, receipt: receipt(for: location),
-                                      version: location.manifest.version)
+                                      pinned: location.hasLocalModifications, receipt: previousReceipt,
+                                      version: location.manifest.version, lock: cliLockSnapshot(for: folder))
         var history = try loadHistory()
         let key = folder.appending(path: "SKILL.md").path
         let previous = history.locations[key]
@@ -103,10 +112,11 @@ extension Library {
             fingerprint: fingerprint,
             provenance: nil,
             updated: now,
-            restoredFrom: nil
+            restoredFrom: nil,
+            installer: previousReceipt?.originalInstaller
         )
         try replacePackage(at: folder, with: source.resolvedFolder, expectedNew: fingerprint, expectedOld: current,
                            installation: installation, firstSeen: previous?.firstSeen ?? now, history: &history)
-        backups.prune(policy, keeping: [backup.id])
+        return backup
     }
 }

@@ -116,12 +116,18 @@ struct SkillsCLILockSyncTests {
 
     /// Installs `pdf` from the fake repository, then writes a lock in the CLI's format with unknown
     /// fields and a second skill that Atlas must not touch. `lock` can change the text first.
-    func setUp(project: Bool = false, lock: ((String) -> String)? = nil) async throws -> Fixture {
+    func setUp(project: Bool = false, installedByAtlas: Bool = true, lock: ((String) -> String)? = nil) async throws -> Fixture {
         let (client, _) = github.client()
         let staged = try await GitHubSource.stage(GitHubReference("https://github.com/octo/skills/tree/main/skills/pdf")!, client: client)
         let projectURL = project ? home.home.appending(path: "project") : nil
         if let projectURL { try FileManager.default.createDirectory(at: projectURL, withIntermediateDirectories: true) }
-        _ = try await home.library.install(staged, agent: .codex, project: projectURL)
+        if installedByAtlas {
+            _ = try await home.library.install(staged, agent: .codex, project: projectURL)
+        } else {
+            let destination = await home.library.destination(for: staged.manifest.name, agent: .codex, project: projectURL)
+            try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: staged.folder, to: destination)
+        }
         let skills = await home.library.scan(project: projectURL).skills
         let folder = try #require(skills.first?.locations.first).folder
         let tree = try #require(try GitHash.tree(of: folder))
@@ -250,6 +256,14 @@ struct SkillsCLILockSyncTests {
         #expect(after.state == .upToDate)
     }
 
+    @Test func reportsTheSkillsCLIAsInstallerAfterAtlasUpdatesItsCopy() async throws {
+        defer { home.cleanUp() }
+        let fixture = try await setUp(installedByAtlas: false)
+        _ = try await home.library.applyUpdate(try await plan(fixture), decision: .update)
+        let copy = try await location(fixture)
+        #expect(await home.library.installationDetails(for: [copy])[copy.id]?.attribution == .skillsCLI)
+    }
+
     @Test func rollbackAndItsUndoPutTheGlobalEntryBack() async throws {
         defer { home.cleanUp() }
         let fixture = try await setUp()
@@ -321,6 +335,19 @@ struct SkillsCLILockSyncTests {
         let rolledBack = try await home.library.rollbackReportingLock(location: try await location(fixture), to: outcome.backup)
         #expect(rolledBack.lock == .updated(lock: lockPath))
         #expect(try read(fixture.lock) == fixture.original)
+    }
+
+    @Test func projectCLIHashDistinguishesCleanAndEditedCopies() async throws {
+        defer { home.cleanUp() }
+        let fixture = try await setUp(project: true, installedByAtlas: false)
+        let clean = try await plan(fixture)
+        #expect(clean.status.localModifications == .unmodified)
+        #expect(clean.localModifications == .unmodified)
+
+        try home.write("Local notes", to: fixture.folder.appending(path: "notes.md"))
+        let edited = try await UpdateChecker(client: fixture.client).plan(clean.status)
+        #expect(edited.localModifications == .modified)
+        #expect(edited.decisionPreservingLocalChanges == .keepBoth)
     }
 
     @Test func leavesLocksWithUnknownVersionsAlone() async throws {

@@ -1,6 +1,22 @@
 import Darwin
 import Foundation
 
+extension PackageInventory {
+    var hasUnrestorableContents: Bool {
+        excluded.contains { $0.name == ".git" } || !blockingEntries.isEmpty
+    }
+
+    func validateReplacementTarget() throws {
+        if hasUnrestorableContents {
+            throw AtlasError("This copy contains Git metadata or files Atlas can’t restore. The folder was left in place.")
+        }
+    }
+}
+
+enum RecordedSkillInstaller: String, Codable, Sendable {
+    case atlas, iCloud
+}
+
 /// An Atlas install receipt, as recorded in `catalog.json`.
 public struct InstallReceipt: Hashable, Sendable, Codable {
     public let installedAt: Date
@@ -11,6 +27,13 @@ public struct InstallReceipt: Hashable, Sendable, Codable {
     public let updatedAt: Date?
     /// The backup this package was restored from, after a rollback.
     public let restoredFrom: String?
+    let installer: RecordedSkillInstaller?
+
+    var originalInstaller: RecordedSkillInstaller? {
+        if let installer { return installer }
+        if source == "iCloud Drive" { return .iCloud }
+        return updatedAt == nil ? .atlas : nil
+    }
 
     init(_ installation: Library.Installation) {
         installedAt = installation.date
@@ -19,6 +42,7 @@ public struct InstallReceipt: Hashable, Sendable, Codable {
         provenance = installation.provenance
         updatedAt = installation.updated
         restoredFrom = installation.restoredFrom
+        installer = installation.installer
     }
 }
 
@@ -234,6 +258,7 @@ extension Library {
             guard let fingerprint = inventory.fingerprint else { throw AtlasError("Atlas can’t fingerprint the current copy.") }
             oldFingerprint = fingerprint
             if fingerprint == version.fingerprint { return RollbackOutcome(backup: nil, lock: .notTracked) }
+            try inventory.validateReplacementTarget()
             current = try backups.save(folder, name: location.manifest.name, fingerprint: fingerprint, reason: .rollback,
                                        pinned: false, receipt: receipt(for: location), version: location.manifest.version,
                                        lock: cliLockSnapshot(for: folder))
@@ -244,7 +269,7 @@ extension Library {
             date: version.receipt?.installedAt ?? installed?.date ?? now,
             source: version.receipt?.source ?? installed?.source ?? version.originalPath,
             fingerprint: version.fingerprint, provenance: version.receipt?.provenance,
-            updated: now, restoredFrom: version.id
+            updated: now, restoredFrom: version.id, installer: version.receipt?.originalInstaller
         )
         try replacePackage(at: target, with: version.packageFolder, expectedNew: version.fingerprint,
                            expectedOld: oldFingerprint, installation: restored, firstSeen: previous?.firstSeen ?? now,
@@ -308,7 +333,8 @@ extension Library {
         }
         if let expectedOld {
             // `staging` now holds what was at `target`. Make sure it's what Atlas backed up.
-            guard (try? PackageScanner.inventory(of: staging).fingerprint) == expectedOld else {
+            guard let replaced = try? PackageScanner.inventory(of: staging),
+                  replaced.fingerprint == expectedOld, !replaced.hasUnrestorableContents else {
                 if renamex_np(staging.path, target.path, UInt32(RENAME_SWAP)) != 0 {
                     cleanUp = false
                     restoreHistory()
