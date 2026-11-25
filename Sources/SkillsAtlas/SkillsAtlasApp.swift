@@ -106,7 +106,12 @@ final class LibraryModel {
     var installedSkillID: String?
     var creatingSkill = false
     var planRequest: PlanRequest?
+    #if DEBUG
+    /// Debug builds open the cache review at launch with `--review-plugin-cache`.
     var reviewingPluginCache = CommandLine.arguments.contains("--review-plugin-cache")
+    #else
+    var reviewingPluginCache = false
+    #endif
     var showingCollections = false
     var showingMatrix = false
     var portabilitySheet: PortabilitySheet?
