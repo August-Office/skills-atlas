@@ -141,7 +141,7 @@ struct ActivityView: View {
                 }
                 .frame(height: 160)
                 .accessibilityLabel("Skill uses per day")
-                Toggle("Include possible uses", isOn: $showInferred).toggleStyle(.checkbox)
+                Toggle("Include Possible Uses", isOn: $showInferred).toggleStyle(.checkbox)
                     .font(AtlasFont.caption)
             }
         }

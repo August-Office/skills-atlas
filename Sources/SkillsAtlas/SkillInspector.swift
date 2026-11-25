@@ -163,7 +163,7 @@ struct SkillInspector: View {
                         }
                         Text("·").accessibilityHidden(true)
                     }
-                    Text(skill.isCacheOnly ? "Plugin cache" : "\(skill.locations.count) \(skill.locations.count == 1 ? "copy" : "copies") on this Mac")
+                    Text(skill.isCacheOnly ? "Plugin Cache" : "\(skill.locations.count) \(skill.locations.count == 1 ? "copy" : "copies") on this Mac")
                 }
                 .font(AtlasFont.caption)
                 .foregroundStyle(AtlasColor.muted)
@@ -245,7 +245,7 @@ struct SkillInspector: View {
         .overlay(shape.strokeBorder(AtlasColor.border).allowsHitTesting(false))
         .animation(reduceMotion ? AtlasMotion.reducedSelection : AtlasMotion.selection, value: tab)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Skill details")
+        .accessibilityLabel("Skill Details")
     }
 
     private var tabIndicator: some View {
@@ -325,7 +325,7 @@ struct SkillInspector: View {
             }
 
             if !skill.manifest.metadata.isEmpty {
-                DisclosureGroup("Details from the skill file") {
+                DisclosureGroup("Details from the Skill File") {
                     ForEach(skill.manifest.metadata.keys.sorted(), id: \.self) { key in
                         let value = skill.manifest.metadata[key] ?? ""
                         LabeledContent(key == "model" ? "Declared model" : key.replacingOccurrences(of: "-", with: " ").capitalized) {
@@ -470,12 +470,12 @@ private struct LocationRow: View {
                         Button("Move to Trash…", role: .destructive, action: trash)
                     }
                 } label: {
-                    Label("Location actions", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                    Label("Location Actions", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
             }
-            DisclosureGroup("Folder details") {
+            DisclosureGroup("Folder Details") {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(primaryPath)
                         .font(AtlasFont.mono)
@@ -621,7 +621,7 @@ struct InstructionView: View {
                     if instructions.body.isEmpty { emptyBody } else { MarkdownDocument(source: instructions.body) }
                 case .source:
                     if !instructions.frontmatter.isEmpty {
-                        DisclosureGroup("Skill file header") {
+                        DisclosureGroup("Skill File Header") {
                             documentText(instructions.frontmatter).padding(.top, AtlasSpace.s)
                         }
                         .help("The YAML header between the --- lines. Agents read the name and description here to decide when to use the skill.")

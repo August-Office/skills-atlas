@@ -192,7 +192,7 @@ struct AvailabilityMatrixView: View {
     private func legend(_ catalog: ProjectCatalog) -> some View {
         HStack(spacing: 16) {
             Label("Differs from the most common version", systemImage: "notequal")
-            Label("Edited since install", systemImage: "pencil")
+            Label("Edited Since Install", systemImage: "pencil")
             if catalog.projects.isEmpty {
                 Label("Add projects in the sidebar to compare them", systemImage: "folder.badge.plus")
             }

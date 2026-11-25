@@ -459,7 +459,7 @@ struct LibraryView: View {
                 Spacer()
                 if !model.issues.isEmpty {
                     Button { showIssues.toggle() } label: {
-                        Label("Scan issues", systemImage: "exclamationmark.triangle")
+                        Label("Scan Issues", systemImage: "exclamationmark.triangle")
                             .labelStyle(.iconOnly)
                     }
                     .buttonStyle(.borderless)

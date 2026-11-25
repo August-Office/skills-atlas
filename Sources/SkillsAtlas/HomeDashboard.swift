@@ -30,7 +30,7 @@ struct HomeDashboard: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: AtlasSpace.xl) {
-                Text("Your skill library")
+                Text("Your Skill Library")
                     .atlasTitle()
                     .accessibilityAddTraits(.isHeader)
 
@@ -39,7 +39,7 @@ struct HomeDashboard: View {
                         .controlSize(.small)
                 } else if skills.isEmpty {
                     ContentUnavailableView {
-                        Label("Find your first skill", systemImage: "square.grid.2x2")
+                        Label("Find Your First Skill", systemImage: "square.grid.2x2")
                     } description: {
                         Text("Skills give your coding agents instructions for specific tasks. Browse the directory or install a skill you already have.")
                     } actions: {
@@ -52,7 +52,7 @@ struct HomeDashboard: View {
                 } else {
                     librarySummary
                     recents
-                    DisclosureGroup("Skill activity", isExpanded: $showActivity) {
+                    DisclosureGroup("Skill Activity", isExpanded: $showActivity) {
                         usage.padding(.top, AtlasSpace.m)
                     }
                     .font(AtlasFont.label)

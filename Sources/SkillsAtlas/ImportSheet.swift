@@ -274,7 +274,7 @@ struct ImportSheet: View {
                         .help("These agents also look for skills in this folder.")
                 }
                 if let path = destinations[agent]?.path {
-                    DisclosureGroup("Install folder") {
+                    DisclosureGroup("Install Folder") {
                         Text((path as NSString).abbreviatingWithTildeInPath)
                             .font(AtlasFont.mono)
                             .copyable(path)
@@ -293,7 +293,7 @@ struct ImportSheet: View {
                 if installed.contains(agent) {
                     Label("Installed", systemImage: "checkmark.circle")
                 } else if exists(agent) {
-                    Label("Already here", systemImage: "checkmark.circle")
+                    Label("Already Here", systemImage: "checkmark.circle")
                         .help("A skill with this name is already in this folder. Atlas won’t overwrite it.")
                 }
             }

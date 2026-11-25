@@ -18,11 +18,11 @@ enum LibraryFilter: Hashable {
         case .activity: "Activity"
         case .updates: "Updates"
         case .health: "Health"
-        case .all: "All skills"
+        case .all: "All Skills"
         case .favourites: "Favourites"
-        case .recent: "Recently added"
-        case .variants: "Multiple versions"
-        case .cache: "Plugin cache"
+        case .recent: "Recently Added"
+        case .variants: "Multiple Versions"
+        case .cache: "Plugin Cache"
         case .agent(let agent): agent.name
         case .project: "Project"
         }
