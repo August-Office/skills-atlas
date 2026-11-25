@@ -35,7 +35,8 @@ extension LibraryView {
             sidebarHeading("Library").padding(.top, 6)
             ForEach(Self.mainFilters, id: \.self) { filterRow($0) }
 
-            sectionHeading("Library Tools", isExpanded: $showLibraryTools)
+            sectionHeading("Library Tools", isExpanded: $showLibraryTools,
+                           count: model.healthAttentionCount, countTint: AtlasColor.warning)
             if showLibraryTools {
                 ForEach(Self.toolFilters, id: \.self) { filterRow($0) }
             }
@@ -149,7 +150,8 @@ extension LibraryView {
 
     /// A collapsible section heading: the whole line toggles, and a chevron shows the state. When
     /// collapsed it shows how many rows it hides, so a closed section still says what's inside.
-    private func sectionHeading(_ title: String, isExpanded: Binding<Bool>, count: Int? = nil) -> some View {
+    private func sectionHeading(_ title: String, isExpanded: Binding<Bool>, count: Int? = nil,
+                                countTint: Color? = nil) -> some View {
         Button {
             withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { isExpanded.wrappedValue.toggle() }
         } label: {
@@ -160,6 +162,7 @@ extension LibraryView {
                     Text(count, format: .number)
                         .font(AtlasFont.metadata)
                         .monospacedDigit()
+                        .foregroundStyle(countTint ?? AtlasColor.muted)
                         .transition(.opacity)
                 }
                 Image(systemName: "chevron.right")
@@ -199,7 +202,10 @@ extension LibraryView {
 
     /// The row's second line: the agent's state, then who makes it.
     private func agentSubtitle(_ agent: Agent) -> String? {
-        [model.agentState(agent)?.title, agent.maker].compactMap { $0 }.joined(separator: " · ")
+        // An agent found on this Mac reads its skills whether or not it has a folder of its own, so
+        // only an agent that wasn't found earns a state label.
+        let state = model.agentState(agent).flatMap { [.configured, .installed].contains($0) ? nil : $0.title }
+        return [state, agent.maker].compactMap { $0 }.joined(separator: " · ")
     }
 
     private func sidebarCount(for filter: LibraryFilter) -> Int? {
