@@ -2,6 +2,17 @@ import AppKit
 import CoreText
 import SwiftUI
 
+/// Resources outside an app bundle, for `swift run` and tests. Release builds read only from
+/// `Bundle.main`, so SwiftPM's `Bundle.module` accessor, which embeds the absolute build folder
+/// path, isn't referenced and the path doesn't ship in the binary.
+var devResources: Bundle {
+    #if DEBUG
+    Bundle.module
+    #else
+    Bundle.main
+    #endif
+}
+
 enum AtlasFont {
     static let body = sans(13)
     static let detail = sans(14)
@@ -28,7 +39,7 @@ enum AtlasFont {
 
     private static let registered: Void = {
         let folder = Bundle.main.url(forResource: "Fonts", withExtension: nil)
-            ?? Bundle.module.url(forResource: "Fonts", withExtension: nil)
+            ?? devResources.url(forResource: "Fonts", withExtension: nil)
         let files = ["Geist-Regular", "Geist-Medium", "Geist-SemiBold", "GeistMono-Regular"]
         for name in files {
             if let url = folder?.appending(path: "\(name).otf") {

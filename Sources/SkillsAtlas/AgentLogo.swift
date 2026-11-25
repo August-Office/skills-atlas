@@ -41,7 +41,7 @@ struct AgentLogo: View {
 
     private static let images: [String: NSImage] = {
         guard let directory = Bundle.main.url(forResource: "AgentLogos", withExtension: nil)
-            ?? Bundle.module.url(forResource: "AgentLogos", withExtension: nil),
+            ?? devResources.url(forResource: "AgentLogos", withExtension: nil),
               let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         else { return [:] }
 
