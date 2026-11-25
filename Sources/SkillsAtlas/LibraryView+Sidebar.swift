@@ -117,7 +117,7 @@ extension LibraryView {
                 title: status.project.name,
                 icon: available ? "folder" : "exclamationmark.triangle",
                 agent: nil,
-                count: selected && model.hasLoaded ? model.skills.count { value.contains($0) } : nil,
+                count: selected && model.hasLoaded ? cache.count(for: value, model: model) : nil,
                 selected: selected
             )
             .opacity(available ? 1 : 0.6)
@@ -215,7 +215,7 @@ extension LibraryView {
         guard filter.showsSkills, model.hasLoaded else { return nil }
         if case .agent(let agent) = filter { return model.skillCountsByAgent[agent, default: 0] }
         if filter == .cache && !model.hasLoadedPluginCache { return nil }
-        return model.skills.count { filter.contains($0, favourites: model.favourites) }
+        return cache.count(for: filter, model: model)
     }
 
     /// The cache holds copies the library doesn't install, so its count reads as background

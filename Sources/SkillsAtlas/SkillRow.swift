@@ -96,6 +96,33 @@ struct HighlightedSkillRow: View {
     }
 }
 
+/// A row of the skills list. It reads the selection itself, so only the rows on screen redraw when
+/// the selection moves.
+struct SkillListRow: View {
+    let skill: Skill
+    let usualAgents: [Agent]
+    let model: LibraryModel
+
+    var body: some View {
+        let several = model.multiSelection.count > 1
+        let highlighted = several ? model.multiSelection.contains(skill.id) : model.selectedSkillID == skill.id
+        // The highlight is a row input: the table doesn't redraw row backgrounds when selection is
+        // set from code (⌘A from the sidebar), only when the row changes.
+        HighlightedSkillRow(skill: skill, highlighted: several && highlighted, usualAgents: usualAgents)
+            // A rounded pill inset from the edges, like the sidebar, instead of a full-width slab.
+            .listRowBackground(
+                ZStack {
+                    AtlasColor.canvas
+                    if highlighted {
+                        SkillRowSelection.shape.fill(AtlasColor.selected)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                    }
+                }
+            )
+    }
+}
+
 /// The rounded, inset selection every skill row uses, like the sidebar's.
 enum SkillRowSelection {
     static let shape = RoundedRectangle(cornerRadius: AtlasRadius.row, style: .continuous)
@@ -140,5 +167,39 @@ struct PackageIcon: View {
             .background(AtlasColor.inset, in: shape)
             .overlay(shape.strokeBorder(AtlasColor.border))
             .accessibilityHidden(true)
+    }
+}
+
+/// A skill row's right-click menu. A struct of its own, so the row's closure doesn't build every
+/// button for every row each time the list updates; this body runs when the menu is built.
+struct SkillRowMenu: View {
+    let skill: Skill
+    let model: LibraryModel
+
+    var body: some View {
+        Button(model.favourites.contains(skill.id) ? "Remove from Favourites" : "Add to Favourites") {
+            model.toggleFavourite(skill.id)
+        }
+        Button("Edit Instructions…") { model.edit(skill.locations[0]) }
+        Divider()
+        Button("Install Copy…") { model.reviewImport(folder: skill.locations[0].folder) }
+        Button("Copy to Project…") { model.portabilitySheet = .copyToProject(skill) }
+        Button("Add to Collection…") { model.portabilitySheet = .addToCollection(skill) }
+        Button("Export Skill…") { model.portabilitySheet = .exportSkill(skill) }
+        Button("Reveal in Finder") {
+            NSWorkspace.shared.activateFileViewerSelecting(skill.locations.map(\.file))
+        }
+        Button("Copy Name") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(skill.manifest.name, forType: .string)
+        }
+        if skill.locations.contains(where: \.canRemove) {
+            Divider()
+            Button(role: .destructive) {
+                model.reviewRemoval(of: skill)
+            } label: {
+                Label("Remove Copies…", systemImage: "trash")
+            }
+        }
     }
 }

@@ -61,7 +61,10 @@ struct HomeDashboard: View {
         var id: String { skill.id }
     }
 
-    private var skills: [Skill] { model.skills.filter { !$0.isCacheOnly } }
+    @State private var cache = SkillListCache()
+
+    /// Read several times per render, so it's filtered once per catalog, not once per read.
+    private var skills: [Skill] { cache.libraryOnly(model: model) }
 
     var body: some View {
         ScrollViewReader { proxy in
