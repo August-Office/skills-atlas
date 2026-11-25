@@ -282,6 +282,7 @@ public actor Library {
         defer { try? manager.removeItem(at: staging) }
         try stage(staging)
         try validatePackage(staging)
+        try PackageScanner.normalizePermissions(in: staging)
         let staged = try PackageScanner.inventory(of: staging)
         if let limit = staged.limitMessage { throw AtlasError(limit + " Atlas installs packages within these limits only.") }
         if let reviewedFingerprint, staged.fingerprint != reviewedFingerprint {

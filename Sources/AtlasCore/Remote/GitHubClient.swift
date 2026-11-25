@@ -219,7 +219,8 @@ public actor GitHubClient {
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
         request.setValue(atlasUserAgent, forHTTPHeaderField: "User-Agent")
-        let token = tokens.token()
+        // The token only ever goes to api.github.com over HTTPS, whatever base URL the client was given.
+        let token = Self.sendsToken(to: url) ? tokens.token() : nil
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         if let etag = reusable?.etag, !etag.isEmpty { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
 
@@ -254,6 +255,10 @@ public actor GitHubClient {
         default:
             throw AtlasError("GitHub is unavailable right now (HTTP \(response.statusCode)).")
         }
+    }
+
+    static func sendsToken(to url: URL) -> Bool {
+        url.scheme?.lowercased() == "https" && url.host?.lowercased() == "api.github.com" && url.port == nil && url.user == nil
     }
 
     private static func lastPage(in header: String?) -> Int? {
