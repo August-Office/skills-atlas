@@ -5,7 +5,7 @@ Apple silicon and Intel Macs.
 
 ## Download the DMG
 
-1. Download `SkillsAtlas-<version>.dmg` from [Releases](https://github.com/teodorik/skills-atlas/releases).
+1. Download `SkillsAtlas-<version>.dmg` from [Releases](https://github.com/August-Office/skills-atlas/releases).
 2. Open it and drag **Skills Atlas** onto **Applications**.
 3. Open Skills Atlas from Applications.
 
@@ -24,7 +24,7 @@ brew install --cask skills-atlas
 Until then, install from the cask attached to each release:
 
 ```sh
-curl -LO https://github.com/teodorik/skills-atlas/releases/latest/download/skills-atlas.rb
+curl -LO https://github.com/August-Office/skills-atlas/releases/latest/download/skills-atlas.rb
 brew install --cask ./skills-atlas.rb
 ```
 
@@ -47,7 +47,7 @@ You need macOS 14 or later and Swift 6: either Xcode 16 or later, or just the Co
 (`xcode-select --install`).
 
 ```sh
-git clone https://github.com/teodorik/skills-atlas.git
+git clone https://github.com/August-Office/skills-atlas.git
 cd skills-atlas
 ./scripts/build-app.sh          # builds and signs ".build/Skills Atlas.app"
 open ".build/Skills Atlas.app"
@@ -74,8 +74,8 @@ To make a DMG of your build: `./scripts/make-dmg.sh`.
 Quit Atlas and move it to the Trash. To remove its data as well, delete:
 
 - `~/Library/Application Support/Skills Atlas` (install history, custom agents)
-- `~/Library/Preferences/io.github.teodorik.SkillsAtlas.plist`
-- `~/Library/Caches/io.github.teodorik.SkillsAtlas`
+- `~/Library/Preferences/com.augustoffice.SkillsAtlas.plist`
+- `~/Library/Caches/com.augustoffice.SkillsAtlas`
 
 Your skills stay where they are. If you used iCloud sync, the shared bundles stay in
 **iCloud Drive → Skills Atlas** until you delete them.

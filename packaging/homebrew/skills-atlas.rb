@@ -5,13 +5,13 @@ cask "skills-atlas" do
   version "0.0.0"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
 
-  url "https://github.com/teodorik/skills-atlas/releases/download/v#{version}/SkillsAtlas-#{version}.dmg"
+  url "https://github.com/August-Office/skills-atlas/releases/download/v#{version}/SkillsAtlas-#{version}.dmg"
   name "Skills Atlas"
   desc "Browse, compare and install the skills your coding agents read"
-  homepage "https://github.com/teodorik/skills-atlas"
+  homepage "https://github.com/August-Office/skills-atlas"
 
   livecheck do
-    url "https://github.com/teodorik/skills-atlas/releases/latest/download/appcast.xml"
+    url "https://github.com/August-Office/skills-atlas/releases/latest/download/appcast.xml"
     strategy :sparkle, &:short_version
   end
 
@@ -23,9 +23,9 @@ cask "skills-atlas" do
   # Skills themselves live in each agent's folders and in iCloud Drive, and are never removed.
   zap trash: [
     "~/Library/Application Support/Skills Atlas",
-    "~/Library/Caches/io.github.teodorik.SkillsAtlas",
-    "~/Library/HTTPStorages/io.github.teodorik.SkillsAtlas",
-    "~/Library/Preferences/io.github.teodorik.SkillsAtlas.plist",
-    "~/Library/Saved Application State/io.github.teodorik.SkillsAtlas.savedState",
+    "~/Library/Caches/com.augustoffice.SkillsAtlas",
+    "~/Library/HTTPStorages/com.augustoffice.SkillsAtlas",
+    "~/Library/Preferences/com.augustoffice.SkillsAtlas.plist",
+    "~/Library/Saved Application State/com.augustoffice.SkillsAtlas.savedState",
   ]
 end

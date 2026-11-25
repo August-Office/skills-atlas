@@ -22,13 +22,13 @@ Atlas runs locally on macOS. It's free under the [MIT License](LICENSE) and has 
 
 Requires macOS 14 Sonoma or later, on Apple silicon or Intel.
 
-- **Download:** get the DMG from [Releases](https://github.com/teodorik/skills-atlas/releases), open it
+- **Download:** get the DMG from [Releases](https://github.com/August-Office/skills-atlas/releases), open it
   and drag Skills Atlas to Applications.
 - **Homebrew:** `brew install --cask skills-atlas` once the cask is published. See [docs/INSTALL.md](docs/INSTALL.md).
 - **Build from source:**
 
   ```sh
-  git clone https://github.com/teodorik/skills-atlas.git
+  git clone https://github.com/August-Office/skills-atlas.git
   cd skills-atlas
   ./scripts/build-app.sh
   open ".build/Skills Atlas.app"

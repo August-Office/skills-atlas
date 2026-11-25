@@ -230,7 +230,7 @@ The app is packaged by shell scripts, so it builds the same way with Xcode or th
 - **Version.** `VERSION` holds the marketing version (`CFBundleShortVersionString`). The build number
   (`CFBundleVersion`) is the git commit count, which Sparkle uses to order updates.
 - **`scripts/build-app.sh`.** Builds each architecture with `swift build --arch`, joins them with
-  `lipo`, and assembles `Skills Atlas.app`: Info.plist (bundle ID `io.github.teodorik.SkillsAtlas`,
+  `lipo`, and assembles `Skills Atlas.app`: Info.plist (bundle ID `com.augustoffice.SkillsAtlas`,
   developer-tools category, macOS 14 minimum), the icon rendered from `assets/icon.svg`, fonts, logos,
   licences, and `Sparkle.framework` in `Contents/Frameworks` (rpath `@executable_path/../Frameworks`).
   It signs ad hoc by default, or with a Developer ID, the hardened runtime and

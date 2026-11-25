@@ -9,10 +9,10 @@
 #     APP_STORE_CONNECT_API_KEY_PATH + APP_STORE_CONNECT_KEY_ID + APP_STORE_CONNECT_ISSUER_ID
 #   NOTARIZE=0                 Skip notarisation even when credentials exist.
 
-bundle_id="io.github.teodorik.SkillsAtlas"
+bundle_id="com.augustoffice.SkillsAtlas"
 app_name="Skills Atlas"
 minimum_macos="14.0"
-feed_url="https://github.com/teodorik/skills-atlas/releases/latest/download/appcast.xml"
+feed_url="https://github.com/August-Office/skills-atlas/releases/latest/download/appcast.xml"
 
 note() { printf '==> %s\n' "$*" >&2; }
 warn() { printf 'warning: %s\n' "$*" >&2; }

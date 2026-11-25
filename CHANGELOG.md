@@ -48,7 +48,7 @@ First public release candidate (0.1.0).
 - Skill listings show credited authors when available and label repository owners separately.
 - Clarified the activity, install and update instructions in the app and its guides.
 
-- The bundle identifier is now `io.github.teodorik.SkillsAtlas` (was `com.skillsatlas.local` in
+- The bundle identifier is now `com.augustoffice.SkillsAtlas` (was `com.skillsatlas.local` in
   development builds). Preferences from development builds, such as the chosen project and iCloud
   sync setting, aren't carried over.
 - Licensed under the MIT License.

@@ -56,7 +56,7 @@ the workflow deletes at the end. The scripts never print them, and `set -x` is n
    - `skills-atlas.rb`: the cask with `version` and `sha256` filled in
    - `SHA256SUMS`
 5. Review the draft, then **Publish**. Installed copies find the update through
-   `https://github.com/teodorik/skills-atlas/releases/latest/download/appcast.xml`, which only resolves
+   `https://github.com/August-Office/skills-atlas/releases/latest/download/appcast.xml`, which only resolves
    to published, non-pre-release releases. The repository must be public for the feed to be reachable.
 
 The build number (`CFBundleVersion`) is the commit count of the tagged commit, so it always increases.
@@ -90,9 +90,9 @@ The workflow attaches a ready cask (`skills-atlas.rb`) to every release. It's ge
 
 ### Personal tap (available immediately)
 
-1. Create a public repository named `homebrew-tap` under your account.
+1. Create a public repository named `homebrew-tap` under the August Office organization.
 2. Copy the release's `skills-atlas.rb` to `Casks/skills-atlas.rb` in it and push.
-3. People install with `brew install --cask teodorik/tap/skills-atlas`.
+3. People install with `brew install --cask august-office/tap/skills-atlas`.
 
 Update the file for each release, by hand or with a workflow in the tap that downloads the cask from
 the latest release.

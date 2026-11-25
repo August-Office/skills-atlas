@@ -19,7 +19,7 @@ such as transcripts.
 
 - `~/Library/Application Support/Skills Atlas`: install history (`catalog.json`, with each install's
   date, source and fingerprint) and custom agents (`agents.json`).
-- Preferences (`io.github.teodorik.SkillsAtlas`): the open project, recently viewed skills, iCloud sync
+- Preferences (`com.augustoffice.SkillsAtlas`): the open project, recently viewed skills, iCloud sync
   and update settings.
 - Skill folders when you save edits, install, update, restore, remove or sync a copy. Removed copies go to the Trash.
 - **iCloud Drive → Skills Atlas**, only after you turn on iCloud sync. Apple syncs that folder between
@@ -44,4 +44,4 @@ Builds from source have update checks switched off unless they're built with an 
 ## Reporting a problem
 
 If you find Atlas sending data it shouldn't, please open an issue on
-[GitHub](https://github.com/teodorik/skills-atlas/issues).
+[GitHub](https://github.com/August-Office/skills-atlas/issues).
