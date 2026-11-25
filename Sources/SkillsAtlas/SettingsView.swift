@@ -1,5 +1,7 @@
 import AppKit
 import AtlasCore
+import KeyboardShortcuts
+import LaunchAtLogin
 import SwiftUI
 
 struct SettingsView: View {
@@ -41,6 +43,7 @@ enum ExternalEditor {
 
 private struct GeneralSettings: View {
     @AppStorage(ExternalEditor.key) private var editorPath = ""
+    @AppStorage(AuthorProfiles.settingKey) private var showAuthorProfiles = true
 
     var body: some View {
         Form {
@@ -55,6 +58,26 @@ private struct GeneralSettings: View {
                 }
             } footer: {
                 Text("To edit SKILL.md in Atlas, open the skill’s instructions and choose Edit.")
+                    .foregroundStyle(AtlasColor.muted)
+            }
+            Section {
+                LabeledContent("Quick Find") {
+                    KeyboardShortcuts.Recorder(for: .quickFind)
+                }
+            } footer: {
+                Text("Opens a search of your library from any app. Return shows the skill in Atlas.")
+                    .foregroundStyle(AtlasColor.muted)
+            }
+            Section {
+                LaunchAtLogin.Toggle("Open at Login")
+            } footer: {
+                Text("iCloud sync and the daily update check run only while Atlas is open.")
+                    .foregroundStyle(AtlasColor.muted)
+            }
+            Section {
+                Toggle("Show Author Profiles From GitHub", isOn: $showAuthorProfiles)
+            } footer: {
+                Text("Loads the avatar, name and bio of a skill’s author from GitHub when you open the skill. Each author is fetched at most once a day and kept in Atlas’s caches folder, so the list can show avatars without going online.")
                     .foregroundStyle(AtlasColor.muted)
             }
             Section("Privacy") {

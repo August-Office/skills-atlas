@@ -12,8 +12,8 @@ final class SourceBrowser {
     static let shared = SourceBrowser()
 
     var address = ""
-    /// Bumped by Install Skill → From a Link, so the Discover field takes focus.
-    var focusRequests = 0
+    /// Set by Install Skill → From a Link; the source field takes focus once and clears it.
+    var focusPending = false
     private(set) var source: (any SkillSource)?
     private(set) var listing: RemoteListing?
     private(set) var listingName = ""
@@ -204,8 +204,10 @@ struct DiscoverSourcesSection: View {
             if let listing = browser.listing { results(listing) }
         }
         .sheet(item: $review) { ImportSheet(request: $0, model: model) }
-        .onChange(of: browser.focusRequests, initial: true) { _, requests in
-            if requests > 0 { fieldFocused = true }
+        .onChange(of: browser.focusPending, initial: true) { _, pending in
+            guard pending else { return }
+            fieldFocused = true
+            browser.focusPending = false
         }
         .sheet(isPresented: $showingToken) { GitHubTokenSheet(store: UpdatesStore.shared) }
     }
@@ -245,8 +247,6 @@ struct DiscoverSourcesSection: View {
                 }
                 .padding(.horizontal, AtlasSpace.l)
                 .padding(.vertical, AtlasSpace.s)
-                .background(AtlasColor.inset)
-                AtlasDivider()
                 ForEach(listing.warnings, id: \.self) { warning in
                     Label(warning, systemImage: "info.circle")
                         .font(AtlasFont.caption)

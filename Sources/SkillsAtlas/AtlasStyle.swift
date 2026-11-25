@@ -23,6 +23,8 @@ enum AtlasFont {
     static let rowTitle = sans(13, weight: .medium)
     static let section = sans(14, weight: .semibold, relativeTo: .headline)
     static let heading = sans(22, weight: .semibold, relativeTo: .title2)
+    /// Totals in stat tiles.
+    static let stat = sans(28, weight: .semibold, relativeTo: .title)
     static let title = sans(27, weight: .semibold, relativeTo: .title)
     /// Source, Markdown and diffs: the only places where a fixed-width face earns its keep.
     static let code = monoFace(13, relativeTo: .body)
@@ -59,6 +61,27 @@ enum AtlasFont {
     }
 }
 
+extension Text {
+    /// Atlas's own messages mark names, keys and code with backticks, like `name` or `taste-skill`.
+    /// Those parts draw in Geist Mono without the backticks. Deliberately not Markdown: the messages
+    /// quote skill names, which are untrusted, and nothing in them should become a link.
+    init(atlasMessage message: String, code: Font = AtlasFont.mono) {
+        let parts = message.split(separator: "`", omittingEmptySubsequences: false)
+        // An odd number of parts means the backticks pair up; otherwise show the text as written.
+        guard parts.count >= 3, parts.count % 2 == 1 else {
+            self.init(verbatim: message)
+            return
+        }
+        var attributed = AttributedString()
+        for (index, part) in parts.enumerated() {
+            var run = AttributedString(String(part))
+            if index % 2 == 1 { run.font = code }
+            attributed += run
+        }
+        self.init(attributed)
+    }
+}
+
 /// Display text needs tighter tracking than Geist's text-size default to read as one shape.
 extension View {
     func atlasTitle() -> some View { font(AtlasFont.title).tracking(-0.5) }
@@ -78,6 +101,15 @@ enum AtlasSpace {
     static let sheet: CGFloat = 24
 }
 
+/// Corner radii. Cards and tiles use continuous corners, which read softer than circular arcs.
+enum AtlasRadius {
+    static let card: CGFloat = 14
+    /// Stat tiles and callout boxes: standalone surfaces smaller than a card.
+    static let tile: CGFloat = 12
+    /// Hover and selection highlights on rows: sidebar, skill list and row buttons.
+    static let row: CGFloat = 8
+}
+
 /// SF Symbol sizes that aren't tied to a text style. One chevron weight across the app.
 enum AtlasIcon {
     /// Disclosure and section chevrons.
@@ -90,7 +122,9 @@ enum AtlasIcon {
 /// Color-only, so it stays on with Reduce Motion.
 enum AtlasMotion {
     static func hover(_ hovered: Bool) -> Animation { .easeOut(duration: hovered ? 0.08 : 0.2) }
-    static let press = Animation.easeOut(duration: 0.12)
+    /// cubic-bezier(0.23, 1, 0.32, 1): starts fast and settles, so feedback lands the moment you act.
+    static func easeOut(_ duration: Double) -> Animation { .timingCurve(0.23, 1, 0.32, 1, duration: duration) }
+    static let press = easeOut(0.16)
     /// Moving selection indicators: fast, no overshoot. Fires on every click, so it stays short.
     static let selection = Animation.spring(duration: 0.2, bounce: 0)
     static let reducedSelection = Animation.easeOut(duration: 0.12)
@@ -99,9 +133,19 @@ enum AtlasMotion {
 enum AtlasColor {
     static let canvas = gray(light: 255, dark: 10)
     static let inset = gray(light: 250, dark: 17)
+    /// The window frame: sidebar and toolbar share it, and pages sit on it as a panel.
+    static let chrome = gray(light: 249, dark: 19)
     static let fill = gray(light: 245, dark: 27)
     static let selected = gray(light: 235, dark: 38)
     static let border = gray(light: 230, dark: 45)
+    /// The edge of a raised surface (the page panel, Quick Find): a light ring in pure black or white
+    /// that reads as depth rather than a drawn line.
+    static let ring = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(white: 1, alpha: 0.08) : NSColor(white: 0, alpha: 0.06)
+    })
+    /// Lines between rows: lighter than card edges, so lists read as one surface.
+    static let hairline = gray(light: 238, dark: 34)
     static let focus = gray(light: 86, dark: 176)
     static let muted = gray(light: 102, dark: 161)
     static let ink = gray(light: 23, dark: 237)
@@ -131,7 +175,7 @@ extension View {
 
 struct AtlasDivider: View {
     var body: some View {
-        Rectangle().fill(AtlasColor.border).frame(height: 1)
+        Rectangle().fill(AtlasColor.hairline).frame(height: 1)
             .accessibilityHidden(true)
     }
 }
@@ -141,11 +185,39 @@ struct AtlasCard<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 10)
+        let shape = RoundedRectangle(cornerRadius: AtlasRadius.card, style: .continuous)
         content
             .background(fill, in: shape)
             .clipShape(shape)
             .overlay(shape.strokeBorder(AtlasColor.border).allowsHitTesting(false))
+    }
+}
+
+/// One number in a row of totals: a soft tile with a caption over a large figure. Tiles sit apart
+/// rather than inside one ruled box, so each number reads on its own.
+struct AtlasStatTile<Title: View>: View {
+    let value: Int
+    /// Draws the figure in the muted colour, for a zero that shouldn't weigh as much as a real count.
+    var quiet = false
+    @ViewBuilder let title: Title
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            title
+                .font(AtlasFont.caption)
+                .foregroundStyle(AtlasColor.muted)
+            Text(value, format: .number)
+                .font(AtlasFont.stat)
+                .foregroundStyle(quiet ? AtlasColor.muted : AtlasColor.ink)
+                .tracking(-0.6)
+                .monospacedDigit()
+                .contentTransition(.numericText())
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, AtlasSpace.l)
+        .padding(.vertical, AtlasSpace.l - 2)
+        .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: AtlasRadius.tile, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -180,7 +252,7 @@ struct AtlasSearchField: View {
     var icon = "magnifyingglass"
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 6)
+        let shape = Capsule()
         HStack(spacing: 8) {
             Image(systemName: icon)
                 .foregroundStyle(AtlasColor.muted)
@@ -204,7 +276,7 @@ struct AtlasSearchField: View {
                 .accessibilityLabel("Clear Search")
             }
         }
-        .padding(.leading, 10)
+        .padding(.leading, 12)
         .padding(.trailing, 6)
         .frame(minHeight: 34)
         .background(AtlasColor.canvas, in: shape)
@@ -230,12 +302,16 @@ struct AtlasButtonStyle: ButtonStyle {
         let prominent: Bool
 
         var body: some View {
-            let shape = RoundedRectangle(cornerRadius: 6)
+            // Pills, not rounded rectangles: softer, and they read as one family with the toolbar's buttons.
+            let shape = Capsule()
             let isPressed = enabled && pressed
             label
                 .font(AtlasFont.label)
+                // Symbols can't read a weight from the custom font, so they'd render regular beside
+                // medium text. Geist Medium is already medium, so the text doesn't change.
+                .fontWeight(.medium)
                 .foregroundStyle(prominent ? AtlasColor.canvas : AtlasColor.ink)
-                .padding(.horizontal, 11)
+                .padding(.horizontal, 14)
                 .frame(minHeight: 32)
                 .background {
                     shape.fill(fill).animation(AtlasMotion.hover(hovered), value: hovered)
@@ -271,7 +347,7 @@ struct AtlasRowButtonStyle: ButtonStyle {
         let pressed: Bool
 
         var body: some View {
-            let shape = RoundedRectangle(cornerRadius: 6)
+            let shape = RoundedRectangle(cornerRadius: AtlasRadius.row, style: .continuous)
             label
                 .padding(.horizontal, AtlasSpace.s)
                 .frame(minHeight: 34)

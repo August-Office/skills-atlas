@@ -277,6 +277,63 @@ struct LibraryTests {
         #expect(exists(skill))
     }
 
+    @Test func sharingEverythingLeavesBothMacsWithTheSameSkills() async throws {
+        let first = try Fixture()
+        defer { first.cleanUp() }
+        let second = try Fixture()
+        defer { second.cleanUp() }
+        let cloud = first.home.appending(path: "iCloud Library")
+        _ = try first.makeSkill(at: ".agents/skills/alpha", name: "alpha")
+        _ = try first.makeSkill(at: ".claude/skills/beta", name: "beta")
+        _ = try second.makeSkill(at: ".claude/skills/gamma", name: "gamma")
+        try await first.library.prepareICloudFolder(cloud)
+        try await second.library.prepareICloudFolder(cloud)
+
+        let shared = try await first.library.addAllToICloud(first.library.scan(iCloudEnabled: true).skills, folder: cloud)
+        #expect(shared.added == 2 && shared.skipped.isEmpty)
+        _ = try await second.library.addAllToICloud(second.library.scan(iCloudEnabled: true).skills, folder: cloud)
+        _ = try await second.library.syncICloud(folder: cloud)
+        _ = try await first.library.syncICloud(folder: cloud)
+
+        for mac in [first, second] {
+            let names = Set(await mac.library.scan(iCloudEnabled: true).skills.map(\.manifest.name))
+            #expect(names == ["alpha", "beta", "gamma"])
+        }
+        // Sharing again adds nothing: every folder already syncs.
+        let again = try await first.library.addAllToICloud(first.library.scan(iCloudEnabled: true).skills, folder: cloud)
+        #expect(again.added == 0 && again.skipped.isEmpty)
+    }
+
+    @Test func stopSyncingStaysStoppedWhileSharingEverything() async throws {
+        let first = try Fixture()
+        defer { first.cleanUp() }
+        let second = try Fixture()
+        defer { second.cleanUp() }
+        let cloud = first.home.appending(path: "iCloud Library")
+        _ = try first.makeSkill(at: ".agents/skills/alpha", name: "alpha")
+        try await first.library.prepareICloudFolder(cloud)
+        try await second.library.prepareICloudFolder(cloud)
+        _ = try await first.library.addAllToICloud(first.library.scan(iCloudEnabled: true).skills, folder: cloud)
+        _ = try await second.library.syncICloud(folder: cloud)
+
+        // Stop on the first Mac: sharing everything again must not put it back.
+        let location = try #require(await first.library.scan(iCloudEnabled: true).skills.first?.locations.first)
+        try await first.library.stopSyncing(location, folder: cloud)
+        let again = try await first.library.addAllToICloud(first.library.scan(iCloudEnabled: true).skills, folder: cloud)
+        #expect(again.added == 0)
+
+        // The second Mac sees it leave iCloud and doesn't share its own copy back either.
+        _ = try await second.library.syncICloud(folder: cloud)
+        let fromSecond = try await second.library.addAllToICloud(second.library.scan(iCloudEnabled: true).skills, folder: cloud)
+        #expect(fromSecond.added == 0)
+        #expect(try await first.library.syncICloud(folder: cloud).count == 0)
+
+        // Choosing Add to iCloud starts it again.
+        let restarted = try #require(await first.library.scan(iCloudEnabled: true).skills.first?.locations.first)
+        try await first.library.addToICloud(restarted, agent: .codex, folder: cloud)
+        #expect(try await second.library.syncICloud(folder: cloud).count == 1)
+    }
+
     @Test func syncsWholeSkillsAndEditsBetweenIndependentMacLibraries() async throws {
         let first = try Fixture()
         defer { first.cleanUp() }

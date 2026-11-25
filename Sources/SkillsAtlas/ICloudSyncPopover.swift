@@ -10,9 +10,9 @@ struct ICloudSyncPopover: View {
             Label("iCloud Sync", systemImage: "icloud")
                 .font(AtlasFont.section)
                 .accessibilityAddTraits(.isHeader)
-            Text(model.iCloudEnabled
-                 ? "Use Add to iCloud in a skill’s location menu. Atlas syncs changes while it’s open."
-                 : "Share personal skills across Macs on the same Apple Account. Turn on sync to install shared copies here.")
+            Text(model.iCloudSyncsEverything
+                 ? "Every personal skill syncs between your Macs. Atlas keeps them in step while it’s open, including skills you add later."
+                 : "Keep the same personal skills on every Mac signed in to your Apple Account. Sync iCloud shares this Mac’s skills and installs the ones your other Macs shared.")
                 .foregroundStyle(AtlasColor.muted)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -29,10 +29,13 @@ struct ICloudSyncPopover: View {
                     Text("Waiting for \(report.downloading) \(report.downloading == 1 ? "download" : "downloads") from iCloud.")
                         .foregroundStyle(AtlasColor.muted)
                 }
-                if !report.issues.isEmpty {
+                let problems = report.issues + model.iCloudSkipped
+                if !problems.isEmpty {
+                    Text(problems.count == 1 ? "1 skill needs attention" : "\(problems.count) skills need attention")
+                        .font(AtlasFont.label)
                     ScrollView {
                         VStack(alignment: .leading, spacing: 8) {
-                            ForEach(report.issues, id: \.self) { issue in
+                            ForEach(problems, id: \.self) { issue in
                                 Label(issue, systemImage: "exclamationmark.triangle")
                                     .copyable(issue)
                             }
@@ -70,14 +73,14 @@ struct ICloudSyncPopover: View {
                 if model.iCloudEnabled {
                     Button("Turn Off") { Task { await model.disableICloud() } }
                         .buttonStyle(AtlasButtonStyle())
-                    Spacer()
-                    Button("Sync Now") { Task { await model.syncICloud() } }
-                        .buttonStyle(AtlasButtonStyle(prominent: true))
-                } else {
-                    Spacer()
-                    Button("Turn On") { Task { await model.enableICloud() } }
-                        .buttonStyle(AtlasButtonStyle(prominent: true))
+                        .help("Stop syncing. Skills already on this Mac stay where they are.")
                 }
+                Spacer()
+                Button { Task { await model.syncEverythingWithICloud() } } label: {
+                    Label("Sync iCloud", systemImage: "arrow.triangle.2.circlepath.icloud")
+                }
+                .buttonStyle(AtlasButtonStyle(prominent: true))
+                .help("Share every personal skill on this Mac and install the ones your other Macs shared")
             }
             .disabled(model.iCloudWorking)
         }

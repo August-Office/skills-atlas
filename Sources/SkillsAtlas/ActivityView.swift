@@ -8,6 +8,11 @@ struct ActivityView: View {
     let openSkill: (String) -> Void
     @State private var dimension = DimensionChoice.agent
     @State private var showInferred = false
+    /// The day under the pointer in the chart, for its tooltip.
+    @State private var hoveredDay: Date? = ActivityView.snapshotHoveredDay
+
+    /// DEBUG snapshots only: a day to show as hovered, since a capture can't move the pointer.
+    @MainActor static var snapshotHoveredDay: Date?
 
     enum DimensionChoice: String, CaseIterable, Identifiable {
         case agent = "Agent", model = "Model", project = "Project"
@@ -100,29 +105,18 @@ struct ActivityView: View {
 
     private func totals(_ summary: ActivitySummary) -> some View {
         let counts = summary.totals
-        return HStack(spacing: 0) {
+        return HStack(spacing: AtlasSpace.s) {
             metric("Confirmed Uses", counts.observed, "Successful uses recorded by the agent")
-            Divider()
             metric("Possible Uses", counts.inferred, "A model read the skill’s SKILL.md")
-            Divider()
             metric("Failed", counts.failures, "Activations that returned an error")
-            Divider()
             metric("Skills Used", summary.usage.values.count { $0.counts.observed > 0 }, "Skills with at least one confirmed use")
         }
         .fixedSize(horizontal: false, vertical: true)
-        .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(AtlasColor.border))
     }
 
     private func metric(_ title: String, _ value: Int, _ help: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-            Text(value, format: .number).atlasHeading().monospacedDigit()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(AtlasSpace.l)
-        .help(help)
-        .accessibilityElement(children: .combine)
+        AtlasStatTile(value: value) { Text(title) }
+            .help(help)
     }
 
     private func usageChart(_ summary: ActivitySummary) -> some View {
@@ -131,12 +125,51 @@ struct ActivityView: View {
             if days.isEmpty {
                 Text("No dated activity in the scanned history.").foregroundStyle(AtlasColor.muted)
             } else {
+                let midpoint = days.count > 1 ? days[days.index(days.startIndex, offsetBy: days.count / 2)].day : .distantFuture
                 Chart(days) { day in
+                    // Other days dim while one is hovered, so the tooltip's bar stands out.
+                    let dimmed = hoveredDay != nil && hoveredDay != day.day
                     BarMark(x: .value("Day", day.day, unit: .day), y: .value("Confirmed", day.counts.observed))
-                        .foregroundStyle(AtlasColor.ink)
+                        .foregroundStyle(AtlasColor.ink.opacity(dimmed ? 0.25 : 1))
+                        .cornerRadius(4)
+                        // Beside the bar, on the side with room, so the tooltip never covers the bar it describes.
+                        .annotation(position: day.day >= midpoint ? .leading : .trailing, alignment: .top, spacing: 8,
+                                    overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
+                            if hoveredDay == day.day { dayTooltip(day, summary: summary) }
+                        }
                     if showInferred {
                         BarMark(x: .value("Day", day.day, unit: .day), y: .value("Possible", day.counts.inferred))
-                            .foregroundStyle(AtlasColor.muted.opacity(0.5))
+                            .foregroundStyle(AtlasColor.muted.opacity(dimmed ? 0.15 : 0.5))
+                            .cornerRadius(4)
+                    }
+                }
+                .chartOverlay { proxy in
+                    GeometryReader { geometry in
+                        Rectangle().fill(.clear).contentShape(Rectangle())
+                            .onContinuousHover { phase in
+                                switch phase {
+                                case .active(let location):
+                                    guard let plot = proxy.plotFrame else { return }
+                                    let x = location.x - geometry[plot].origin.x
+                                    guard let date: Date = proxy.value(atX: x) else { hoveredDay = nil; return }
+                                    let start = Calendar.current.startOfDay(for: date)
+                                    hoveredDay = days.contains { $0.day == start } ? start : nil
+                                case .ended:
+                                    hoveredDay = nil
+                                }
+                            }
+                    }
+                }
+                // Faint horizontal guides only: the bars carry the data, not the grid.
+                .chartYAxis {
+                    AxisMarks(position: .trailing) {
+                        AxisGridLine().foregroundStyle(AtlasColor.hairline)
+                        AxisValueLabel().font(AtlasFont.metadata)
+                    }
+                }
+                .chartXAxis {
+                    AxisMarks {
+                        AxisValueLabel(format: .dateTime.month(.abbreviated).day()).font(AtlasFont.metadata)
                     }
                 }
                 .frame(height: 160)
@@ -145,6 +178,49 @@ struct ActivityView: View {
                     .font(AtlasFont.caption)
             }
         }
+    }
+
+    /// What happened on one day: how many uses, and which models made them.
+    private func dayTooltip(_ day: ActivitySummary.Day, summary: ActivitySummary) -> some View {
+        let models = summary.breakdown(by: .model, day: day.day)
+            .filter { $0.counts.observed + (showInferred ? $0.counts.inferred : 0) > 0 }
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(day.day, format: .dateTime.weekday(.wide).month(.abbreviated).day())
+                .font(AtlasFont.label)
+            Text(useCount(day.counts))
+                .font(AtlasFont.caption)
+                .foregroundStyle(AtlasColor.muted)
+            if !models.isEmpty {
+                AtlasDivider()
+                ForEach(models.prefix(4)) { row in
+                    HStack(spacing: AtlasSpace.m) {
+                        Text(row.isUnknown ? "Unknown model" : ModelName.display(row.id))
+                            .lineLimit(1)
+                        Spacer(minLength: AtlasSpace.s)
+                        Text(row.counts.observed + (showInferred ? row.counts.inferred : 0), format: .number)
+                            .monospacedDigit()
+                            .foregroundStyle(AtlasColor.muted)
+                    }
+                    .font(AtlasFont.caption)
+                }
+                if models.count > 4 {
+                    Text("\(models.count - 4) more").font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                }
+            }
+        }
+        .padding(AtlasSpace.m)
+        .frame(minWidth: 180, maxWidth: 240, alignment: .leading)
+        .background(AtlasColor.canvas, in: RoundedRectangle(cornerRadius: AtlasRadius.tile, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: AtlasRadius.tile, style: .continuous).strokeBorder(AtlasColor.ring))
+        .shadow(color: .black.opacity(0.08), radius: 8, y: 3)
+        .allowsHitTesting(false)
+    }
+
+    private func useCount(_ counts: ActivitySummary.Counts) -> String {
+        var parts = ["\(counts.observed) confirmed \(counts.observed == 1 ? "use" : "uses")"]
+        if showInferred, counts.inferred > 0 { parts.append("\(counts.inferred) possible") }
+        if counts.failures > 0 { parts.append("\(counts.failures) failed") }
+        return parts.joined(separator: " · ")
     }
 
     @ViewBuilder
@@ -158,6 +234,8 @@ struct ActivityView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(model.skills.first { $0.id == row.id }?.displayName ?? row.id).font(AtlasFont.rowTitle)
                         Text(rowDetail(row)).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                            .lineLimit(1)
+                            .help(modelsHelp(row))
                     }
                     Spacer()
                     Text(showFailures ? "\(row.counts.failures) failed" : "\(row.counts.observed)")
@@ -169,9 +247,22 @@ struct ActivityView: View {
         }
     }
 
+    /// Models that used a skill, most uses first. Unknown models are left out.
+    private func models(for row: ActivitySummary.SkillUsage) -> [String] {
+        summary?.breakdown(by: .model, skill: row.id).filter { !$0.isUnknown }.map { ModelName.display($0.id) } ?? []
+    }
+
+    private func modelsHelp(_ row: ActivitySummary.SkillUsage) -> String {
+        let names = models(for: row)
+        return names.isEmpty ? "The history didn’t record which model used it" : "Used by " + names.formatted(.list(type: .and))
+    }
+
     private func rowDetail(_ row: ActivitySummary.SkillUsage) -> String {
         var parts: [String] = []
         if let last = row.counts.lastUsed { parts.append("Last \(last.formatted(.relative(presentation: .named)))") }
+        // The model that used it most, with a count of the rest; hover lists them all.
+        let names = models(for: row)
+        if let first = names.first { parts.append(names.count > 1 ? "\(first) +\(names.count - 1)" : first) }
         if row.counts.inferred > 0 { parts.append("\(row.counts.inferred) inferred") }
         if row.confidence < .invocationName { parts.append("matched by name") }
         return parts.joined(separator: " · ")
@@ -204,7 +295,7 @@ struct ActivityView: View {
         switch dimension {
         case .agent: return Agent(rawValue: row.id)?.name ?? row.id
         case .project: return (row.id as NSString).abbreviatingWithTildeInPath
-        case .model: return row.id
+        case .model: return ModelName.display(row.id)
         }
     }
 

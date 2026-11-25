@@ -45,7 +45,7 @@ updates automatically, and **Skills Atlas → Check for Updates…** checks on d
 ## Privacy
 
 Atlas reads skill folders and agent settings on your Mac. Activity scans run locally when you ask.
-You can keep the results between launches. Discover sends searches to Skills.sh, remote installs
+You can keep the results between launches. Searching Skills.sh from Home sends your search there, remote installs
 contact the source you choose, and iCloud sync uses your Apple Account. See [Privacy](docs/PRIVACY.md)
 for storage and update settings.
 

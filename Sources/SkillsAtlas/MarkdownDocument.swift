@@ -71,7 +71,13 @@ struct MarkdownDocument: View {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         if let attributed = try? AttributedString(markdown: text, options: options) {
             // Skill text is untrusted: only web and mail links stay clickable.
-            return Text(LinkPolicy.sanitized(attributed))
+            var safe = LinkPolicy.sanitized(attributed)
+            // Text draws `inline code` in the system monospaced font unless told otherwise.
+            for run in safe.runs where run.inlinePresentationIntent?.contains(.code) == true {
+                safe[run.range].font = AtlasFont.code
+                safe[run.range].backgroundColor = AtlasColor.fill
+            }
+            return Text(safe)
         }
         return Text(verbatim: text)
     }

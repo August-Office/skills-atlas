@@ -210,7 +210,7 @@ struct PluginCacheSummary: View {
                 let freeable = removable.reduce(0) { $0 + $1.size }
                 HStack(alignment: .firstTextBaseline, spacing: AtlasSpace.l) {
                     stat(Self.bytes(total), "on disk")
-                    stat(Self.bytes(freeable), "safe to free")
+                    stat(freeable == 0 ? "None" : Self.bytes(freeable), "safe to free")
                 }
                 Label {
                     Text(removable.isEmpty

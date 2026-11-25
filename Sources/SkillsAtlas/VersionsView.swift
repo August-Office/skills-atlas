@@ -202,7 +202,7 @@ struct SkillVersionsView: View {
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(InstructionView.shortPath(other))
-                                .font(AtlasFont.metadata)
+                                .font(AtlasFont.mono)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                                 .help(other.folder.path)

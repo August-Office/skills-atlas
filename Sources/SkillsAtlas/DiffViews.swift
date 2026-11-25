@@ -122,6 +122,18 @@ struct FileDiffView: View {
     let file: FileDifference
     var oldLabel = "Current Copy"
     var newLabel = "New Version"
+    @Environment(\.colorScheme) private var colorScheme
+    /// Every hunk line coloured on its own, in hunk order. Nil until ready, or when the file stays plain.
+    @State private var coloured: [AttributedString]?
+
+    private var allLines: [DiffLine] { file.hunks.flatMap(\.lines) }
+
+    /// What the colouring depends on: if the file changes while the view keeps its identity, it runs again.
+    private struct ColourKey: Equatable {
+        let dark: Bool
+        let path: String
+        let lines: [String]
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -148,9 +160,12 @@ struct FileDiffView: View {
                 AtlasCard(fill: AtlasColor.inset) {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
+                            let starts = file.hunks.reduce(into: [0]) { $0.append($0.last! + $1.lines.count) }
                             ForEach(Array(file.hunks.enumerated()), id: \.offset) { index, hunk in
                                 hunkHeader(hunk, first: index == 0)
-                                ForEach(Array(hunk.lines.enumerated()), id: \.offset) { _, line in lineView(line) }
+                                ForEach(Array(hunk.lines.enumerated()), id: \.offset) { offset, line in
+                                    lineView(line, coloured: colouredLine(starts[index] + offset, line))
+                                }
                             }
                         }
                         .padding(.bottom, 6)
@@ -158,6 +173,22 @@ struct FileDiffView: View {
                 }
             }
         }
+        .task(id: ColourKey(dark: colorScheme == .dark, path: file.path, lines: allLines.map(\.text))) {
+            coloured = nil
+            guard !file.isBinary, !file.hunks.isEmpty else { return }
+            let lines = allLines
+            let language = CodeLanguage.detect(path: file.path, firstLine: lines.first { $0.oldLine == 1 || $0.newLine == 1 }?.text[...])
+            let result = await CodeHighlighter.shared.highlight(lines: lines.map(\.text), language: language, dark: colorScheme == .dark)
+            guard !Task.isCancelled else { return }
+            coloured = result
+        }
+    }
+
+    /// The coloured version of hunk line `index`, only when it has exactly that line's characters.
+    private func colouredLine(_ index: Int, _ line: DiffLine) -> AttributedString? {
+        guard let coloured, coloured.indices.contains(index),
+              String(coloured[index].characters) == line.text else { return nil }
+        return coloured[index]
     }
 
     private var binaryText: String {
@@ -189,7 +220,7 @@ struct FileDiffView: View {
             .help(hunk.header)
     }
 
-    private func lineView(_ line: DiffLine) -> some View {
+    private func lineView(_ line: DiffLine, coloured: AttributedString?) -> some View {
         let (marker, tint): (String, Color?) = switch line.kind {
         case .context: (" ", nil)
         case .removed: ("−", .red)
@@ -206,10 +237,17 @@ struct FileDiffView: View {
                 .foregroundStyle(tint ?? AtlasColor.muted)
                 .frame(width: 12)
                 .accessibilityLabel(line.kind == .added ? "Added" : (line.kind == .removed ? "Removed" : ""))
-            Text(verbatim: line.text.isEmpty ? " " : line.text)
-                .foregroundStyle(line.kind == .context ? AtlasColor.muted : AtlasColor.ink)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
+            Group {
+                if let coloured, !line.text.isEmpty {
+                    // Unchanged lines step back so the added and removed ones lead, as they do uncoloured.
+                    Text(HiddenCharacters.reveal(coloured)).opacity(line.kind == .context ? 0.7 : 1)
+                } else {
+                    HiddenCharacters.text(line.text[...])
+                }
+            }
+            .foregroundStyle(line.kind == .context ? AtlasColor.muted : AtlasColor.ink)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .font(AtlasFont.code)
         .textSelection(.enabled)

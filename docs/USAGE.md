@@ -2,7 +2,9 @@
 
 ## Find a skill
 
-Choose **Browse Library** on Home, then search by skill name, author, description, source, or path. Atlas shows a byline when a skill credits its author. If Atlas knows only the repository owner, it labels that name **Published by**.
+Search from the box on Home: choose **My Library** in the pill on its left, type, and press Return. Or open **All Skills** and search by skill name, author, description, source, or path. Switch the list between **All** and **Recent** (installed or first seen in the last two weeks). Atlas shows a byline when a skill credits its author. If Atlas knows only the repository owner, it labels that name **Published by**. When the author is a GitHub account, the skill shows their avatar and profile (see [Privacy](PRIVACY.md)).
+
+In the sidebar, each agent shows who makes it and what kind of tool it is, and agents with no skills yet are dimmed. Collapse **Library Tools**, **Projects** and **Agents** with the chevron next to each heading.
 
 Under **Library Tools**, **Multiple Versions** shows skills whose copies differ anywhere in the package, including supporting files. Skills that share a name but come from different sources are listed separately. To look inside a repo, use **Add Project…** in the sidebar.
 
@@ -12,15 +14,23 @@ Atlas looks in the skill folders of every [supported agent](AGENTS.md). Shared f
 
 Open **Library Tools → Plugin Cache** to inspect what Codex has cached. Choose **Review Cache…** to see which plugin versions Atlas can move to Trash and why it keeps the others. Select the older versions you want to remove, then choose **Move to Trash**. This moves the entire selected version, including its skills and supporting files. To remove the only copy of a plugin you no longer need, uninstall the plugin in Codex.
 
+## Quick Find
+
+Press **⌥⌘K** in any app to search your library without switching to Atlas. Type part of a skill’s name, author or description; the best matches come first. Use the arrow keys to choose a skill and press Return to show it in Atlas, or press Escape to close. Change or turn off the shortcut in **Settings → General**, where you can also have Atlas open at login so Quick Find, iCloud sync and the daily update check are always available.
+
 ## Install or remove a copy
 
 Choose **Install Skill** > **From a Folder…** and pick a folder with a `SKILL.md`, or choose **Install Copy** on a skill you already have. The review lists every file Atlas will copy, including hidden and executable files. Atlas leaves out `.git`, `.DS_Store` and `__MACOSX`. If the folder changes after you review it, Atlas asks you to review it again. Pick an agent, then choose **All My Projects** or the project you’ve opened. Atlas records where its copy came from and when you installed it. For copies installed elsewhere, Atlas shows when it first saw the folder and any dates macOS reports.
 
-Open **Discover** from Home or the sidebar to browse Skills.sh by topic, search by name, or paste a link to a skill. Select **Review…** to read the instructions and check the files before installing. Atlas sends your search to Skills.sh. See [Privacy](PRIVACY.md).
+To find new skills, use the search box on **Home** with **Skills.sh** chosen in its pill: search by name, pick a topic, or paste a link to a skill. **Show Popular Skills** lists the most-installed skills; Atlas doesn't contact Skills.sh until you search or ask for that list. Select **Review…** to read the instructions and check the files before installing. See [Privacy](PRIVACY.md).
+
+**Featured Collections** on Home lists well-known open-source skill collections on GitHub, such as Superpowers and Anthropic's examples, with how many of their skills you already have. Choose one to list its skills under **Install From a Source**. Nothing is downloaded until you review a skill. Some collections, marked **Mixed licences**, give each skill its own licence; check it in the review.
 
 To install from a link, ZIP file or folder instead, paste a GitHub or git link into **Install From a Source**, or choose a ZIP file or folder. You can also paste a Skills CLI command such as `npx skills@latest add emilkowalski/skills`, here or in the search field. Atlas reads the command but never runs it. It lists the source, narrows the list to any skills named with `--skill` or `owner/repo@skill`, and starts the review with the agents named with `--agent` (`-g` means personal folders). Atlas still shows the review before installing anything.
 
-When Atlas recognizes the source of a copy on this Mac, Discover shows **Installed** and opens that skill in your library. Atlas uses its install receipts and the Skills CLI lockfiles for GitHub skills in shared folders.
+When Atlas recognizes the source of a copy on this Mac, the Skills.sh results show **Installed** and open that skill in your library. Atlas uses its install receipts and the Skills CLI lockfiles for GitHub skills in shared folders.
+
+In a skill's **Files** tab, open any file to read it. Scripts and code are coloured by language. Invisible characters that can make code look different from what runs, such as right-to-left overrides, show as orange markers like `⟨U+202E⟩`; the file itself isn't changed.
 
 Choose **Remove Copies…** to pick what goes to Trash. If you select a linked copy, Atlas moves the link itself.
 
@@ -28,7 +38,7 @@ To remove many skills from one agent, select the agent in the sidebar, press **�
 
 ## Update skills
 
-Open **Library Tools → Updates** and choose **Check for Updates**. Atlas compares each skill installed from GitHub, through Discover or with the Skills CLI with its source, using one GitHub request per repository. Skills you copied in by hand or wrote yourself have no source to compare with.
+Open **Library Tools → Updates** and choose **Check for Updates**. Atlas compares each skill installed from GitHub, from Skills.sh or with the Skills CLI with its source, using one GitHub request per repository. Skills you copied in by hand or wrote yourself have no source to compare with.
 
 Turn on **Check Daily** to have Atlas check once a day while it's open. The **Updates** row in the sidebar then shows how many skills have a newer version. Atlas never installs an update by itself: choose **Review Update…** to see the changes, or **Update All Without Local Changes…** for every skill you haven't edited. Atlas backs up the current copy first; restore it from the skill's **Versions** tab.
 
@@ -37,12 +47,13 @@ Without a token, GitHub allows 60 requests an hour. For a large library, add one
 ## Sync between Macs
 
 1. Turn on iCloud Drive and install Skills Atlas on each Mac. Use the same Apple Account.
-2. Open **iCloud Sync** in the toolbar and choose **Turn On** on each Mac.
-3. Open a personal skill’s **Overview**. Under **Copies on This Mac**, open the location menu and choose **Add to iCloud**. Pick the agent if prompted.
+2. Open **iCloud Sync** in the toolbar and choose **Sync iCloud** on each Mac.
 
-Atlas puts the bundle in **iCloud Drive → Skills Atlas** and installs it in the matching agent folder on each Mac. Edits to instructions and supporting files sync while Atlas is open. If two Macs edit the same skill independently, Atlas keeps both copies and flags the conflict. **Sync Now** checks for changes right away.
+Atlas shares every personal skill on the Mac and installs the ones your other Macs shared, so each Mac ends up with the same skills. It keeps them in step while it's open, including skills you add later; turn on **Open at Login** in **Settings → General** to keep it running. Bundles live in **iCloud Drive → Skills Atlas**. If two Macs have different skills under the same name, Atlas keeps both and lists the skill under **needs attention**. Linked folders aren't shared themselves; the folder they point to is.
 
-Choose **Stop Syncing** in the location menu to remove the shared bundle from iCloud. Each Mac keeps its local copy. To remove a copy from just this Mac, use **Remove Copies…**. You can bring it back under **iCloud Sync → Removed from This Mac**.
+To share only some skills, open a personal skill’s **Overview**, and under **Copies on This Mac** open the location menu and choose **Add to iCloud**.
+
+Choose **Stop Syncing** in the location menu to remove the shared bundle from iCloud. Each Mac keeps its local copy, and the skill stays out of iCloud even with **Sync iCloud** on, until you choose **Add to iCloud** again. To remove a copy from just this Mac, use **Remove Copies…**. You can bring it back under **iCloud Sync → Removed from This Mac**. **Turn Off** stops syncing and leaves every skill where it is.
 
 Sync supports personal skill folders up to 32 MB. Keep symlinks and special files outside the bundle.
 
@@ -71,6 +82,11 @@ atlas export inventory --output <path> [--format json|markdown]
 exits with 1 when the project has drifted from `skills-atlas.lock.json` or has no lockfile. Other exit
 codes: 0 for success, 2 for a usage error, 3 for a runtime error. With `--json`, stdout holds one JSON
 document and warnings go to stderr.
+
+Every command has its own help: `atlas --help`, `atlas lock verify --help` or `atlas help health`.
+`atlas --version` prints the version. For tab completion, generate a script for your shell with
+`atlas --generate-completion-script zsh` (or `bash`, `fish`); for zsh, save it as `_atlas` in a folder
+on your `fpath`.
 
 `atlas` makes no network requests, so `health` doesn't report available updates. It never installs,
 removes or changes a skill. `lock write` and `export inventory` write only the file you name.

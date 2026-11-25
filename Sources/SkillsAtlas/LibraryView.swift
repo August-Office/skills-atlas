@@ -8,11 +8,17 @@ struct LibraryView: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @State var filter: LibraryFilter? = .home
     @State var search = ""
+    /// All Skills narrowed to skills installed or first seen in the last two weeks.
+    @State var recentOnly = false
+    /// Something Home should do when it next shows: consumed and cleared by Home.
+    @State var homeRequest: HomeRequest?
     @FocusState private var searchFocused: Bool
     @FocusState var sidebarFocused: Bool
     @State private var focusSearchOnOpen = false
     @State private var skillToReveal: String?
     @AppStorage("showLibraryTools") var showLibraryTools = false
+    @AppStorage("showProjects") var showProjects = true
+    @AppStorage("showAgents") var showAgents = true
     @State private var showIssues = false
     @State private var showICloud = false
     @State var directorySearch = DirectorySearch()
@@ -28,7 +34,9 @@ struct LibraryView: View {
         guard currentFilter.showsSkills else { return [] }
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         return model.skills.filter { skill in
-            currentFilter.contains(skill, favourites: model.favourites) && (query.isEmpty || skill.locations.contains { location in
+            currentFilter.contains(skill, favourites: model.favourites)
+                && (currentFilter != .all || !recentOnly || skill.isRecentlyAdded)
+                && (query.isEmpty || skill.locations.contains { location in
                 [location.manifest.name, location.manifest.description, location.id, location.origin ?? "",
                  location.author?.name ?? ""]
                     .contains { $0.localizedStandardContains(query) }
@@ -66,7 +74,10 @@ struct LibraryView: View {
         }
         .task(id: currentFilter) {
             model.multiSelection = []
+            // A section never hides the row that's selected, wherever the selection came from.
             if Self.toolFilters.contains(currentFilter) { showLibraryTools = true }
+            if case .project = currentFilter { showProjects = true }
+            if currentFilter.isAgent { showAgents = true }
             if currentFilter == .cache { await model.loadPluginCache() }
         }
         .onChange(of: skills.map(\.id), initial: true) { previousIDs, ids in
@@ -95,6 +106,12 @@ struct LibraryView: View {
             if let id {
                 openLibrary(skillID: id)
                 model.installedSkillID = nil
+            }
+        }
+        .onChange(of: model.revealSkillID, initial: true) { _, id in
+            if let id {
+                openLibrary(skillID: id)
+                model.revealSkillID = nil
             }
         }
         .sheet(isPresented: $model.reviewingPluginCache) { PluginCacheReviewSheet(model: model) }
@@ -136,11 +153,22 @@ struct LibraryView: View {
 
     private func navigation(_ skills: [Skill], selection: Skill?) -> some View {
         NavigationSplitView {
-            sidebar.navigationSplitViewColumnWidth(min: 175, ideal: 195, max: 220)
+            sidebar.navigationSplitViewColumnWidth(min: 260, ideal: 290, max: 320)
         } detail: {
+            // The sidebar and the toolbar are one surface, the window's chrome. Pages sit on it as a
+            // rounded panel, so the eye reads one frame and one working area, like a chat app.
             detail(skills, selection: selection)
                 .foregroundStyle(AtlasColor.ink)
                 .tint(AtlasColor.ink)
+                .background(AtlasColor.canvas)
+                .clipShape(Self.panelShape)
+                .overlay(Self.panelShape.strokeBorder(AtlasColor.ring).allowsHitTesting(false))
+                .shadow(color: .black.opacity(0.04), radius: 2, y: 1)
+                .padding(.trailing, Self.panelInset)
+                .padding(.bottom, Self.panelInset)
+                .background(AtlasColor.chrome)
+                .toolbarBackground(AtlasColor.chrome, for: .windowToolbar)
+                .toolbarBackground(.visible, for: .windowToolbar)
         }
         .navigationSplitViewStyle(.balanced)
     }
@@ -149,10 +177,14 @@ struct LibraryView: View {
     private func detail(_ skills: [Skill], selection: Skill?) -> some View {
             switch currentFilter {
             case .home:
-                HomeDashboard(model: model, browseLibrary: { openLibrary() }, discover: { filter = .discover },
-                              openSkill: { openLibrary(skillID: $0) }, openICloud: { showICloud = true })
-            case .discover:
-                DirectoryView(search: directorySearch, model: model, openLibrarySkill: { openLibrary(skillID: $0) })
+                HomeDashboard(model: model, search: directorySearch, request: $homeRequest,
+                              browseLibrary: { openLibrary() },
+                              openSkill: { openLibrary(skillID: $0) },
+                              searchLibrary: { query in
+                                  openLibrary()
+                                  search = query
+                              },
+                              openICloud: { showICloud = true })
             case .activity:
                 ActivityView(model: model, openSkill: { openLibrary(skillID: $0) })
             case .updates:
@@ -160,6 +192,10 @@ struct LibraryView: View {
             case .health:
                 HealthView(model: model, openSkill: { openLibrary(skillID: $0) })
             default:
+                if skills.isEmpty && !model.loading {
+                    // Nothing to choose, so no inspector beside it: the empty state takes the page.
+                    libraryList(skills)
+                } else {
                 // An HStack with a computed list width, not HSplitView: when the window shrank, the
                 // split view kept the list at its width and pushed the inspector and sidebar off-screen.
                 HStack(spacing: 0) {
@@ -180,8 +216,12 @@ struct LibraryView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { detailWidth = $0 }
+                }
             }
     }
+
+    private static let panelShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+    private static let panelInset: CGFloat = 8
 
     /// The list takes about 40% of the detail column, between 245 and 360 pt. Past 360 pt it
     /// stops helping and only takes room from the inspector.
@@ -194,7 +234,8 @@ struct LibraryView: View {
         if let selection {
             SkillInspector(skill: selection, model: model, openDirectorySkill: { skill in
                 directorySearch.show(skill)
-                filter = .discover
+                filter = .home
+                homeRequest = .showResults
             })
             .id(selection.id)
         } else {
@@ -207,6 +248,7 @@ struct LibraryView: View {
 
     private func openLibrary(skillID: String? = nil) {
         filter = .all
+        recentOnly = false
         search = ""
         if let skillID {
             model.selectedSkillID = skillID
@@ -233,14 +275,19 @@ struct LibraryView: View {
             .help("Search skills in the library (⌘F)")
 
             Button { Task { await model.refresh() } } label: {
-                if model.loading {
-                    ProgressView().controlSize(.small).accessibilityLabel("Refreshing library")
-                } else {
-                    Label("Refresh Library", systemImage: "arrow.clockwise")
+                // Both states share one fixed frame, so swapping the icon for the spinner never
+                // shifts the toolbar's other buttons.
+                ZStack {
+                    Image(systemName: "arrow.clockwise").opacity(model.showsLoading ? 0 : 1)
+                    if model.showsLoading { ProgressView().controlSize(.small) }
                 }
+                .frame(width: 20, height: 20)
+                .accessibilityLabel(model.showsLoading ? "Refreshing library" : "Refresh Library")
             }
             .help("Look for changes in your skill folders")
-            .disabled(model.loading)
+            // Follows the visible state: dimming for every brief background scan flickered too.
+            // A press during a scan just queues another one.
+            .disabled(model.showsLoading)
 
             Button { showICloud.toggle() } label: {
                 Label("iCloud Sync", systemImage: iCloudIcon)
@@ -253,15 +300,20 @@ struct LibraryView: View {
             Menu {
                 Button("From a Folder…") { model.chooseImport() }
                 Button("From a ZIP File…") {
-                    filter = .discover
+                    filter = .home
+                    homeRequest = .showSources
                     Task { await SourceBrowser.shared.choose(zip: true) }
                 }
                 Button("From a Link or Skills CLI Command…") {
-                    filter = .discover
-                    SourceBrowser.shared.focusRequests += 1
+                    filter = .home
+                    homeRequest = .showSources
+                    SourceBrowser.shared.focusPending = true
                 }
                 Divider()
-                Button("Find on Skills.sh") { filter = .discover }
+                Button("Find on Skills.sh") {
+                    filter = .home
+                    homeRequest = .searchSkillsSh
+                }
             } label: {
                 Label("Install Skill", systemImage: "plus")
                     .labelStyle(.titleAndIcon)
@@ -288,6 +340,16 @@ struct LibraryView: View {
 
     var visibleSortedSkills: [Skill] {
         LibrarySort(rawValue: sortOrder)?.sorted(visibleSkills) ?? visibleSkills
+    }
+
+    /// The agent set shared by the most skills in the list.
+    static func usualAgents(in skills: [Skill]) -> [Agent] {
+        var counts: [[Agent]: Int] = [:]
+        for skill in skills {
+            let found = Set(skill.locations.filter { $0.scope != .cache }.flatMap(\.agents))
+            counts[Agent.allCases.filter(found.contains), default: 0] += 1
+        }
+        return counts.max { $0.value < $1.value }?.key ?? []
     }
 
     private func isHighlighted(_ id: String) -> Bool {
@@ -320,13 +382,39 @@ struct LibraryView: View {
     }
 
 
+    private var listTitle: some View {
+        Text(title(for: currentFilter)).atlasHeading()
+            .lineLimit(1)
+            .fixedSize()
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder
+    private var recentSwitch: some View {
+        if currentFilter == .all {
+            AtlasSegmentedControl(title: "Show", options: [false, true], selection: $recentOnly,
+                                  label: { $0 ? "Recent" : "All" },
+                                  help: { $0 ? "Skills installed or first seen in the last two weeks" : "Every skill on this Mac" })
+        }
+    }
+
     private func libraryList(_ skills: [Skill]) -> some View {
         @Bindable var model = model
 
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
-                Text(title(for: currentFilter)).atlasHeading()
-                    .accessibilityAddTraits(.isHeader)
+                // Title and the All / Recently Added switch share a line when the list is wide enough.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: AtlasSpace.s) {
+                        listTitle
+                        Spacer(minLength: AtlasSpace.s)
+                        recentSwitch
+                    }
+                    VStack(alignment: .leading, spacing: 12) {
+                        listTitle
+                        recentSwitch
+                    }
+                }
                 if currentFilter == .cache {
                     PluginCacheSummary(model: model)
                 }
@@ -415,13 +503,26 @@ struct LibraryView: View {
                             }
                         }
                     )
+                    let usualAgents = Self.usualAgents(in: skills)
                     List(skills, selection: selection) { skill in
                         // The highlight is a row input: the table doesn't redraw row backgrounds when
                         // selection is set from code (⌘A from the sidebar), only when the row changes.
-                        HighlightedSkillRow(skill: skill, highlighted: model.multiSelection.count > 1 && model.multiSelection.contains(skill.id))
+                        HighlightedSkillRow(skill: skill, highlighted: model.multiSelection.count > 1 && model.multiSelection.contains(skill.id),
+                                            usualAgents: usualAgents)
                             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-                            .listRowBackground(isHighlighted(skill.id) ? AtlasColor.selected : AtlasColor.canvas)
-                            .listRowSeparatorTint(AtlasColor.border)
+                            // A rounded pill inset from the edges, like the sidebar, instead of a full-width slab.
+                            .listRowBackground(
+                                ZStack {
+                                    AtlasColor.canvas
+                                    if isHighlighted(skill.id) {
+                                        SkillRowSelection.shape.fill(AtlasColor.selected)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 2)
+                                    }
+                                }
+                            )
+                            // Spacing and the avatar column separate rows; lines between them only added noise.
+                            .listRowSeparator(.hidden)
                             .tag(skill.id)
                             .id(skill.id)
                             .contextMenu {
@@ -466,7 +567,7 @@ struct LibraryView: View {
             }
             AtlasDivider()
             HStack {
-                if model.loading {
+                if model.showsLoading {
                     AtlasProgress("Scanning")
                 } else if let summary = model.removalSummary {
                     Label(summary, systemImage: "checkmark.circle")
@@ -518,20 +619,20 @@ struct LibraryView: View {
     private var emptyLibraryDetail: String {
         switch currentFilter {
         case .favourites: "Choose Add to Favourites on a skill to keep it here."
-        case .recent: "Skills installed or first seen in the last two weeks appear here."
+        case .all where recentOnly: "Skills installed or first seen in the last two weeks appear here."
         case .variants: "All copies of each skill match, including their supporting files."
         case .cache: "Codex hasn’t cached any plugin skills on this Mac."
         case .agent(let agent): "Install a skill for \(agent.name) or add a project in the sidebar."
         case .project: "This project has no skill folders yet. Install a skill and choose this project."
-        default: "Install a skill from a folder, or find one in Discover."
+        default: "Install a skill from a folder, or find one on Home."
         }
     }
 
     private var emptyLibraryTitle: String {
         switch currentFilter {
-        case .home, .discover, .activity, .updates, .health, .all: "No Skills Yet"
+        case .all where recentOnly: "Nothing New"
+        case .home, .activity, .updates, .health, .all: "No Skills Yet"
         case .favourites: "No Favourites"
-        case .recent: "Nothing New"
         case .variants: "No Different Versions"
         case .cache: "No Cached Skills"
         case .agent(let agent): "No Skills for \(agent.name)"

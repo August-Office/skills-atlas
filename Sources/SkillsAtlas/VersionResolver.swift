@@ -101,8 +101,8 @@ struct VersionResolver: View {
         }
         .padding(AtlasSpace.m)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(AtlasColor.border))
+        .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: AtlasRadius.tile, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: AtlasRadius.tile, style: .continuous).strokeBorder(AtlasColor.border))
     }
 
     private func title(for group: SkillVersionGroup) -> String {

@@ -113,11 +113,189 @@ extension LibraryView {
         }
         if only == "command", let command = ProcessInfo.processInfo.environment["ATLAS_SNAPSHOT_COMMAND"] {
             // Pastes a Skills CLI command into Discover. Lists the source over the network once.
-            filter = .discover
+            filter = .home
             SourceBrowser.shared.address = command
             await SourceBrowser.shared.listAddress()
             await SnapshotCapture.settle(1.5)
             SnapshotCapture.capture("command-discover")
+            NSApp.terminate(nil)
+            return
+        }
+        if only == "orb" {
+            // The Home orb lit from several pointer directions, near and far, in both appearances.
+            let poses: [(String, CGVector, CGFloat)] = [
+                ("rest", OrbMotion.restDirection, 0), ("left", CGVector(dx: -1, dy: 0), 0.6),
+                ("top-right", CGVector(dx: 0.7, dy: -0.7), 0.3), ("up-near", CGVector(dx: 0, dy: -1), 1),
+            ]
+            // The breath at both ends, and a full lean to the right.
+            let extras: [(String, AtlasOrb)] = [
+                ("inhale", AtlasOrb(pulse: -1)), ("exhale", AtlasOrb(pulse: 1)),
+                ("lean-right", AtlasOrb(direction: CGVector(dx: 1, dy: 0), glow: 0.3, lean: CGVector(dx: OrbMotion.maxLean, dy: 0))),
+            ]
+            for (name, orb) in extras {
+                let view = orb.foregroundStyle(AtlasColor.ink.opacity(0.85)).padding(12).background(Color.white)
+                    .environment(\.colorScheme, .light)
+                let renderer = ImageRenderer(content: view)
+                renderer.scale = 2
+                if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+                   let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]),
+                   let folder = SnapshotCapture.folder {
+                    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    try? png.write(to: folder.appending(path: "orb-\(name).png"))
+                }
+            }
+            for scheme in [ColorScheme.light, .dark] {
+                for (name, direction, glow) in poses {
+                    let view = AtlasOrb(direction: direction, glow: glow)
+                        .foregroundStyle(AtlasColor.ink.opacity(0.85))
+                        .padding(12)
+                        .background(scheme == .dark ? Color(white: 0.04) : .white)
+                        .environment(\.colorScheme, scheme)
+                    let renderer = ImageRenderer(content: view)
+                    renderer.scale = 2
+                    if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+                       let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]),
+                       let folder = SnapshotCapture.folder {
+                        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                        try? png.write(to: folder.appending(path: "orb-\(scheme == .dark ? "dark" : "light")-\(name).png"))
+                    }
+                }
+            }
+            // Geist Mono in Atlas's backticked messages and in Markdown inline code.
+            let sample = VStack(alignment: .leading, spacing: 12) {
+                Text(atlasMessage: "The specification requires `name` to match the folder name (`taste-skill`).")
+                    .font(AtlasFont.caption)
+                MarkdownDocument(source: "Run `npx skills add owner/repo`, then open **SKILL.md**.")
+            }
+            .padding(16).frame(width: 520, alignment: .leading).background(Color.white)
+            .environment(\.colorScheme, .light)
+            let sampleRenderer = ImageRenderer(content: sample)
+            sampleRenderer.scale = 2
+            if let image = sampleRenderer.nsImage, let tiff = image.tiffRepresentation,
+               let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]),
+               let folder = SnapshotCapture.folder {
+                try? png.write(to: folder.appending(path: "mono-sample.png"))
+            }
+            // The iCloud popover as it opens, before sync is on.
+            let popover = ICloudSyncPopover(model: model).environment(\.colorScheme, .light)
+            let renderer = ImageRenderer(content: popover)
+            renderer.scale = 2
+            if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+               let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]),
+               let folder = SnapshotCapture.folder {
+                try? png.write(to: folder.appending(path: "icloud-popover.png"))
+            }
+            NSApp.terminate(nil)
+            return
+        }
+        // Snapshot modes owned by feature files: QuickFind.swift and CodeHighlight.swift.
+        if only == "quickfind" {
+            await runQuickFindSnapshots()
+            NSApp.terminate(nil)
+            return
+        }
+        if only == "highlight" {
+            await runHighlightSnapshots()
+            NSApp.terminate(nil)
+            return
+        }
+        if only == "breath" {
+            // Home three times, 0.6 s apart: the aura should differ between frames while it breathes.
+            filter = .home
+            await SnapshotCapture.settle(2)
+            for frame in 0..<3 {
+                SnapshotCapture.capture("breath-\(frame)")
+                await SnapshotCapture.settle(0.6)
+            }
+            NSApp.terminate(nil)
+            return
+        }
+        if only == "activity" {
+            // Activity with a chart tooltip open on the busiest day, light and dark.
+            await model.scanActivity()
+            let busiest = model.activitySummary?.daily().max { $0.counts.observed < $1.counts.observed }?.day
+            ActivityView.snapshotHoveredDay = busiest
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                NSApp.appearance = NSAppearance(named: appearance)
+                filter = .home
+                await SnapshotCapture.settle(0.5)
+                filter = .activity
+                await SnapshotCapture.settle(1.5)
+                SnapshotCapture.capture("activity-\(appearance == .aqua ? "light" : "dark")")
+            }
+            NSApp.terminate(nil)
+            return
+        }
+        if only == "tour" {
+            // Every screen once, for a polish pass: each inspector tab, then the other pages.
+            filter = .all
+            model.selectedSkillID = model.skills.first { $0.manifest.name == "alignment" }?.id ?? model.skills.first?.id
+            for tab in InspectorTab.allCases {
+                model.inspectorTab = tab
+                await SnapshotCapture.settle(tab == .security ? 3 : 1.2)
+                SnapshotCapture.capture("tour-tab-\(tab.rawValue.lowercased())")
+            }
+            model.inspectorTab = .overview
+            for page in [LibraryFilter.favourites, .variants, .cache, .updates] {
+                filter = page
+                await SnapshotCapture.settle(page == .cache ? 3 : 1.2)
+                SnapshotCapture.capture("tour-page-\(page.title.lowercased().replacingOccurrences(of: " ", with: "-"))")
+            }
+            NSApp.terminate(nil)
+            return
+        }
+        if only == "routes" {
+            // Each Install-menu route into Home, arriving from another page, then a plain visit after them.
+            func arrive(_ name: String, _ request: HomeRequest?, focusSource: Bool = false) async {
+                filter = .activity
+                await SnapshotCapture.settle(0.8)
+                if focusSource { SourceBrowser.shared.focusPending = true }
+                filter = .home
+                homeRequest = request
+                await SnapshotCapture.settle(1.6)
+                SnapshotCapture.capture("route-\(name)")
+            }
+            await arrive("find-on-skills-sh", .searchSkillsSh)
+            await arrive("from-a-link", .showSources, focusSource: true)
+            await arrive("plain-visit-after", nil)
+            NSApp.terminate(nil)
+            return
+        }
+        if only == "home" {
+            // Home and the library in both appearances, to check the sidebar and toolbar read as one surface.
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                NSApp.appearance = NSAppearance(named: appearance)
+                let mode = appearance == .aqua ? "light" : "dark"
+                for width in [920.0, 1240] {
+                    SnapshotCapture.prepareWindow(width: width, height: 800)
+                    filter = .home
+                    await SnapshotCapture.settle(1.6)
+                    SnapshotCapture.capture("home-\(mode)-\(Int(width))")
+                }
+                filter = .all
+                model.selectedSkillID = model.skills.first?.id
+                await SnapshotCapture.settle(1.2)
+                SnapshotCapture.capture("library-\(mode)")
+                recentOnly = true
+                await SnapshotCapture.settle(1)
+                SnapshotCapture.capture("library-recent-\(mode)")
+                recentOnly = false
+            }
+            // Featured Collections, scrolled into view.
+            NSApp.appearance = NSAppearance(named: .aqua)
+            filter = .home
+            await SnapshotCapture.settle(1)
+            homeRequest = .showFeatured
+            await SnapshotCapture.settle(1.2)
+            SnapshotCapture.capture("home-featured")
+            // A Skills.sh search from Home's field scrolls to its results.
+            NSApp.appearance = NSAppearance(named: .aqua)
+            filter = .home
+            await SnapshotCapture.settle(1)
+            directorySearch.query = "testing"
+            directorySearch.submit()
+            await SnapshotCapture.settle(5)
+            SnapshotCapture.capture("home-search-results")
             NSApp.terminate(nil)
             return
         }
@@ -165,7 +343,7 @@ extension LibraryView {
                 filter = .agent(.claude)
             }
             SnapshotCapture.prepareWindow(width: 920, height: 600)
-            filter = .discover
+            filter = .home
             await SnapshotCapture.settle(1)
             SnapshotCapture.capture("sidebar-discover-920")
             NSApp.terminate(nil)
@@ -186,7 +364,7 @@ extension LibraryView {
             await model.scanActivity()
             UserDefaults.standard.set(true, forKey: "showHomeActivity")
             SnapshotCapture.prepareWindow(width: 920, height: 700)
-            for page in [LibraryFilter.home, .discover, .activity, .updates, .health] {
+            for page in [LibraryFilter.home, .activity, .updates, .health] {
                 filter = page
                 await SnapshotCapture.settle(page == .health ? 4 : 1)
                 SnapshotCapture.capture("narrow-920-\(page.title.lowercased())")
@@ -209,7 +387,7 @@ extension LibraryView {
             filter = .home
             await shot("01-home")
             if mode == "dark", only == "light" { continue }
-            filter = .discover
+            filter = .home
             await shot("02-discover")
             if mode == "light" {
                 filter = .activity
@@ -319,7 +497,7 @@ extension LibraryView {
                 SnapshotCapture.prepareWindow(width: 920, height: 640)
                 filter = .updates
                 await shot("42-narrow-updates")
-                filter = .discover
+                filter = .home
                 if let sample {
                     await SourceBrowser.shared.list(LocalFolderSource(folder: sample.locations[0].folder.deletingLastPathComponent()))
                 }
@@ -386,7 +564,7 @@ extension LibraryView {
                 model.importing = nil
                 await SnapshotCapture.settle(0.6)
             }
-            filter = .discover
+            filter = .home
             directorySearch.query = "design"
             directorySearch.submit()
             await shot("p11-discover", wait: 5)

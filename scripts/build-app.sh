@@ -67,7 +67,7 @@ fi
 # Sparkle ships one universal framework. ditto keeps its symlinks and signatures intact.
 [[ -d "$bin/Sparkle.framework" ]] || fail "Sparkle.framework not found in $bin. Run 'swift package resolve'."
 ditto "$bin/Sparkle.framework" "$contents/Frameworks/Sparkle.framework"
-cp -R Sources/SkillsAtlas/Fonts Sources/SkillsAtlas/AgentLogos "$contents/Resources/"
+cp -R Sources/SkillsAtlas/Fonts Sources/SkillsAtlas/AgentLogos Sources/SkillsAtlas/Highlightr "$contents/Resources/"
 cp LICENSE THIRD_PARTY_NOTICES.md "$contents/Resources/"
 
 # Load frameworks from the bundle, and drop absolute toolchain rpaths that point at this build machine.

@@ -212,10 +212,11 @@ public struct ActivitySummary: Sendable {
             .sorted { $0.counts.failures == $1.counts.failures ? $0.id < $1.id : $0.counts.failures > $1.counts.failures }
     }
 
-    /// Activity split by agent, model or project, for one skill or for everything Atlas counted.
-    public func breakdown(by dimension: Dimension, skill: String? = nil) -> [Breakdown] {
+    /// Activity split by agent, model or project, for one skill or for everything Atlas counted,
+    /// optionally on one local calendar day (a `Day.day` value).
+    public func breakdown(by dimension: Dimension, skill: String? = nil, day: Date? = nil) -> [Breakdown] {
         var rows: [String: Breakdown] = [:]
-        for bucket in selected(skill) {
+        for bucket in selected(skill) where day == nil || bucket.key.day == day {
             let id = switch dimension {
             case .agent: bucket.key.agent.rawValue
             case .model: bucket.key.model ?? ""

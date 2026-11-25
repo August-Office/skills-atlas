@@ -82,10 +82,10 @@ struct FindingRow: View {
                         .lineLimit(2).copyable(evidence)
                 }
                 if showingExcerpt, let excerpt { ExcerptView(excerpt: excerpt) }
-                Text(finding.explanation).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                Text(atlasMessage: finding.explanation).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
                 if !finding.suggestion.isEmpty {
-                    Text(finding.suggestion).font(AtlasFont.caption).fixedSize(horizontal: false, vertical: true)
+                    Text(atlasMessage: finding.suggestion).font(AtlasFont.caption).fixedSize(horizontal: false, vertical: true)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -234,6 +234,7 @@ struct SeverityBadge: View {
 struct NoFindingsView: View {
     let subject: String
     var listsChecks = true
+    @AppStorage("showHealthChecks") private var showChecks = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -242,13 +243,20 @@ struct NoFindingsView: View {
             if listsChecks {
                 Text("That means none of these patterns matched. It doesn’t mean the skill is safe.")
                     .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-                ForEach(SecurityCheck.all) { check in
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(check.id.title).font(AtlasFont.label)
-                        Text(check.summary).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-                            .fixedSize(horizontal: false, vertical: true)
+                // Reference, folded like Health's: the same remembered choice opens both.
+                DisclosureGroup("What These \(SecurityCheck.all.count) Checks Cover", isExpanded: $showChecks) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(SecurityCheck.all) { check in
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(check.id.title).font(AtlasFont.label)
+                                Text(check.summary).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
                     }
+                    .padding(.top, AtlasSpace.s)
                 }
+                .font(AtlasFont.label)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

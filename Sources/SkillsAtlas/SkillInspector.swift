@@ -33,6 +33,7 @@ struct SkillInspector: View {
     @State private var locationID: String?
     @State private var cloudAction: ICloudSkillAction?
     @AppStorage(InstructionView.modeKey) private var instructionMode = InstructionView.Mode.formatted.rawValue
+    @AppStorage(AuthorProfiles.settingKey) private var showAuthorProfiles = true
 
     private var tab: InspectorTab {
         get { model.inspectorTab }
@@ -146,7 +147,7 @@ struct SkillInspector: View {
 
     private var skillHeading: some View {
         HStack(alignment: .center, spacing: 12) {
-            PackageIcon(size: 44)
+            headerIcon
             VStack(alignment: .leading, spacing: 4) {
                 Text(skill.manifest.name)
                     .atlasTitle()
@@ -169,6 +170,25 @@ struct SkillInspector: View {
                 .foregroundStyle(AtlasColor.muted)
             }
         }
+    }
+
+    /// The author's avatar when the skill has one on GitHub, otherwise the package tile.
+    @ViewBuilder
+    private var headerIcon: some View {
+        if let author = skill.author, showAuthorProfiles, let login = author.login {
+            let image: NSImage? = if case .loaded(_, let avatar) = AuthorProfiles.shared.entry(for: login) { avatar } else { nil }
+            AuthorAvatar(name: author.name, image: image, size: 44)
+                .task(id: login) { await AuthorProfiles.shared.load(login) }
+        } else {
+            PackageIcon(size: 44)
+        }
+    }
+
+    private static func hasDates(_ location: SkillLocation) -> Bool {
+        // Cached plugin copies are Codex's internal copies: their dates don't describe the skill.
+        guard location.scope != .cache else { return false }
+        return location.manifest.publishedDate != nil || location.manifest.updatedDate != nil || location.modifiedAt != nil
+            || location.provenance != nil || location.directorySkill != nil
     }
 
     private var skillActions: some View {
@@ -283,8 +303,8 @@ struct SkillInspector: View {
                 }
                 .help("Agents may behave differently depending on which copy they load")
                 .padding(AtlasSpace.m)
-                .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(AtlasColor.border))
+                .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: AtlasRadius.tile, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: AtlasRadius.tile, style: .continuous).strokeBorder(AtlasColor.border))
             }
 
             if let warning = skill.manifest.warning {
@@ -292,21 +312,10 @@ struct SkillInspector: View {
                     .foregroundStyle(AtlasColor.muted)
             }
 
-            DetailGroup(title: "Skill Dates") {
-                if skill.locations.count > 1 {
-                    Picker("Dates for", selection: Binding(get: { location.id }, set: { locationID = $0 })) {
-                        ForEach(skill.locations) { row in
-                            Text(InstructionView.shortPath(row)).tag(row.id)
-                        }
-                    }
-                }
-                SkillDateDetails(location: location, library: model.library, project: model.project)
-                    .id(location.id)
-            }
-
             DetailGroup(title: "Copies on This Mac") {
                 if skill.locations.contains(where: { $0.scope == .cache }) {
                     Button("Review Plugin Cache…") { model.reviewingPluginCache = true }
+                        .buttonStyle(AtlasButtonStyle())
                         .help("See which plugin versions you can move to Trash")
                 }
                 ForEach(skill.locations) { row in
@@ -329,6 +338,21 @@ struct SkillInspector: View {
                 }
             }
 
+            // Only when there's something to show: a cached plugin copy often has no dates and no source.
+            if Self.hasDates(location) {
+            DetailGroup(title: "Skill Dates") {
+                if skill.locations.count > 1 {
+                    Picker("Dates for", selection: Binding(get: { location.id }, set: { locationID = $0 })) {
+                        ForEach(skill.locations) { row in
+                            Text(InstructionView.shortPath(row)).tag(row.id)
+                        }
+                    }
+                }
+                SkillDateDetails(location: location, library: model.library, project: model.project)
+                    .id(location.id)
+            }
+            }
+
             if !skill.manifest.metadata.isEmpty {
                 DisclosureGroup("Details from the Skill File") {
                     ForEach(skill.manifest.metadata.keys.sorted(), id: \.self) { key in
@@ -346,6 +370,10 @@ struct SkillInspector: View {
                         }
                     }
                 }
+            }
+
+            if let author = skill.author {
+                AuthorCard(author: author)
             }
         }
     }
@@ -569,6 +597,8 @@ struct DetailGroup<Content: View>: View {
                 HStack(spacing: 8) {
                     if let icon {
                         Image(systemName: icon)
+                            // The title is semibold; symbols can't read that weight from the custom font.
+                            .fontWeight(.semibold)
                             .frame(width: 16)
                             .foregroundStyle(AtlasColor.muted)
                             .accessibilityHidden(true)
@@ -578,12 +608,12 @@ struct DetailGroup<Content: View>: View {
                 .font(AtlasFont.section)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, AtlasSpace.l)
-                .padding(.vertical, AtlasSpace.m)
-                .background(AtlasColor.inset)
-                AtlasDivider()
+                .padding(.top, AtlasSpace.l)
                 VStack(alignment: .leading, spacing: AtlasSpace.m) { content }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(AtlasSpace.l)
+                    .padding(.horizontal, AtlasSpace.l)
+                    .padding(.top, AtlasSpace.m)
+                    .padding(.bottom, AtlasSpace.l)
             }
         }
     }

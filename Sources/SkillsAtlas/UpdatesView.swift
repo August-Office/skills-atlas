@@ -213,8 +213,8 @@ struct UpdatesView: View {
             }
         }
         .padding(AtlasSpace.m)
-        .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(AtlasColor.border))
+        .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: AtlasRadius.tile, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: AtlasRadius.tile, style: .continuous).strokeBorder(AtlasColor.border))
     }
 
     private var totals: some View {
@@ -223,29 +223,18 @@ struct UpdatesView: View {
         let current = statuses.count { $0.state == .upToDate || store.updated.contains($0.id) }
         let edited = statuses.count { $0.localModifications == .modified }
         let failed = statuses.count { if case .failed = $0.state { true } else { $0.state == .notFound } }
-        return HStack(spacing: 0) {
+        return HStack(spacing: AtlasSpace.s) {
             metric("Update Available", available, "A newer version is on GitHub")
-            Divider()
             metric("Up to Date", current, "Matches the latest version on GitHub")
-            Divider()
             metric("Local Changes", edited, "Edited after install. Updating asks what to keep.")
-            Divider()
             metric("Can’t Check", failed, "GitHub couldn’t be reached or the skill moved")
         }
         .fixedSize(horizontal: false, vertical: true)
-        .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(AtlasColor.border))
     }
 
     private func metric(_ title: String, _ value: Int, _ help: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted).lineLimit(1)
-            Text(value, format: .number).atlasHeading().monospacedDigit()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(AtlasSpace.l)
-        .help(help)
-        .accessibilityElement(children: .combine)
+        AtlasStatTile(value: value) { Text(title).lineLimit(1) }
+            .help(help)
     }
 
     private var sortedCandidates: [UpdateCandidate] {
@@ -282,8 +271,6 @@ struct UpdatesView: View {
                 }
                 .padding(.horizontal, AtlasSpace.l)
                 .padding(.vertical, quiet > 0 ? AtlasSpace.s : AtlasSpace.l)
-                .background(AtlasColor.inset)
-                AtlasDivider()
                 ForEach(candidates) { candidate in
                     row(candidate)
                     if candidate.id != candidates.last?.id { AtlasDivider().padding(.horizontal, AtlasSpace.l) }
@@ -300,7 +287,7 @@ struct UpdatesView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(candidate.location.manifest.name).font(AtlasFont.rowTitle).lineLimit(1)
                 Text(sourceLine(candidate))
-                    .font(AtlasFont.caption)
+                    .font(AtlasFont.mono)
                     .foregroundStyle(AtlasColor.muted)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -354,7 +341,7 @@ struct UpdatesView: View {
             .foregroundStyle(AtlasColor.muted)
             .padding(.horizontal, 6)
             .padding(.vertical, 1)
-            .background(AtlasColor.fill, in: RoundedRectangle(cornerRadius: 4))
+            .background(AtlasColor.fill, in: Capsule())
             .fixedSize()
             .help(help)
     }
@@ -367,7 +354,9 @@ struct UpdatesView: View {
             } else if let status {
                 switch status.state {
                 case .upToDate: Label("Up to Date", systemImage: "checkmark.circle")
-                case .updateAvailable: Label("Update Available", systemImage: "arrow.down.circle.fill").foregroundStyle(AtlasColor.ink)
+                case .updateAvailable:
+                    Label("Update Available", systemImage: "arrow.down.circle.fill")
+                        .foregroundStyle(AtlasColor.canvas)
                 case .notFound:
                     Label("Not Found", systemImage: "questionmark.circle")
                         .help("The repository no longer has this skill at \(status.remotePath ?? "the recorded folder")")
@@ -379,7 +368,19 @@ struct UpdatesView: View {
         }
         .font(AtlasFont.caption)
         .foregroundStyle(AtlasColor.muted)
+        // A pill per status, so the column reads as states rather than loose text. Only an
+        // available update is filled with ink: it's the one that asks for action.
+        .padding(.leading, 7)
+        .padding(.trailing, 9)
+        .padding(.vertical, 3)
+        .background(Capsule().fill(Self.needsAction(status, updated: updated) ? AtlasColor.ink : AtlasColor.fill))
         .fixedSize()
+    }
+
+    private static func needsAction(_ status: UpdateStatus?, updated: Bool) -> Bool {
+        guard !updated, let status else { return false }
+        if case .updateAvailable = status.state { return true }
+        return false
     }
 
     private func review(_ status: UpdateStatus) async {

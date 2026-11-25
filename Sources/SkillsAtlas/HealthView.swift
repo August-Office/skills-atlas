@@ -12,6 +12,8 @@ struct HealthView: View {
     @State private var running = false
     @State private var minimum: FindingSeverity = .warning
     @State private var refreshes = 0
+    @AppStorage("showHealthChecks") private var showChecks = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Changes whenever a scan produces different skills or different package contents.
     private var libraryKey: Int {
@@ -31,9 +33,10 @@ struct HealthView: View {
             VStack(alignment: .leading, spacing: AtlasSpace.xl) {
                 header
                 if let report {
+                    verdict(report)
                     summary(report)
                     findings(report)
-                    DetailGroup(title: "What Atlas Checks", icon: "checklist") { checks }
+                    checksCard
                 } else if let error {
                     Label(error, systemImage: "exclamationmark.triangle")
                 } else {
@@ -74,23 +77,12 @@ struct HealthView: View {
 
     private var subtitle: String {
         if running, report != nil { return "Checking again" }
-        guard let report, let checkedAt else { return "Find skills with missing files, conflicting copies or security warnings." }
-        return "\(report.packageCount) copies of \(model.skills.count) skills, checked \(checkedAt.formatted(date: .omitted, time: .shortened))"
+        guard report != nil, let checkedAt else { return "Find skills with missing files, conflicting copies or security warnings." }
+        return "Last checked at \(checkedAt.formatted(date: .omitted, time: .shortened))"
     }
 
     @ViewBuilder
     private var controls: some View {
-        AtlasSegmentedControl(
-            title: "Show",
-            options: [FindingSeverity.critical, .warning, .info],
-            selection: $minimum
-        ) { severity in
-            switch severity {
-            case .critical: "Critical"
-            case .warning: "Warnings & Critical"
-            default: "Everything"
-            }
-        }
         Button { refreshes += 1 } label: {
             Label(running ? "Checking" : "Check Again", systemImage: "arrow.clockwise")
         }
@@ -99,32 +91,109 @@ struct HealthView: View {
         .help("Read every package again. Unchanged packages come from the cache.")
     }
 
-    private func summary(_ report: HealthReport) -> some View {
+    /// The answer first: is the library healthy, and if not, how bad is it.
+    private func verdict(_ report: HealthReport) -> some View {
         let counts = report.countsBySeverity
-        return HStack(spacing: 0) {
-            ForEach(FindingSeverity.allCases.reversed(), id: \.self) { severity in
-                metric(severity.pluralTitle, counts[severity] ?? 0, icon: severity.icon, color: severity.color)
-                Divider()
+        let critical = counts[.critical] ?? 0, warnings = counts[.warning] ?? 0
+        let hidden = report.items.filter { $0.severity < minimum }.count
+        let (icon, colour, title): (String, Color, String) =
+            if critical > 0 { ("exclamationmark.octagon.fill", .red, "\(critical) critical \(critical == 1 ? "problem needs" : "problems need") attention") }
+            else if warnings > 0 { ("exclamationmark.triangle.fill", .orange, "\(warnings) \(warnings == 1 ? "warning is" : "warnings are") worth a look") }
+            else { ("checkmark.circle.fill", .green, "No problems found") }
+        return AtlasCard(fill: AtlasColor.inset) {
+            HStack(spacing: AtlasSpace.m) {
+                Image(systemName: icon)
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundStyle(colour)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(AtlasFont.section).accessibilityAddTraits(.isHeader)
+                    Text("\(report.packageCount) \(report.packageCount == 1 ? "copy" : "copies") of \(model.skills.count) skills checked")
+                        .font(AtlasFont.caption)
+                        .foregroundStyle(AtlasColor.muted)
+                }
+                Spacer(minLength: AtlasSpace.s)
+                if hidden > 0 {
+                    Button("Show \(hidden) \(hidden == 1 ? "Note" : "Notes")") { select(.info) }
+                        .buttonStyle(AtlasButtonStyle())
+                        .help("List the lower-severity items too")
+                }
             }
-            metric("Copies Checked", report.packageCount, icon: nil, color: AtlasColor.muted)
+            .padding(AtlasSpace.l)
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(AtlasColor.border))
+        .accessibilityElement(children: .contain)
     }
 
-    private func metric(_ title: String, _ value: Int, icon: String?, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 5) {
-                if let icon { Image(systemName: icon).foregroundStyle(color).accessibilityHidden(true) }
-                Text(title)
+    /// One tile per level. The tiles are the filter: choosing one lists that level and everything
+    /// more severe, and the listed levels stay lit while the rest fade.
+    private func summary(_ report: HealthReport) -> some View {
+        let counts = report.countsBySeverity
+        return HStack(spacing: AtlasSpace.s) {
+            ForEach(FindingSeverity.allCases.reversed(), id: \.self) { severity in
+                let count = counts[severity] ?? 0
+                let listed = severity >= minimum
+                Button { select(severity) } label: {
+                    AtlasStatTile(value: count, quiet: count == 0) {
+                        HStack(spacing: 5) {
+                            Image(systemName: severity.icon).foregroundStyle(severity.color).accessibilityHidden(true)
+                            Text(severity.pluralTitle)
+                        }
+                    }
+                }
+                .buttonStyle(SeverityTileStyle(listed: listed))
+                .help(Self.filterHelp(severity))
+                .accessibilityLabel("\(severity.pluralTitle), \(count)")
+                .accessibilityValue(listed ? "Listed" : "Hidden")
+                .accessibilityHint(Self.filterHelp(severity))
             }
-            .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-            Text(value, format: .number).atlasHeading().monospacedDigit()
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(AtlasSpace.l)
-        .accessibilityElement(children: .combine)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private static func filterHelp(_ severity: FindingSeverity) -> String {
+        switch severity {
+        case .critical: "List critical problems only"
+        case .warning: "List warnings and critical problems"
+        case .info: "List everything, including notes"
+        }
+    }
+
+    private func select(_ severity: FindingSeverity) {
+        withAnimation(AtlasMotion.selection) { minimum = severity }
+    }
+
+    /// Reference, not news: folded until asked for, and the choice is remembered.
+    private var checksCard: some View {
+        AtlasCard {
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { showChecks.toggle() }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checklist").frame(width: 16).foregroundStyle(AtlasColor.muted).accessibilityHidden(true)
+                        Text("What Atlas Checks").font(AtlasFont.section)
+                        Spacer()
+                        Text("\(SecurityCheck.all.count) checks").font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                        Image(systemName: "chevron.right")
+                            .font(AtlasIcon.disclosure)
+                            .foregroundStyle(AtlasColor.muted)
+                            .rotationEffect(.degrees(showChecks ? 90 : 0))
+                            .accessibilityHidden(true)
+                    }
+                    .padding(AtlasSpace.l)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityValue(showChecks ? "Expanded" : "Collapsed")
+                if showChecks {
+                    checks
+                        .padding(.horizontal, AtlasSpace.l)
+                        .padding(.bottom, AtlasSpace.l)
+                        .transition(.opacity)
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -132,20 +201,6 @@ struct HealthView: View {
         let names = Dictionary(model.skills.map { ($0.id, $0.displayName) }, uniquingKeysWith: { first, _ in first })
         let levels = FindingSeverity.allCases.reversed().filter { $0 >= minimum }
         let visible = report.items.filter { $0.severity >= minimum }
-        if report.items.isEmpty {
-            AtlasCard { NoFindingsView(subject: "your library", listsChecks: false).padding(AtlasSpace.l) }
-        } else if visible.isEmpty {
-            let hidden = report.items.count
-            AtlasCard {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Nothing at this level").font(AtlasFont.rowTitle)
-                    Text("\(hidden) lower-severity \(hidden == 1 ? "item is" : "items are") hidden. Choose Everything to see \(hidden == 1 ? "it" : "them").")
-                        .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(AtlasSpace.l)
-            }
-        }
         ForEach(levels, id: \.self) { severity in
             let items = visible.filter { $0.severity == severity }
             if !items.isEmpty {
@@ -250,10 +305,10 @@ private struct HealthItemRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.title).font(AtlasFont.rowTitle).fixedSize(horizontal: false, vertical: true)
                     if !item.skillIDs.isEmpty { skillLinks }
-                    Text(item.explanation).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                    Text(atlasMessage: item.explanation).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     if !item.suggestion.isEmpty {
-                        Text(item.suggestion).font(AtlasFont.caption).fixedSize(horizontal: false, vertical: true)
+                        Text(atlasMessage: item.suggestion).font(AtlasFont.caption).fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -374,6 +429,34 @@ extension HealthItemKind {
         case .oversizedPackage: "scalemass"
         case .cacheOnly: "shippingbox"
         default: "exclamationmark.triangle"
+        }
+    }
+}
+
+/// A severity tile as a filter button: listed levels stay lit, hidden ones fade; hover lifts the fill.
+private struct SeverityTileStyle: ButtonStyle {
+    let listed: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        Tile(configuration: configuration, listed: listed)
+    }
+
+    private struct Tile: View {
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.isFocused) private var focused
+        @State private var hovered = false
+        let configuration: Configuration
+        let listed: Bool
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: AtlasRadius.tile, style: .continuous)
+            configuration.label
+                .opacity(listed ? 1 : 0.45)
+                .overlay(shape.strokeBorder(focused ? AtlasColor.focus : (hovered ? AtlasColor.border : .clear)))
+                .animation(AtlasMotion.hover(hovered), value: hovered)
+                .animation(reduceMotion ? nil : AtlasMotion.press) { $0.scaleEffect(configuration.isPressed ? 0.98 : 1) }
+                .contentShape(shape)
+                .onHover { hovered = $0 }
         }
     }
 }

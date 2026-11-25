@@ -18,7 +18,9 @@ such as transcripts.
 ## What Atlas writes
 
 - `~/Library/Application Support/Skills Atlas`: install history (`catalog.json`, with each install's
-  date, source and fingerprint) and custom agents (`agents.json`).
+  date, source and fingerprint), custom agents (`agents.json`), and `github-cache`: GitHub API replies
+  with their ETags, so repeat requests can be answered with “not modified”. That includes author
+  profiles (`/users/{name}`) when **Show Author Profiles From GitHub** is on.
 - Preferences (`com.augustoffice.SkillsAtlas`): the open project, recently viewed skills, iCloud sync
   and update settings.
 - Skill folders when you save edits, install, update, restore, remove or sync a copy. Removed copies go to the Trash.
@@ -29,13 +31,15 @@ such as transcripts.
 
 | Action | Connects to | Sends |
 |---|---|---|
-| Search or browse **Discover** | `skills.sh` | Your search text |
-| **Review…** / install from Discover | `skills.sh` | The skill's identifier |
+| Search Skills.sh from Home, pick a topic, or choose **Show Popular Skills** | `skills.sh` | Your search text or topic. Opening Atlas or Home contacts nothing. |
+| **Review…** / install from Skills.sh | `skills.sh` | The skill's identifier |
+| Choose a collection in **Featured Collections** | `api.github.com` | The collection's repository, to list its skills |
 | Browse, review, check GitHub history, or check skills for updates (by hand, or daily once you turn on **Check Daily**) | GitHub or the Git host you choose | Repository and file requests. If you add a GitHub token, Atlas sends it only to `api.github.com`. |
+| Opening a skill whose author is a GitHub account (turn off in Settings → **Show Author Profiles From GitHub**) | `api.github.com` and `avatars.githubusercontent.com` | The author's account name, at most once a day per author. The skill list never fetches profiles; it shows avatars Atlas already has. The profile and avatar are kept in `~/Library/Caches/Skills Atlas` and reused after a relaunch. Avatars are fetched without cookies or your GitHub token; if you add a token, it goes only to `api.github.com`. |
 | **Check for Updates…**, or automatic checks once you allow them | `github.com` (release appcast and download) | A standard HTTP request; Sparkle's anonymous system profile is off |
 | Opening a link (documentation, a GitHub profile) | Your browser | Whatever your browser sends |
 
-Discover requests use an ephemeral session with no cookies, and Atlas refuses redirects away from
+Skills.sh requests use an ephemeral session with no cookies, and Atlas refuses redirects away from
 Skills.sh. Automatic update checks are off until you agree when Sparkle asks on the second launch;
 you can change this in the update prompt or by deleting Atlas's preferences.
 

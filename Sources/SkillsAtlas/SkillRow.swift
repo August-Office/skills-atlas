@@ -1,8 +1,13 @@
+import AppKit
 import AtlasCore
 import SwiftUI
 
 private struct SkillRow: View {
     let skill: Skill
+    /// The agent set most skills in the list share. A row shows its agents only when they differ,
+    /// so the strip marks the exceptions instead of repeating "+14" on every row.
+    let usualAgents: [Agent]
+    @AppStorage(AuthorProfiles.settingKey) private var showProfiles = true
 
     private var agents: [Agent] {
         let found = Set(skill.locations.filter { $0.scope != .cache }.flatMap(\.agents))
@@ -12,40 +17,67 @@ private struct SkillRow: View {
     var body: some View {
         let agents = self.agents
         let readers = agents.map(\.name).joined(separator: ", ")
-        VStack(alignment: .leading, spacing: AtlasSpace.xs) {
-            HStack(spacing: 6) {
-                Text(skill.displayName)
-                    .font(AtlasFont.rowTitle)
-                    .lineLimit(1)
-                    .help(skill.displayName)
-                if skill.hasDifferentInstructions {
-                    Image(systemName: "square.on.square")
-                        .font(AtlasFont.metadata)
-                        .foregroundStyle(AtlasColor.muted)
-                        .accessibilityLabel("Multiple instruction versions")
-                        .help("Copies of this skill have different instructions")
+        let author = skill.author
+        HStack(alignment: .top, spacing: AtlasSpace.m) {
+            leadingMark(author)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(skill.displayName)
+                        .font(AtlasFont.rowTitle)
+                        .lineLimit(1)
+                        .help(skill.displayName)
+                    if skill.hasDifferentInstructions {
+                        Image(systemName: "square.on.square")
+                            .font(AtlasFont.metadata)
+                            .foregroundStyle(AtlasColor.muted)
+                            .accessibilityLabel("Multiple instruction versions")
+                            .help("Copies of this skill have different instructions")
+                    }
+                    Spacer(minLength: 4)
+                    if agents != usualAgents {
+                        AgentStrip(agents: agents, limit: 3)
+                            .foregroundStyle(AtlasColor.muted)
+                            .help(readers.isEmpty ? "No agent loads this copy" : "Loaded by \(readers)")
+                    }
                 }
-                Spacer(minLength: 4)
-                AgentStrip(agents: agents)
-                    .foregroundStyle(AtlasColor.muted)
-                    .help("\(skill.locations.count) \(skill.locations.count == 1 ? "copy" : "copies") · \(readers)")
-            }
-            if let author = skill.author {
-                Text(author.byline)
+                Text(skill.manifest.description.isEmpty ? "No description" : skill.manifest.description)
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
-                    .lineLimit(1)
-                    .help(author.help)
+                    .lineLimit(2)
+                    .lineSpacing(1)
             }
-            Text(skill.manifest.description.isEmpty ? "No description" : skill.manifest.description)
-                .font(AtlasFont.caption)
-                .foregroundStyle(AtlasColor.muted)
-                .lineLimit(2)
         }
         .foregroundStyle(AtlasColor.ink)
         .padding(.vertical, 10)
         .accessibilityElement(children: .combine)
-        .accessibilityValue("\(skill.locations.count) \(skill.locations.count == 1 ? "copy" : "copies"), \(readers)")
+        .accessibilityValue([author?.byline, "\(skill.locations.count) \(skill.locations.count == 1 ? "copy" : "copies")", readers]
+            .compactMap { $0 }.joined(separator: ", "))
+    }
+
+    /// The author's avatar, so a list of names gets a face per publisher; a package glyph when no one is credited.
+    @ViewBuilder
+    private func leadingMark(_ author: SkillAuthor?) -> some View {
+        if let author {
+            AuthorAvatar(name: author.name, image: avatar(author), size: 30)
+                .help(author.byline)
+                .task(id: showProfiles ? author.login : nil) {
+                    // Rows only read memory and disk; the inspector is what asks GitHub.
+                    if showProfiles, let login = author.login { await AuthorProfiles.shared.load(login, allowNetwork: false) }
+                }
+        } else {
+            Image(systemName: "shippingbox")
+                .font(.system(size: 13))
+                .foregroundStyle(AtlasColor.muted)
+                .frame(width: 30, height: 30)
+                .background(AtlasColor.fill, in: Circle())
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func avatar(_ author: SkillAuthor) -> NSImage? {
+        guard showProfiles, let login = author.login,
+              case .loaded(_, let image) = AuthorProfiles.shared.entry(for: login) else { return nil }
+        return image
     }
 }
 
@@ -53,14 +85,22 @@ private struct SkillRow: View {
 struct HighlightedSkillRow: View {
     let skill: Skill
     let highlighted: Bool
+    var usualAgents: [Agent] = []
 
     var body: some View {
-        SkillRow(skill: skill)
-            // Reaches past the row insets to fill the whole row, like the list's own highlight.
+        SkillRow(skill: skill, usualAgents: usualAgents)
+            // Matches the list's own rounded selection, reaching past the row insets.
             .background {
-                if highlighted { Rectangle().fill(AtlasColor.selected).padding(.horizontal, -AtlasSpace.l) }
+                if highlighted { SkillRowSelection.shape.fill(AtlasColor.selected).padding(SkillRowSelection.outset) }
             }
     }
+}
+
+/// The rounded, inset selection every skill row uses, like the sidebar's.
+enum SkillRowSelection {
+    static let shape = RoundedRectangle(cornerRadius: AtlasRadius.row, style: .continuous)
+    /// From the row's content out to the selection's edge: 8 pt short of the list's edges.
+    static let outset = EdgeInsets(top: 2, leading: -8, bottom: 2, trailing: -8)
 }
 
 /// Compact row of agent logos. Shows which agents can load a skill without reading labels.

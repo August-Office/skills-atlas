@@ -1,0 +1,496 @@
+import AppKit
+import AtlasCore
+import KeyboardShortcuts
+import SwiftUI
+
+extension KeyboardShortcuts.Name {
+    /// ⌥⌘K: free in Atlas's own menus (⇧⌘K is taken) and rarely bound system-wide.
+    /// Main-actor bound because `Name` isn't Sendable in KeyboardShortcuts 1.15.
+    @MainActor static let quickFind = Self("quickFind", default: .init(.k, modifiers: [.command, .option]))
+}
+
+/// Ranks library skills for Quick Find. Name matches beat author and description matches, so
+/// typing the start of a skill's name puts it first.
+enum QuickFindSearch {
+    static let limit = 8
+
+    static func results(_ skills: [Skill], query: String, recent: [String: Date]) -> [Skill] {
+        let skills = skills.filter { !$0.isCacheOnly }
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else {
+            // Nothing typed: the skills opened most recently, then the rest by name.
+            return Array(skills.sorted { a, b in
+                switch (recent[a.id], recent[b.id]) {
+                case let (x?, y?): x > y
+                case (.some, nil): true
+                case (nil, .some): false
+                default: a.displayName.localizedStandardCompare(b.displayName) == .orderedAscending
+                }
+            }.prefix(limit))
+        }
+        let ranked = skills.compactMap { skill in score(skill, query).map { (skill, $0) } }
+        return ranked.sorted { a, b in
+            if a.1 != b.1 { return a.1 < b.1 }
+            let (x, y) = (recent[a.0.id] ?? .distantPast, recent[b.0.id] ?? .distantPast)
+            if x != y { return x > y }
+            return a.0.displayName.localizedStandardCompare(b.0.displayName) == .orderedAscending
+        }
+        .prefix(limit).map(\.0)
+    }
+
+    /// Lower is better; nil when nothing matches.
+    private static func score(_ skill: Skill, _ query: String) -> Int? {
+        let names = [skill.displayName, skill.manifest.name]
+        if names.contains(where: { $0.compare(query, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }) { return 0 }
+        if names.contains(where: { hasPrefix($0, query) }) { return 1 }
+        // The start of any word, so "review" finds "code-review".
+        let words = names.flatMap { $0.split(whereSeparator: { " -_./:".contains($0) }) }
+        if words.contains(where: { hasPrefix(String($0), query) }) { return 2 }
+        if names.contains(where: { $0.localizedStandardContains(query) }) { return 3 }
+        let author = skill.author?.name ?? ""
+        if author.localizedStandardContains(query) { return 4 }
+        let description = skill.manifest.description
+        if description.localizedStandardContains(query) { return 5 }
+        // Several words: each must appear somewhere.
+        let haystack = ([skill.displayName, skill.manifest.name, author, description]).joined(separator: " ")
+        let tokens = query.split(separator: " ")
+        if tokens.count > 1, tokens.allSatisfy({ haystack.localizedStandardContains($0) }) { return 6 }
+        return nil
+    }
+
+    private static func hasPrefix(_ text: String, _ prefix: String) -> Bool {
+        text.range(of: prefix, options: [.caseInsensitive, .diacriticInsensitive, .anchored]) != nil
+    }
+}
+
+/// What the panel shows: the query and which row is chosen. Shared by the view and the panel's key handling.
+@MainActor
+@Observable
+final class QuickFindState {
+    var query = "" { didSet { if query != oldValue { selection = 0 } } }
+    var selection = 0
+    /// Bumped on every show, so the view refocuses the field and replays its entrance.
+    private(set) var presentation = 0
+
+    func reset(query: String) {
+        self.query = query
+        selection = 0
+        presentation += 1
+    }
+}
+
+/// The system-wide Quick Find panel: a floating search over the library, reachable from any app.
+@MainActor
+final class QuickFind: NSObject, NSWindowDelegate {
+    static let shared = QuickFind()
+
+    /// Set once at launch by SkillsAtlasApp.
+    var model: LibraryModel?
+    /// The app's openWindow action, kept so Return and the Dock icon can reopen the library window after
+    /// it was closed. Set from the app's body, so it's there even when Atlas has no window open.
+    var openWindow: OpenWindowAction?
+
+    let state = QuickFindState()
+    private var panel: QuickFindPanel?
+    private var previousKeyWindow: NSWindow?
+    /// Guards the delayed order-out after the close fade, in case the panel is shown again meanwhile.
+    private var generation = 0
+
+    static let width: CGFloat = 640
+    /// Room around the card for its shadow: the window is transparent there.
+    static let margin: CGFloat = 28
+    /// Tall enough for the field, the full list of results and the hints.
+    static let height: CGFloat = 560
+
+    var isShown: Bool { panel?.isVisible == true && panel?.alphaValue ?? 0 > 0 }
+
+    /// Registers the shortcut. Called once from the app's init.
+    func register(model: LibraryModel) {
+        self.model = model
+        KeyboardShortcuts.onKeyDown(for: .quickFind) { [weak self] in
+            MainActor.assumeIsolated { self?.toggle() }
+        }
+    }
+
+    func toggle() {
+        if isShown { close() } else { show() }
+    }
+
+    var results: [Skill] {
+        guard let model else { return [] }
+        return QuickFindSearch.results(model.skills, query: state.query, recent: model.recentlyOpened)
+    }
+
+    func show(query: String = "") {
+        guard let model else { return }
+        generation += 1
+        state.reset(query: query)
+        let panel = self.panel ?? makePanel(model: model)
+        self.panel = panel
+        // Also when reopened during the close fade, which has already let go of the previous window.
+        if previousKeyWindow == nil, let key = NSApp.keyWindow, key !== panel { previousKeyWindow = key }
+        position(panel)
+        // No fade: it opens from a keyboard shortcut many times a day, and any animation there
+        // reads as lag. Becomes key without activating Atlas, so typing works in another app.
+        panel.alphaValue = 1
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    /// Closes the panel. `restoreFocus` hands the keyboard back to the Atlas window that had it;
+    /// false when closing because another window took key status, so that window keeps it.
+    func close(restoreFocus: Bool = true) {
+        guard let panel, panel.isVisible else { return }
+        generation += 1
+        let current = generation
+        // Instant, like opening.
+        _ = current
+        panel.orderOut(nil)
+        let previous = previousKeyWindow
+        previousKeyWindow = nil
+        guard let previous else { return }
+        if restoreFocus {
+            // Hand the keyboard back to the Atlas window that had it, when Atlas is the active app.
+            if NSApp.isActive, previous.isVisible { previous.makeKey() }
+        } else {
+            // Key status moves after resign-key, so wait a turn and restore only if nothing else took it.
+            Task { @MainActor in
+                if NSApp.isActive, NSApp.keyWindow == nil || NSApp.keyWindow === panel, previous.isVisible { previous.makeKey() }
+            }
+        }
+    }
+
+    func moveSelection(by delta: Int) {
+        let count = results.count
+        guard count > 0 else { return }
+        state.selection = (state.selection + delta + count) % count
+    }
+
+    func openSelection() {
+        let results = self.results
+        guard results.indices.contains(state.selection) else { return }
+        open(results[state.selection].id)
+    }
+
+    /// Brings up the library window on All Skills with this skill selected.
+    func open(_ skillID: String) {
+        previousKeyWindow = nil
+        close()
+        showLibrary()
+        model?.revealSkillID = skillID
+    }
+
+    /// Activates Atlas and brings the library window forward, opening it again if it was closed.
+    func showLibrary() {
+        NSApp.activate(ignoringOtherApps: true)
+        if let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("library") == true
+            && ($0.isVisible || $0.isMiniaturized) }) {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            openWindow?(id: "library")
+        }
+    }
+
+    // Clicking anywhere outside the panel, in Atlas or another app, takes key status away.
+    func windowDidResignKey(_ notification: Notification) {
+        #if DEBUG
+        if SnapshotCapture.folder != nil { return }
+        #endif
+        close(restoreFocus: false)
+    }
+
+    private func makePanel(model: LibraryModel) -> QuickFindPanel {
+        let panel = QuickFindPanel(
+            contentRect: NSRect(x: 0, y: 0, width: Self.width + Self.margin * 2, height: Self.height),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered, defer: false
+        )
+        panel.title = "Quick Find"
+        panel.isFloatingPanel = true
+        panel.level = .floating
+        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient]
+        panel.hidesOnDeactivate = false
+        panel.becomesKeyOnlyIfNeeded = false
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        // The card draws its own shadow; a window shadow would outline the transparent margin.
+        panel.hasShadow = false
+        panel.isReleasedWhenClosed = false
+        panel.animationBehavior = .none
+        panel.delegate = self
+        panel.controller = self
+        let hosting = NSHostingView(rootView: QuickFindView(model: model, state: state, controller: self))
+        hosting.sizingOptions = []
+        panel.contentView = hosting
+        return panel
+    }
+
+    /// Centred on the screen with the pointer, a fifth of the way down, like Spotlight.
+    private func position(_ panel: NSPanel) {
+        let mouse = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main else { return }
+        let visible = screen.visibleFrame
+        let size = panel.frame.size
+        let top = visible.maxY - (visible.height * 0.18).rounded() + Self.margin
+        panel.setFrameOrigin(NSPoint(x: (visible.midX - size.width / 2).rounded(), y: top - size.height))
+    }
+}
+
+/// A borderless panel that can take the keyboard. Up, Down, Return and Escape are caught here,
+/// before the search field's editor turns them into cursor moves.
+final class QuickFindPanel: NSPanel {
+    weak var controller: QuickFind?
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, let controller, handle(event, controller) { return }
+        super.sendEvent(event)
+    }
+
+    private func handle(_ event: NSEvent, _ controller: QuickFind) -> Bool {
+        // Leave Return and the arrows to an input method that's still composing text.
+        if (firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        switch event.keyCode {
+        case 125 where modifiers.isEmpty: controller.moveSelection(by: 1)
+        case 126 where modifiers.isEmpty: controller.moveSelection(by: -1)
+        case 36, 76: controller.openSelection()
+        case 53: controller.close()
+        default:
+            // Control-N and Control-P, as in Spotlight and Emacs-style lists.
+            guard modifiers == .control, let key = event.charactersIgnoringModifiers else { return false }
+            if key == "n" { controller.moveSelection(by: 1) } else if key == "p" { controller.moveSelection(by: -1) } else { return false }
+        }
+        return true
+    }
+
+    override func cancelOperation(_ sender: Any?) { controller?.close() }
+}
+
+private struct QuickFindView: View {
+    let model: LibraryModel
+    @Bindable var state: QuickFindState
+    let controller: QuickFind
+    @FocusState private var focused: Bool
+    @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let results = QuickFindSearch.results(model.skills, query: state.query, recent: model.recentlyOpened)
+        // Concentric with the search pill inside it: its 26 pt radius plus the 8 pt inset.
+        let shape = RoundedRectangle(cornerRadius: 34, style: .continuous)
+        VStack(spacing: 0) {
+            field
+                .padding(AtlasSpace.s)
+            if !results.isEmpty || !state.query.isEmpty || !model.hasLoaded {
+                AtlasDivider()
+                list(results)
+                    .padding(AtlasSpace.s)
+                AtlasDivider()
+                hints
+            }
+        }
+        .frame(width: QuickFind.width)
+        .background(AtlasColor.canvas, in: shape)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(AtlasColor.ring).allowsHitTesting(false))
+        .shadow(color: .black.opacity(0.16), radius: 22, y: 10)
+        .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
+        .padding(QuickFind.margin)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .foregroundStyle(AtlasColor.ink)
+        .font(AtlasFont.body)
+        .onChange(of: state.presentation, initial: true) {
+            focused = true
+        }
+    }
+
+    /// Home's composer, without the scope menu: a tall capsule with the search glyph.
+    private var field: some View {
+        let shape = Capsule()
+        return HStack(spacing: AtlasSpace.s) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(AtlasColor.muted)
+                .frame(width: 28)
+                .accessibilityHidden(true)
+            TextField("Find a skill in your library", text: $state.query)
+                .textFieldStyle(.plain)
+                .font(AtlasFont.detail)
+                .focused($focused)
+                .accessibilityLabel("Quick Find")
+            if !state.query.isEmpty {
+                Button {
+                    state.query = ""
+                    focused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(AtlasColor.muted)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear Search")
+            }
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 12)
+        .frame(height: 52)
+        .background(AtlasColor.canvas, in: shape)
+        .overlay(shape.strokeBorder(focused ? AtlasColor.focus.opacity(0.6) : AtlasColor.border).allowsHitTesting(false))
+        .contentShape(shape)
+        .onTapGesture { focused = true }
+    }
+
+    @ViewBuilder
+    private func list(_ results: [Skill]) -> some View {
+        if results.isEmpty {
+            Group {
+                if !model.hasLoaded {
+                    AtlasProgress("Scanning this Mac…")
+                } else {
+                    Text("No skills match “\(state.query.trimmingCharacters(in: .whitespaces))”")
+                        .font(AtlasFont.caption)
+                        .foregroundStyle(AtlasColor.muted)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 64)
+        } else {
+            VStack(spacing: 2) {
+                ForEach(Array(results.enumerated()), id: \.element.id) { index, skill in
+                    QuickFindRow(skill: skill, selected: index == state.selection)
+                        .contentShape(Rectangle())
+                        .onTapGesture { controller.open(skill.id) }
+                        .onContinuousHover { phase in
+                            if case .active = phase, state.selection != index { state.selection = index }
+                        }
+                        .accessibilityAddTraits(index == state.selection ? [.isButton, .isSelected] : .isButton)
+                        .accessibilityAction { controller.open(skill.id) }
+                }
+            }
+        }
+    }
+
+    private var hints: some View {
+        HStack(spacing: AtlasSpace.m) {
+            Text(!state.query.isEmpty ? "Best matches"
+                 : model.recentlyOpened.isEmpty ? "Your library, A to Z" : "Recently opened")
+            Spacer()
+            hint("Choose") { Image(systemName: "arrow.up"); Image(systemName: "arrow.down") }
+            hint("Open in Library") { Image(systemName: "return") }
+            hint("Close") { Text("esc").font(AtlasFont.metadata) }
+        }
+        .font(AtlasFont.caption)
+        .foregroundStyle(AtlasColor.muted)
+        .padding(.horizontal, AtlasSpace.l)
+        .frame(height: 34)
+        .background(AtlasColor.inset)
+    }
+
+    /// A key cap and what it does. Arrows and Return are SF Symbols: Geist draws ↩ as a hook.
+    private func hint(_ action: String, @ViewBuilder key: () -> some View) -> some View {
+        HStack(spacing: 5) {
+            HStack(spacing: 1) { key() }
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(AtlasColor.ink)
+                .padding(.horizontal, 5)
+                .frame(minWidth: 20, minHeight: 18)
+                .background(AtlasColor.canvas, in: RoundedRectangle(cornerRadius: 4))
+                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(AtlasColor.border))
+            Text(action)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct QuickFindRow: View {
+    let skill: Skill
+    let selected: Bool
+    @AppStorage(AuthorProfiles.settingKey) private var showProfiles = true
+
+    var body: some View {
+        let author = skill.author
+        HStack(spacing: AtlasSpace.m) {
+            mark(author)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: AtlasSpace.s) {
+                    Text(skill.displayName)
+                        .font(AtlasFont.rowTitle)
+                        .lineLimit(1)
+                    if let author {
+                        Text(author.name)
+                            .font(AtlasFont.caption)
+                            .foregroundStyle(AtlasColor.muted)
+                            .lineLimit(1)
+                    }
+                }
+                Text(skill.manifest.description.isEmpty ? "No description" : skill.manifest.description)
+                    .font(AtlasFont.caption)
+                    .foregroundStyle(AtlasColor.muted)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: AtlasSpace.s)
+            Image(systemName: "return")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(AtlasColor.muted)
+                .opacity(selected ? 1 : 0)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, AtlasSpace.m)
+        .frame(height: 50)
+        .background(selected ? AtlasColor.selected : .clear, in: RoundedRectangle(cornerRadius: AtlasRadius.row, style: .continuous))
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Only avatars already loaded this launch: Quick Find never fetches profiles itself.
+    @ViewBuilder
+    private func mark(_ author: SkillAuthor?) -> some View {
+        if let author {
+            let image: NSImage? = {
+                guard showProfiles, let login = author.login,
+                      case .loaded(_, let image) = AuthorProfiles.shared.entry(for: login) else { return nil }
+                return image
+            }()
+            AuthorAvatar(name: author.name, image: image, size: 30)
+        } else {
+            Image(systemName: "shippingbox")
+                .font(.system(size: 13))
+                .foregroundStyle(AtlasColor.muted)
+                .frame(width: 30, height: 30)
+                .background(AtlasColor.fill, in: Circle())
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+#if DEBUG
+extension LibraryView {
+    /// `ATLAS_SNAPSHOT_ONLY=quickfind`: the panel with nothing typed and with a sample query, light and dark.
+    /// `ATLAS_SNAPSHOT_QUERY` overrides the sample.
+    func runQuickFindSnapshots() async {
+        let quickFind = QuickFind.shared
+        if quickFind.model == nil { quickFind.model = model }
+        let sample = ProcessInfo.processInfo.environment["ATLAS_SNAPSHOT_QUERY"]
+            ?? model.skills.first { !$0.isCacheOnly }.map { String($0.displayName.prefix(4)) } ?? "review"
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            NSApp.appearance = NSAppearance(named: appearance)
+            let mode = appearance == .aqua ? "light" : "dark"
+            for (name, query) in [("empty", ""), ("query", sample)] {
+                quickFind.show(query: query)
+                await SnapshotCapture.settle(1)
+                SnapshotCapture.capture("quickfind-\(mode)-\(name)")
+                quickFind.close()
+                await SnapshotCapture.settle(0.4)
+            }
+        }
+        quickFind.show(query: sample)
+        quickFind.moveSelection(by: 1)
+        await SnapshotCapture.settle(0.6)
+        SnapshotCapture.capture("quickfind-dark-moved")
+        quickFind.close()
+        await SnapshotCapture.settle(0.3)
+    }
+}
+#endif

@@ -3,7 +3,7 @@ import AtlasCore
 import SwiftUI
 
 extension LibraryView {
-    private static let mainFilters: [LibraryFilter] = [.home, .all, .discover, .favourites, .recent]
+    private static let mainFilters: [LibraryFilter] = [.home, .all, .favourites]
     static let toolFilters: [LibraryFilter] = [.updates, .activity, .health, .variants, .cache]
 
     private var agentFilters: [LibraryFilter] {
@@ -24,7 +24,7 @@ extension LibraryView {
             .frame(maxHeight: .infinity, alignment: .top)
             .ignoresSafeArea(.container, edges: .top)
         }
-        .background(AtlasColor.inset)
+        .background(AtlasColor.chrome)
     }
 
     /// Clears the traffic lights and the unified toolbar, which sit over the top of the sidebar.
@@ -35,58 +35,39 @@ extension LibraryView {
             sidebarHeading("Library").padding(.top, 6)
             ForEach(Self.mainFilters, id: \.self) { filterRow($0) }
 
-            // A heading like the others, not a DisclosureGroup: its indent and row spacing made the
-            // tool rows look like a different list and truncated their titles.
-            Button {
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { showLibraryTools.toggle() }
-            } label: {
-                HStack(spacing: 4) {
-                    Text("Library Tools")
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.right")
-                        .font(AtlasIcon.disclosure)
-                        .rotationEffect(.degrees(showLibraryTools ? 90 : 0))
-                        .accessibilityHidden(true)
-                }
-                .font(AtlasFont.caption)
-                .foregroundStyle(AtlasColor.muted)
-                .padding(.horizontal, AtlasSpace.s)
-                .padding(.bottom, AtlasSpace.xs)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .padding(.top, AtlasSpace.l)
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityValue(showLibraryTools ? "Expanded" : "Collapsed")
+            sectionHeading("Library Tools", isExpanded: $showLibraryTools)
             if showLibraryTools {
                 ForEach(Self.toolFilters, id: \.self) { filterRow($0) }
             }
 
-            sidebarHeading("Projects").padding(.top, AtlasSpace.l)
-            ForEach(model.projects) { status in projectRow(status) }
-            // Same row and icon column as the filters, so its plus lines up with the icons above.
-            Button { model.chooseProject() } label: {
-                SidebarRow(title: "Add Project…", icon: "plus", agent: nil, count: nil, selected: false, muted: true)
-            }
-            .buttonStyle(SidebarButtonStyle(selected: false, focused: false, namespace: sidebarSelection))
-
-            sidebarHeading("Agents").padding(.top, AtlasSpace.l)
-            ForEach(agentFilters, id: \.self) { filterRow($0) }
-            if model.agentStatuses.contains(where: { !$0.isDetected }) {
-                SettingsLink {
-                    Text("More Agents…").font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+            sectionHeading("Projects", isExpanded: $showProjects, count: model.projects.count)
+            if showProjects {
+                ForEach(model.projects) { status in projectRow(status) }
+                // Same row and icon column as the filters, so its plus lines up with the icons above.
+                Button { model.chooseProject() } label: {
+                    SidebarRow(title: "Add Project…", icon: "plus", agent: nil, count: nil, selected: false, muted: true)
                 }
-                .buttonStyle(.plain)
-                .padding(.horizontal, AtlasSpace.s)
-                .padding(.top, 2)
-                .help("See all supported agents in Settings")
+                .buttonStyle(SidebarButtonStyle(selected: false, focused: false, namespace: sidebarSelection))
+            }
+
+            sectionHeading("Agents", isExpanded: $showAgents, count: agentFilters.count)
+            if showAgents {
+                ForEach(agentFilters, id: \.self) { filterRow($0) }
+                if model.agentStatuses.contains(where: { !$0.isDetected }) {
+                    SettingsLink {
+                        Text("More Agents…").font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, AtlasSpace.s)
+                    .padding(.top, 2)
+                    .help("See all supported agents in Settings")
+                }
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        // The selection pill slides between rows, like the inspector tabs and segmented controls.
-        .animation(reduceMotion ? nil : AtlasMotion.selection, value: currentFilter)
+        // No slide between rows: this is navigation, often by arrow keys, and it should feel instant.
         .focusable()
         .focused($sidebarFocused)
         .focusEffectDisabled()
@@ -95,7 +76,8 @@ extension LibraryView {
         .onDeleteCommand { reviewBulkRemoval(visibleSortedSkills) }
         .onMoveCommand { direction in
             let projects = model.projects.filter { $0.availability.isAvailable }.map { LibraryFilter.project($0.id) }
-            let rows = Self.mainFilters + (showLibraryTools ? Self.toolFilters : []) + projects + agentFilters
+            let rows = Self.mainFilters + (showLibraryTools ? Self.toolFilters : [])
+                + (showProjects ? projects : []) + (showAgents ? agentFilters : [])
             guard let index = rows.firstIndex(of: currentFilter) else {
                 // A tool can stay open after its sidebar group is collapsed.
                 if direction == .up, let previous = Self.mainFilters.last { select(previous) }
@@ -165,6 +147,39 @@ extension LibraryView {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    /// A collapsible section heading: the whole line toggles, and a chevron shows the state. When
+    /// collapsed it shows how many rows it hides, so a closed section still says what's inside.
+    private func sectionHeading(_ title: String, isExpanded: Binding<Bool>, count: Int? = nil) -> some View {
+        Button {
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { isExpanded.wrappedValue.toggle() }
+        } label: {
+            HStack(spacing: 4) {
+                Text(title)
+                Spacer(minLength: 4)
+                if !isExpanded.wrappedValue, let count, count > 0 {
+                    Text(count, format: .number)
+                        .font(AtlasFont.metadata)
+                        .monospacedDigit()
+                        .transition(.opacity)
+                }
+                Image(systemName: "chevron.right")
+                    .font(AtlasIcon.disclosure)
+                    .accessibilityHidden(true)
+                    .rotationEffect(.degrees(isExpanded.wrappedValue ? 90 : 0))
+            }
+            .font(AtlasFont.caption)
+            .foregroundStyle(AtlasColor.muted)
+            .padding(.horizontal, AtlasSpace.s)
+            .padding(.bottom, AtlasSpace.xs)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.top, AtlasSpace.l)
+        .help(isExpanded.wrappedValue ? "Hide \(title)" : "Show \(title)")
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityValue(isExpanded.wrappedValue ? "Expanded" : "Collapsed")
+    }
+
     private func sidebarHeading(_ title: String) -> some View {
         Text(title)
             .font(AtlasFont.caption)
@@ -172,6 +187,12 @@ extension LibraryView {
             .padding(.horizontal, AtlasSpace.s)
             .padding(.bottom, AtlasSpace.xs)
             .accessibilityAddTraits(.isHeader)
+    }
+
+    private func agentHelp(_ agent: Agent) -> String {
+        let count = model.skillCountsByAgent[agent, default: 0]
+        let skills = count == 0 ? "No skills yet" : "\(count) \(count == 1 ? "skill" : "skills")"
+        return [agent.name, agent.maker, skills].compactMap { $0 }.joined(separator: " · ")
     }
 
     private func sidebarCount(for filter: LibraryFilter) -> Int? {
@@ -184,15 +205,21 @@ extension LibraryView {
 
     private func filterRow(_ value: LibraryFilter) -> some View {
         let selected = currentFilter == value
+        let agent: Agent? = if case .agent(let agent) = value { agent } else { nil }
+        let count = sidebarCount(for: value)
         return Button { select(value) } label: {
             SidebarRow(
                 title: value.title,
                 icon: value.icon,
-                agent: { if case .agent(let agent) = value { agent } else { nil } }(),
-                count: sidebarCount(for: value),
-                selected: selected
+                agent: agent,
+                count: count,
+                selected: selected,
+                // An installed agent no skill reaches yet reads quieter than the ones in use.
+                muted: agent != nil && count == 0 && !selected,
+                subtitle: agent.flatMap(\.maker)
             )
         }
+        .help(agent.map(agentHelp) ?? "")
         .buttonStyle(SidebarButtonStyle(selected: selected, focused: selected && sidebarFocused, namespace: sidebarSelection))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -205,12 +232,14 @@ private struct SidebarRow: View {
     let count: Int?
     let selected: Bool
     var muted = false
+    /// A quiet second line, such as who makes an agent and what kind it is.
+    var subtitle: String? = nil
 
     var body: some View {
         HStack(spacing: AtlasSpace.s) {
             Group {
                 if let agent {
-                    AgentLogo(agent: agent)
+                    AgentLogo(agent: agent).opacity(muted ? 0.5 : 1)
                 } else {
                     Image(systemName: icon)
                         .foregroundStyle(selected ? AtlasColor.ink : AtlasColor.muted)
@@ -219,9 +248,17 @@ private struct SidebarRow: View {
             .frame(width: 18, height: 16)
             // One weight for every state: swapping to semibold on selection made titles jump wider.
             // The pill and the icon turning ink carry the selection.
-            Text(title)
-                .font(AtlasFont.body)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title)
+                    .font(AtlasFont.body)
+                    .lineLimit(1)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(AtlasFont.metadata)
+                        .foregroundStyle(AtlasColor.muted)
+                        .lineLimit(1)
+                }
+            }
             Spacer(minLength: 3)
             if let count {
                 Text(count, format: .number)
@@ -231,6 +268,8 @@ private struct SidebarRow: View {
                     .contentTransition(.numericText())
             }
         }
+        // Two-line rows get room above and below, so stacked rows don't touch.
+        .padding(.vertical, subtitle == nil ? 0 : 4)
         .foregroundStyle(muted ? AtlasColor.muted : AtlasColor.ink)
     }
 }
@@ -253,7 +292,7 @@ private struct SidebarButtonStyle: ButtonStyle {
         let namespace: Namespace.ID
 
         var body: some View {
-            let shape = RoundedRectangle(cornerRadius: 7)
+            let shape = RoundedRectangle(cornerRadius: AtlasRadius.row, style: .continuous)
             configuration.label
                 .padding(.horizontal, AtlasSpace.s)
                 .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)

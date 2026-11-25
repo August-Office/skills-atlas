@@ -59,11 +59,11 @@ T3 Code is an orchestration app with no skills folder of its own. Atlas shows th
 
 ## Phase 3: Native experience
 
-- Sidebar: Library (All, Discover, Updates, Activity, Health, Favourites, Recently Added), Agents, Projects.
+- Sidebar: Library (Home, All Skills, Favourites), collapsible Library Tools (Updates, Activity, Health, Multiple Versions, Plugin Cache), Projects and Agents. Home includes Skills.sh search and Featured Collections; Recently Added is a switch in All Skills.
 - Sortable and filterable library.
 - Inspector tabs: Versions, Security, Locations.
 - Lightweight editor: frontmatter, Markdown preview, validation, templates.
-- Command palette and keyboard workflows.
+- Command palette and keyboard workflows. Done: Quick Find (⌥⌘K) from any app.
 
 ## Phase 4: Discovery and updates
 

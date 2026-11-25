@@ -51,6 +51,23 @@ struct RunnerTests {
         #expect(result.err.contains("Unknown command") && result.err.contains("Usage: atlas"))
         let flag = await home.run(["list", "--nope"])
         #expect(flag.code == 2 && flag.err.contains("Usage: atlas list"))
+        // A group without its subcommand must fail, not print help and pass.
+        let group = await home.run(["lock"])
+        #expect(group.code == ExitCode.usage && group.out.isEmpty && group.err.contains("verify"))
+        let nothing = await home.run([])
+        #expect(nothing.code == ExitCode.usage && nothing.out.isEmpty)
+        // `--version` is only `atlas --version`; after a subcommand it must not print and pass.
+        let version = await home.run(["list", "--json", "--version"])
+        #expect(version.code == ExitCode.usage && version.out.isEmpty && version.err.contains("Unknown option '--version'"))
+        let help = await home.run(["help", "list", "extra"])
+        #expect(help.code == ExitCode.usage && help.out.isEmpty && help.err.contains("No help for “list extra”."))
+    }
+
+    @Test func completionScriptGoesToStdout() async throws {
+        let home = try Home()
+        defer { home.cleanUp() }
+        let result = await home.run(["--generate-completion-script", "zsh"])
+        #expect(result.code == 0 && result.out.hasPrefix("#compdef atlas") && result.err.isEmpty)
     }
 
     @Test func helpAndVersionGoToStdout() async throws {

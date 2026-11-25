@@ -43,18 +43,14 @@ struct RuntimeFailure: Error { let message: String }
 public enum AtlasCommandLine {
     /// Runs the tool and returns its exit code.
     public static func run(_ arguments: [String], streams: Streams = .standard, environment: Environment = .current) async -> Int32 {
-        switch ArgumentParser.parse(arguments) {
-        case .failure(let error):
-            streams.err("atlas: \(error.message)\n")
-            streams.err(Usage.text(for: error.topic).trimmingTrailingNewlines())
+        switch InvocationParser.parse(arguments) {
+        case .usageError(let text):
+            streams.err(text)
             return ExitCode.usage
-        case .success(.help(let topic)):
-            streams.out(Usage.text(for: topic).trimmingTrailingNewlines())
+        case .output(let text):
+            streams.out(text)
             return ExitCode.success
-        case .success(.version):
-            streams.out("atlas \(Usage.version)")
-            return ExitCode.success
-        case .success(let invocation):
+        case .invocation(let invocation):
             do {
                 return try await execute(invocation, streams: streams, environment: environment)
             } catch let failure as RuntimeFailure {
@@ -68,9 +64,6 @@ public enum AtlasCommandLine {
 
     private static func execute(_ invocation: Invocation, streams: Streams, environment: Environment) async throws -> Int32 {
         switch invocation {
-        case .help, .version:
-            return ExitCode.success
-
         case .list(let project, let json):
             let session = ReadOnlySession(environment)
             defer { session.finish() }

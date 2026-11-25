@@ -10,6 +10,8 @@ First public release (0.1.0). When it ships, this section becomes `## [0.1.0] - 
 
 ### Security
 
+- File previews refuse symbolic links anywhere inside a skill's folder, so a planted link can't show a file from outside it.
+
 - Collection and backup archives are now extracted with Atlas's strict ZIP reader instead of `ditto`, so an entry that inflates past its declared size, or a Windows-made entry the size check skipped, can no longer fill the disk.
 - Links in a skill's instructions open only for `https`, `http` and `mailto`. A `file:` link or another app's URL scheme shows as plain text, and **Open** refuses a `SKILL.md` that links to anything other than a Markdown file.
 - Installed files get plain permissions (0644, or 0755 when executable); setuid, setgid, sticky and group/other write bits are dropped.
@@ -18,6 +20,12 @@ First public release (0.1.0). When it ships, this section becomes `## [0.1.0] - 
 
 ### Added
 
+- **Home** merges the old Discover page: one search box searches Skills.sh or your library, with topic shortcuts, **Featured Collections** of open-source skill repositories, and a Popular list that loads only when you ask.
+- **Quick Find** (⌥⌘K) searches your library from any app. Change the shortcut and turn on **Open at Login** in Settings.
+- **Sync iCloud** shares every personal skill and installs what your other Macs shared, so each Mac has the same skills. Stop Syncing keeps a skill out until you add it again.
+- Author avatars and GitHub profiles for skills from GitHub, cached on disk for a day. Turn them off in Settings.
+- Syntax colouring for scripts in the Files tab and in diffs. Invisible characters that can disguise code, such as right-to-left overrides, show as visible markers.
+- `atlas` command-line help for every command, `atlas --version`, and shell completions (`--generate-completion-script zsh|bash|fish`).
 - Native SwiftUI app for macOS 14 Sonoma and later, universal for Apple silicon and Intel, with a
   core library (`AtlasCore`) that has no UI.
 - Library of every skill on the Mac across 21 [supported agents](docs/AGENTS.md), with search, a Home

@@ -2,10 +2,11 @@ import AtlasCore
 import Foundation
 
 /// What the sidebar shows: a page such as Home, or a filtered list of skills.
+/// Home includes Discover; Recently Added is a switch inside All Skills.
 enum LibraryFilter: Hashable {
-    case home, discover, activity, updates, health, all, favourites, recent, variants, cache, agent(Agent), project(UUID)
+    case home, activity, updates, health, all, favourites, variants, cache, agent(Agent), project(UUID)
 
-    var showsSkills: Bool { ![.home, .discover, .activity, .updates, .health].contains(self) }
+    var showsSkills: Bool { ![.home, .activity, .updates, .health].contains(self) }
 
     var isAgent: Bool {
         if case .agent = self { true } else { false }
@@ -14,13 +15,11 @@ enum LibraryFilter: Hashable {
     var title: String {
         switch self {
         case .home: "Home"
-        case .discover: "Discover"
         case .activity: "Activity"
         case .updates: "Updates"
         case .health: "Health"
         case .all: "All Skills"
         case .favourites: "Favourites"
-        case .recent: "Recently Added"
         case .variants: "Multiple Versions"
         case .cache: "Plugin Cache"
         case .agent(let agent): agent.name
@@ -31,13 +30,11 @@ enum LibraryFilter: Hashable {
     var icon: String {
         switch self {
         case .home: "house"
-        case .discover: "globe"
         case .activity: "chart.bar"
         case .updates: "arrow.down.circle"
         case .health: "stethoscope"
         case .all: "square.grid.2x2"
         case .favourites: "star"
-        case .recent: "clock"
         case .variants: "square.on.square"
         case .cache: "shippingbox"
         case .agent(let agent): agent.icon
@@ -47,10 +44,9 @@ enum LibraryFilter: Hashable {
 
     func contains(_ skill: Skill, favourites: Set<String> = []) -> Bool {
         switch self {
-        case .home, .discover, .activity, .updates, .health: false
+        case .home, .activity, .updates, .health: false
         case .all: !skill.isCacheOnly
         case .favourites: favourites.contains(skill.id)
-        case .recent: !skill.isCacheOnly && (skill.addedDate ?? .distantPast) > Date().addingTimeInterval(-14 * 86_400)
         case .variants: skill.hasDifferentPackages && !skill.isCacheOnly
         case .cache: skill.locations.contains { $0.scope == .cache }
         case .agent(let agent): skill.locations.contains { $0.scope != .cache && $0.agents.contains(agent) }
@@ -88,5 +84,10 @@ extension Skill {
     /// "First seen" isn't used because it's today for everything on a fresh history.
     var addedDate: Date? {
         latestInstall ?? activeLocations.compactMap { $0.installedAt ?? $0.folderCreatedAt }.max()
+    }
+
+    /// Installed or first seen in the last two weeks: what All Skills shows under Recently Added.
+    var isRecentlyAdded: Bool {
+        !isCacheOnly && (addedDate ?? .distantPast) > Date().addingTimeInterval(-14 * 86_400)
     }
 }

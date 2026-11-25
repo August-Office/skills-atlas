@@ -121,6 +121,9 @@ struct ActivityIndexTests {
         #expect(Set(summary.breakdown(by: .project, skill: id("verify")).map(\.id)) == ["/Users/me/Projects/app", "/Users/me/Projects/other"])
         #expect(Set(summary.breakdown(by: .agent).map(\.id)) == [Agent.claude.rawValue, Agent.codex.rawValue])
         #expect(summary.daily().map { $0.counts.observed + $0.counts.inferred } == [2, 1, 1])
+        // One day's breakdown: the last day only had the Codex read.
+        let lastDay = try #require(summary.daily().last?.day)
+        #expect(summary.breakdown(by: .agent, day: lastDay).map(\.id) == [Agent.codex.rawValue])
         #expect(summary.details(for: id("verify")).daily.count == 2)
         #expect(summary.totals.observed == 3)
 

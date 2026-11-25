@@ -11,17 +11,34 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/jpsim/Yams.git", from: "6.0.0"),
         // App target only: automatic updates. AtlasCore stays free of UI and network-update code.
-        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.6.0")
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.6.0"),
+        // App target only: avatars cached on disk and Open at Login. KeyboardShortcuts and Highlightr
+        // are vendored below; see their VENDORED.md for why.
+        .package(url: "https://github.com/kean/Nuke", from: "12.8.0"),
+        .package(url: "https://github.com/sindresorhus/LaunchAtLogin-Modern", from: "1.1.0"),
+        // Command-line tool only.
+        .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0")
     ],
     targets: [
         .target(name: "AtlasCore", dependencies: ["Yams"]),
         .executableTarget(
             name: "SkillsAtlas",
-            dependencies: ["AtlasCore", .product(name: "Sparkle", package: "Sparkle")],
-            resources: [.copy("Fonts"), .copy("AgentLogos")]
+            dependencies: [
+                "AtlasCore",
+                .product(name: "Sparkle", package: "Sparkle"),
+                .product(name: "Nuke", package: "Nuke"),
+                .product(name: "LaunchAtLogin", package: "LaunchAtLogin-Modern"),
+                "KeyboardShortcuts",
+                "Highlightr"
+            ],
+            resources: [.copy("Fonts"), .copy("AgentLogos"), .copy("Highlightr")]
         ),
+        // Vendored, with no SwiftPM resources: their bundle lookup fails in a signed app on another Mac.
+        // Swift 5 mode, as upstream builds them.
+        .target(name: "KeyboardShortcuts", exclude: ["LICENSE", "VENDORED.md"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .target(name: "Highlightr", exclude: ["LICENSE", "VENDORED.md"], swiftSettings: [.swiftLanguageMode(.v5)]),
         // Command-line front end. The logic lives in AtlasCLI so tests can import it.
-        .target(name: "AtlasCLI", dependencies: ["AtlasCore"]),
+        .target(name: "AtlasCLI", dependencies: ["AtlasCore", .product(name: "ArgumentParser", package: "swift-argument-parser")]),
         .executableTarget(name: "atlas", dependencies: ["AtlasCLI"]),
         .testTarget(name: "AtlasCoreTests", dependencies: ["AtlasCore"]),
         .testTarget(name: "AtlasCLITests", dependencies: ["AtlasCLI", "AtlasCore"])

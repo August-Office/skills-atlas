@@ -70,6 +70,26 @@ final class DirectorySearch {
         }
     }
 
+    /// What Home's search does on Skills.sh: a pasted `npx skills add …` goes to Install From a Source,
+    /// which reads it without running it; anything else searches. Returns true when it went to sources.
+    @discardableResult
+    func submitFromField() -> Bool {
+        if SkillsCLICommand.looksLikeCommand(query) {
+            let sources = SourceBrowser.shared
+            sources.address = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            query = ""
+            reset()
+            Task { await sources.listAddress() }
+            return true
+        }
+        submit()
+        return false
+    }
+
+    var hasResults: Bool {
+        if case .results = status { true } else { false }
+    }
+
     func show(_ skill: DirectorySkill) {
         query = skill.page?.absoluteString ?? skill.id
         request = nil
@@ -97,7 +117,6 @@ struct DirectoryView: View {
     @Bindable var search: DirectorySearch
     let model: LibraryModel
     let openLibrarySkill: (String) -> Void
-    @FocusState private var searchFocused: Bool
     @State private var downloading: DirectorySkill?
     @State private var downloadFailure: DownloadFailure?
     @State private var review: ImportRequest?
@@ -106,8 +125,6 @@ struct DirectoryView: View {
         let skill: DirectorySkill
         let message: String
     }
-
-    private var topics: [String] { DirectorySearch.topics }
 
     private var installed: [String: Skill] {
         var matches: [String: Skill] = [:]
@@ -121,28 +138,15 @@ struct DirectoryView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: AtlasSpace.xl) {
-                VStack(alignment: .leading, spacing: AtlasSpace.xs) {
-                    Text("Discover")
-                        .atlasTitle()
-                        .accessibilityAddTraits(.isHeader)
-                    Text("Find skills on Skills.sh and review them before installing.")
-                        .foregroundStyle(AtlasColor.muted)
-                }
-                searchBar
-                topicShortcuts
-                if let failure = downloadFailure {
-                    downloadError(failure)
-                }
-                results
-                DiscoverSourcesSection(model: model, openLibrarySkill: openLibrarySkill)
+        // Search and topics live in Home's search field; this is the results and popular list under it.
+        VStack(alignment: .leading, spacing: AtlasSpace.l) {
+            if let failure = downloadFailure {
+                downloadError(failure)
             }
-            .frame(maxWidth: 1050, alignment: .leading)
-            .padding(AtlasSpace.page)
-            .frame(maxWidth: .infinity)
+            results
         }
-        .background(AtlasColor.canvas)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: search.request?.id) { downloadFailure = nil }
         .onChange(of: search.query) { _, query in
             if query.isEmpty {
                 search.reset()
@@ -150,7 +154,6 @@ struct DirectoryView: View {
                 downloading = nil
             }
         }
-        .task { await search.loadPopular() }
         .task(id: search.request?.id) {
             if let request = search.request, case .loading = search.status { await search.fetch(request) }
         }
@@ -162,47 +165,6 @@ struct DirectoryView: View {
         }
     }
 
-    private var searchBar: some View {
-        HStack(spacing: 8) {
-            AtlasSearchField(prompt: "Search by name or topic, or paste a Skills.sh link or npx skills add command",
-                             accessibilityTitle: "Search Skills.sh", text: $search.query, focus: $searchFocused)
-                .onSubmit(submit)
-            Button("Search", action: submit)
-                .buttonStyle(AtlasButtonStyle(prominent: true))
-                .disabled(!search.canSubmit || downloading != nil)
-        }
-    }
-
-    private var topicShortcuts: some View {
-        VStack(alignment: .leading, spacing: AtlasSpace.s) {
-            Text("Browse by Topic").font(AtlasFont.label).accessibilityAddTraits(.isHeader)
-            // One row when it fits, otherwise two rows of three. Six fixed columns were wider than
-            // the page at the narrowest window and pushed the sidebar off-screen.
-            ViewThatFits(in: .horizontal) {
-                topicRow(topics)
-                VStack(spacing: AtlasSpace.s) {
-                    topicRow(Array(topics.prefix(3)))
-                    topicRow(Array(topics.dropFirst(3)))
-                }
-            }
-            .disabled(downloading != nil)
-        }
-    }
-
-    private func topicRow(_ topics: [String]) -> some View {
-        HStack(spacing: AtlasSpace.s) {
-            ForEach(topics, id: \.self) { topic in
-                Button {
-                    search.query = topic
-                    submit()
-                } label: {
-                    Text(topic).lineLimit(1).frame(minWidth: 110, maxWidth: .infinity)
-                }
-                .buttonStyle(AtlasButtonStyle())
-            }
-        }
-    }
-
     @ViewBuilder
     private var results: some View {
         switch search.status {
@@ -211,7 +173,25 @@ struct DirectoryView: View {
             case .loaded(let skills):
                 skillList(skills, title: "Popular on Skills.sh",
                           subtitle: "Choose Review to download a skill and check every file before anything is installed.")
-            case .loading, .idle:
+            case .idle:
+                // Home is the start page, so the popular list waits to be asked for: opening Atlas
+                // shouldn't contact Skills.sh. Once loaded it stays for the rest of the launch.
+                AtlasCard(fill: AtlasColor.inset) {
+                    HStack(spacing: AtlasSpace.m) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Popular on Skills.sh").font(AtlasFont.section).accessibilityAddTraits(.isHeader)
+                            Text("The most-installed skills across common topics. Loads from Skills.sh when you ask.")
+                                .font(AtlasFont.caption)
+                                .foregroundStyle(AtlasColor.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: AtlasSpace.s)
+                        Button("Show Popular Skills") { Task { await search.loadPopular() } }
+                            .buttonStyle(AtlasButtonStyle())
+                    }
+                    .padding(AtlasSpace.l)
+                }
+            case .loading:
                 AtlasProgress("Loading popular skills…")
             case .failed:
                 Label("Choose Review to download a skill and check every file before anything is installed.",
@@ -229,7 +209,7 @@ struct DirectoryView: View {
             Label("No matches. Try a shorter search or a different term.", systemImage: "magnifyingglass")
                 .foregroundStyle(AtlasColor.muted)
         case .results(let skills):
-            skillList(skills, title: skills.count == 1 ? "1 Skill" : "\(skills.count) Skills", subtitle: nil)
+            skillList(skills, title: skills.count == 1 ? "1 Skill on Skills.sh" : "\(skills.count) Skills on Skills.sh", subtitle: nil)
         }
     }
 
@@ -249,8 +229,6 @@ struct DirectoryView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(AtlasSpace.l)
-                .background(AtlasColor.inset)
-                AtlasDivider()
                 ForEach(skills) { skill in
                     resultRow(skill, installedSkill: installed[skill.id.lowercased()])
                     if skill.id != skills.last?.id { AtlasDivider().padding(.horizontal, AtlasSpace.l) }
@@ -344,21 +322,6 @@ struct DirectoryView: View {
         }
         .font(AtlasFont.caption)
         .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func submit() {
-        guard downloading == nil else { return }
-        downloadFailure = nil
-        // A pasted `npx skills add …` belongs to Install From a Source, which reads it without running it.
-        if SkillsCLICommand.looksLikeCommand(search.query) {
-            let sources = SourceBrowser.shared
-            sources.address = search.query.trimmingCharacters(in: .whitespacesAndNewlines)
-            search.query = ""
-            search.reset()
-            Task { await sources.listAddress() }
-            return
-        }
-        search.submit()
     }
 
     private func download(_ skill: DirectorySkill) async {

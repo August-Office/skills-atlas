@@ -6,13 +6,26 @@ import SwiftUI
 
 @main
 struct SkillsAtlasApp: App {
-    @State private var library = LibraryModel()
+    @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
+    @State private var library: LibraryModel
     @State private var updater = AppUpdater()
+    @Environment(\.openWindow) private var openWindow
+
+    init() {
+        let library = LibraryModel()
+        _library = State(initialValue: library)
+        // The Quick Find shortcut works from any app, so it's registered at launch, not with a window.
+        QuickFind.shared.register(model: library)
+    }
 
     var body: some Scene {
+        // Read here rather than from a window, so Quick Find and the Dock icon can open the library
+        // window even when none is showing.
+        let _ = QuickFind.shared.openWindow = openWindow
         Window("Skills Atlas", id: "library") {
             LibraryView(model: library)
-                .frame(minWidth: 920, minHeight: 560)
+                // 95 pt wider than before, matching the wider sidebar, so the list and inspector keep their room.
+                .frame(minWidth: 1015, minHeight: 560)
                 // Started once the window is up: a Sparkle prompt shown during launch kept SwiftUI
                 // from opening the library window at all.
                 .onAppear { updater.start() }
@@ -45,6 +58,19 @@ struct SkillsAtlasApp: App {
         Settings {
             SettingsView(model: library)
         }
+    }
+}
+
+/// Keeps Atlas running with the library window closed, so the Quick Find shortcut, iCloud sync and
+/// update checks carry on. Clicking the Dock icon brings the window back.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard !flag else { return true }
+        QuickFind.shared.showLibrary()
+        return false
     }
 }
 
@@ -95,7 +121,36 @@ final class LibraryModel {
     private(set) var skills: [Skill] = []
     private(set) var skillCountsByAgent: [Agent: Int] = [:]
     private(set) var issues: [ScanIssue] = []
-    private(set) var loading = false
+    private(set) var loading = false {
+        didSet { updateShowsLoading() }
+    }
+    /// What the toolbar and list footer show. Background rescans (file changes, iCloud sync every
+    /// 30 seconds) usually finish in a fraction of a second; flashing a spinner for each one made the
+    /// toolbar flicker. A scan shows only once it has run for a moment, and then stays long enough to read.
+    private(set) var showsLoading = false
+    @ObservationIgnored private var loadingIndicator: Task<Void, Never>?
+    @ObservationIgnored private var loadingShownAt: Date?
+
+    private func updateShowsLoading() {
+        loadingIndicator?.cancel()
+        if loading {
+            guard !showsLoading else { return }
+            loadingIndicator = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(400))
+                guard !Task.isCancelled, let self, self.loading else { return }
+                self.showsLoading = true
+                self.loadingShownAt = .now
+            }
+        } else if showsLoading {
+            let shown = Date.now.timeIntervalSince(loadingShownAt ?? .distantPast)
+            loadingIndicator = Task { [weak self] in
+                // At least half a second on screen, so it reads as progress rather than a blink.
+                if shown < 0.5 { try? await Task.sleep(for: .milliseconds(Int((0.5 - shown) * 1000))) }
+                guard !Task.isCancelled, let self, !self.loading else { return }
+                self.showsLoading = false
+            }
+        }
+    }
     private(set) var hasLoaded = false
     private(set) var hasLoadedPluginCache = false
     private(set) var recentlyOpened = UserDefaults.standard.dictionary(forKey: "recentSkillViews") as? [String: Date] ?? [:]
@@ -104,6 +159,11 @@ final class LibraryModel {
     private(set) var iCloudWorking = false
     private(set) var iCloudReport: ICloudSyncReport?
     private(set) var iCloudError: String?
+    /// Set by Sync iCloud: every sync also shares personal skills that aren't in iCloud yet, so every
+    /// Mac ends up with the same skills, including ones added later.
+    private(set) var iCloudSyncsEverything = UserDefaults.standard.bool(forKey: "iCloudSyncEverything")
+    /// Personal skills the last sync couldn't share, with why.
+    private(set) var iCloudSkipped: [String] = []
     var importing: ImportRequest?
     var removing: RemovalRequest?
     var bulkRemoval: BulkRemovalRequest?
@@ -116,6 +176,8 @@ final class LibraryModel {
     var outdatedSkillIDs: Set<String> = []
     var inspectorTab: InspectorTab = .overview
     var installedSkillID: String?
+    /// Set by Quick Find: the library window shows All Skills with this skill selected, then clears it.
+    var revealSkillID: String?
     var creatingSkill = false
     var planRequest: PlanRequest?
     #if DEBUG
@@ -273,9 +335,28 @@ final class LibraryModel {
         if iCloudEnabled { await refresh() }
     }
 
+    /// The one-button sync: turns iCloud on if needed, shares every personal skill on this Mac and
+    /// installs what other Macs shared. Later syncs keep doing both.
+    func syncEverythingWithICloud() async {
+        iCloudSyncsEverything = true
+        UserDefaults.standard.set(true, forKey: "iCloudSyncEverything")
+        if iCloudEnabled {
+            await syncICloud(reloadCatalog: true)
+        } else {
+            await enableICloud()
+            if !iCloudEnabled {
+                iCloudSyncsEverything = false
+                UserDefaults.standard.set(false, forKey: "iCloudSyncEverything")
+            }
+        }
+    }
+
     func disableICloud() async {
         guard !iCloudWorking else { return }
         iCloudEnabled = false
+        iCloudSyncsEverything = false
+        iCloudSkipped = []
+        UserDefaults.standard.set(false, forKey: "iCloudSyncEverything")
         UserDefaults.standard.set(false, forKey: "iCloudSyncEnabled")
         iCloudReport = nil
         iCloudError = nil
@@ -290,12 +371,20 @@ final class LibraryModel {
         iCloudWorking = true
         defer { iCloudWorking = false }
         iCloudError = nil
+        var shared = 0
         do {
+            if iCloudSyncsEverything {
+                let summary = try await library.addAllToICloud(skills, folder: iCloudFolder)
+                shared = summary.added
+                iCloudSkipped = summary.skipped
+            }
             iCloudReport = try await library.syncICloud(folder: iCloudFolder)
         } catch {
             iCloudError = error.localizedDescription
+            // The last pass's skipped list no longer describes anything; the error says what happened.
+            iCloudSkipped = []
         }
-        if reloadCatalog || iCloudReport?.libraryChanged == true { await reload() }
+        if reloadCatalog || shared > 0 || iCloudReport?.libraryChanged == true { await reload() }
     }
 
     func updateICloud(_ action: ICloudSkillAction) async {

@@ -2,14 +2,50 @@ import AtlasCore
 import Charts
 import SwiftUI
 
+/* ─────────────────────────────────────────────────────────
+ * HOME ENTRANCE STORYBOARD   (first visit after launch only)
+ *
+ *    0ms   art fades in, rises 10 pt
+ *   90ms   title and skill count fade in, rise 8 pt
+ *  170ms   search field fades in, rises 8 pt
+ *  250ms   suggestions fade in
+ *  330ms   recent skills fade in
+ *
+ * Later visits show everything at once: Home is opened often, and
+ * replaying the sequence every time would only slow people down.
+ * Reduce Motion skips straight to the end.
+ * ───────────────────────────────────────────────────────── */
+private enum Entrance {
+    /// Delay of each stage from the start, in milliseconds.
+    static let timing = [0, 90, 170, 250, 330]
+    static let art = 1, title = 2, search = 3, suggestions = 4, content = 5
+    static let done = 5
+    static let rise: CGFloat = 8
+    static let artRise: CGFloat = 10
+    static let spring = Animation.spring(duration: 0.55, bounce: 0)
+}
+
 struct HomeDashboard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("showHomeActivity") private var showActivity = false
     let model: LibraryModel
+    /// Skills.sh search, shared with the inspector's "find on Skills.sh" links.
+    @Bindable var search: DirectorySearch
+    /// A one-shot request from elsewhere in the app, such as the Install menu. Cleared when handled.
+    @Binding var request: HomeRequest?
     let browseLibrary: () -> Void
-    let discover: () -> Void
     let openSkill: (String) -> Void
+    var searchLibrary: (String) -> Void = { _ in }
     var openICloud: () -> Void = {}
+
+    @MainActor private static var entrancePlayed = false
+    @State private var stage = HomeDashboard.entrancePlayed ? Entrance.done : 0
+    @State private var query = ""
+    @AppStorage("homeSearchScope") private var scope = HomeSearchScope.directory
+    @State private var focusField = 0
+    /// Bumped when a pasted Skills CLI command goes to Install From a Source.
+    @State private var sourcesScrolls = 0
+    @State private var orb = OrbState()
 
     private struct DailyCalls: Identifiable {
         let date: Date
@@ -28,70 +64,244 @@ struct HomeDashboard: View {
     private var skills: [Skill] { model.skills.filter { !$0.isCacheOnly } }
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
-            VStack(alignment: .leading, spacing: AtlasSpace.xl) {
-                Text("Your Skill Library")
-                    .atlasTitle()
-                    .accessibilityAddTraits(.isHeader)
-
-                if !model.hasLoaded {
-                    AtlasProgress("Looking for skills on this Mac…")
-                } else if skills.isEmpty {
-                    ContentUnavailableView {
-                        Label("Find Your First Skill", systemImage: "square.grid.2x2")
-                    } description: {
-                        Text("Skills give your coding agents instructions for specific tasks. Browse the directory or install a skill you already have.")
-                    } actions: {
-                        Button("Discover Skills", action: discover)
-                            .buttonStyle(AtlasButtonStyle(prominent: true))
-                        Button("Install from a Folder…", action: model.chooseImport)
-                            .buttonStyle(AtlasButtonStyle())
+            VStack(spacing: 0) {
+                hero
+                VStack(alignment: .leading, spacing: AtlasSpace.xl) {
+                    if model.hasLoaded && !skills.isEmpty {
+                        recents
                     }
-                    .frame(maxWidth: .infinity, minHeight: 260)
-                } else {
-                    librarySummary
-                    recents
-                    DisclosureGroup("Skill Activity", isExpanded: $showActivity) {
-                        usage.padding(.top, AtlasSpace.m)
+                    FeaturedCollectionsSection(model: model) { sourcesScrolls += 1 }
+                        .id(Section.featured)
+                    DirectoryView(search: search, model: model, openLibrarySkill: openSkill)
+                        .id(Section.directory)
+                    if model.hasLoaded && !skills.isEmpty {
+                        DisclosureGroup("Skill Activity", isExpanded: $showActivity) {
+                            usage.padding(.top, AtlasSpace.m)
+                        }
+                        .font(AtlasFont.label)
                     }
-                    .font(AtlasFont.label)
+                    DiscoverSourcesSection(model: model, openLibrarySkill: openSkill)
+                        .id(Section.sources)
                 }
+                .padding(.top, 48)
+                .entrance(stage >= Entrance.content, rise: Entrance.rise)
                 if model.iCloudEnabled {
                     Button(action: openICloud) {
                         Label(iCloudStatus, systemImage: "icloud")
                     }
                     .buttonStyle(AtlasButtonStyle())
+                    .padding(.top, AtlasSpace.xl)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .frame(maxWidth: 1050, alignment: .leading)
-            .padding(AtlasSpace.page)
+            // One reading column, like a conversation: wide windows add margin, not line length.
+            .frame(maxWidth: 680)
+            .padding(.horizontal, AtlasSpace.page)
+            .padding(.top, AtlasSpace.xl)
+            .padding(.bottom, AtlasSpace.page)
             .frame(maxWidth: .infinity)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: model.activitySummary == nil)
         }
         .background(AtlasColor.canvas)
+        // Results and the source field sit below the fold: bring them up when they're asked for.
+        .onChange(of: search.request?.id) { _, id in
+            if id != nil { scroll(proxy, to: .directory) }
+        }
+        // Again once results arrive: the list above them can still be settling when the search starts.
+        .onChange(of: search.hasResults) { _, loaded in
+            if loaded { scroll(proxy, to: .directory) }
+        }
+        .onChange(of: sourcesScrolls) { scroll(proxy, to: .sources) }
+        // Initial too: the request often creates Home, so it's already set when Home first appears.
+        .onChange(of: request, initial: true) { _, request in
+            guard let request else { return }
+            self.request = nil
+            switch request {
+            case .searchSkillsSh:
+                scope = .directory
+                focusField += 1
+            case .showResults:
+                scrollSoon(proxy, to: .directory)
+            case .showSources:
+                scrollSoon(proxy, to: .sources)
+            case .showFeatured:
+                scrollSoon(proxy, to: .featured)
+            }
+        }
+        }
+        .coordinateSpace(name: Self.space)
+        .onContinuousHover(coordinateSpace: .named(Self.space), perform: pointerMoved)
+        .task { await playEntrance() }
     }
 
-    private var librarySummary: some View {
-        AtlasCard(fill: AtlasColor.inset) {
-            // Heading and sentence read as one unit; the actions sit apart from them.
-            VStack(alignment: .leading, spacing: AtlasSpace.l + AtlasSpace.xs) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("\(skills.count.formatted()) \(skills.count == 1 ? "skill" : "skills") on this Mac")
-                        .atlasHeading()
-                        .contentTransition(.numericText())
-                        .accessibilityAddTraits(.isHeader)
-                    Text("Open a skill to read its instructions and see which agents can use it.")
-                        .foregroundStyle(AtlasColor.muted)
-                }
-                HStack(spacing: AtlasSpace.s) {
-                    Button("Browse Library", action: browseLibrary)
-                        .buttonStyle(AtlasButtonStyle(prominent: true))
-                    Button("Discover Skills", action: discover)
-                        .buttonStyle(AtlasButtonStyle())
+    private nonisolated static let space = "home"
+
+    private enum Section: Hashable { case featured, directory, sources }
+
+    /// For requests that arrive with Home: waits a moment so the page has laid out before scrolling.
+    private func scrollSoon(_ proxy: ScrollViewProxy, to section: Section) {
+        Task {
+            try? await Task.sleep(for: .milliseconds(150))
+            scroll(proxy, to: section)
+        }
+    }
+
+    private func scroll(_ proxy: ScrollViewProxy, to section: Section) {
+        withAnimation(reduceMotion ? nil : .spring(duration: 0.5, bounce: 0)) {
+            proxy.scrollTo(section, anchor: .top)
+        }
+    }
+
+    /// Points the orb's light at the pointer anywhere on Home; turns it back to rest when it leaves.
+    private func pointerMoved(_ phase: HoverPhase) {
+        guard !reduceMotion else { return }
+        switch phase {
+        case .active(let location):
+            guard let centre = orb.centre else { return }
+            let offset = CGVector(dx: location.x - centre.x, dy: location.y - centre.y)
+            let distance = hypot(offset.dx, offset.dy)
+            guard distance > 1 else { return }
+            let toward = CGVector(dx: offset.dx / distance, dy: offset.dy / distance)
+            let reach = OrbMotion.maxLean * min(1, distance / OrbMotion.leanDistance)
+            withAnimation(OrbMotion.follow) {
+                orb.direction = toward
+                orb.glow = max(0, 1 - distance / OrbMotion.nearDistance)
+                orb.lean = CGVector(dx: toward.dx * reach, dy: toward.dy * reach)
+            }
+        case .ended:
+            withAnimation(OrbMotion.settle) {
+                orb.direction = OrbMotion.restDirection
+                orb.glow = 0
+                orb.lean = .zero
+            }
+        }
+    }
+
+    private func playEntrance() async {
+        guard stage < Entrance.done else { return }
+        Self.entrancePlayed = true
+        if reduceMotion {
+            stage = Entrance.done
+            return
+        }
+        var elapsed = 0
+        for (index, delay) in Entrance.timing.enumerated() {
+            try? await Task.sleep(for: .milliseconds(delay - elapsed))
+            elapsed = delay
+            withAnimation(Entrance.spring) { stage = index + 1 }
+        }
+    }
+
+    // MARK: Hero
+
+    private var hero: some View {
+        VStack(spacing: 0) {
+            HomeOrb(state: orb, space: Self.space)
+                .entrance(stage >= Entrance.art, rise: Entrance.artRise)
+                .padding(.bottom, AtlasSpace.xl)
+
+            VStack(spacing: 6) {
+                Text(heroTitle)
+                    .atlasTitle()
+                    .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
+                Text(heroSubtitle)
+                    .font(AtlasFont.detail)
+                    .foregroundStyle(AtlasColor.muted)
+                    .multilineTextAlignment(.center)
+                    .contentTransition(.numericText())
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .entrance(stage >= Entrance.title, rise: Entrance.rise)
+
+            Group {
+                if !model.hasLoaded {
+                    AtlasProgress("Looking for skills on this Mac")
+                        .frame(height: HomeSearchField.height)
+                } else {
+                    HomeSearchField(scope: effectiveScope, libraryCount: skills.count,
+                                    text: effectiveScope.wrappedValue == .library ? $query : $search.query,
+                                    canSubmit: effectiveScope.wrappedValue == .library ? !query.trimmingCharacters(in: .whitespaces).isEmpty : search.canSubmit,
+                                    focusTrigger: focusField, submit: submit)
                 }
             }
-            .padding(AtlasSpace.xl)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, AtlasSpace.xl)
+            .entrance(stage >= Entrance.search, rise: Entrance.rise)
+
+            if model.hasLoaded {
+                suggestions
+                    .padding(.top, AtlasSpace.l)
+                    .entrance(stage >= Entrance.suggestions, rise: 0)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    /// The chosen scope, except that an empty library can only search Skills.sh.
+    private var effectiveScope: Binding<HomeSearchScope> {
+        Binding(get: { skills.isEmpty ? .directory : scope }, set: { scope = $0 })
+    }
+
+    private func submit() {
+        switch effectiveScope.wrappedValue {
+        case .library:
+            let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return }
+            searchLibrary(text)
+        case .directory:
+            if search.submitFromField() { sourcesScrolls += 1 }
+        }
+    }
+
+    private var heroTitle: String {
+        model.hasLoaded && skills.isEmpty ? "Find Your First Skill" : "Your Skill Library"
+    }
+
+    private var heroSubtitle: String {
+        guard model.hasLoaded else { return "Instructions your coding agents can use." }
+        if skills.isEmpty {
+            return "Skills give your coding agents instructions for specific tasks. Browse the directory or install a skill you already have."
+        }
+        return "\(skills.count.formatted()) \(skills.count == 1 ? "skill" : "skills") on this Mac"
+    }
+
+    /// Starting points under the search field, like a chat app's suggestions: topics on Skills.sh,
+    /// or ways into the library.
+    @ViewBuilder
+    private var suggestions: some View {
+        Group {
+            if effectiveScope.wrappedValue == .directory {
+                let topics = DirectorySearch.topics
+                // One row when it fits, otherwise two rows of three.
+                ViewThatFits(in: .horizontal) {
+                    topicRow(topics)
+                    VStack(spacing: AtlasSpace.s) {
+                        topicRow(Array(topics.prefix(3)))
+                        topicRow(Array(topics.dropFirst(3)))
+                    }
+                }
+            } else {
+                HStack(spacing: AtlasSpace.s) {
+                    Button(action: browseLibrary) { Label("Browse Library", systemImage: "square.grid.2x2") }
+                    Button(action: model.chooseImport) { Label("Install from a Folder…", systemImage: "folder") }
+                }
+            }
+        }
+        .buttonStyle(AtlasButtonStyle())
+        .foregroundStyle(AtlasColor.muted)
+    }
+
+    private func topicRow(_ topics: [String]) -> some View {
+        HStack(spacing: AtlasSpace.s) {
+            ForEach(topics, id: \.self) { topic in
+                Button(topic) {
+                    search.query = topic
+                    search.submit()
+                }
+                .help("Search Skills.sh for \(topic.lowercased()) skills")
+            }
         }
     }
 
@@ -151,6 +361,7 @@ struct HomeDashboard: View {
                 Chart(days) { day in
                     BarMark(x: .value("Day", day.date, unit: .day), y: .value("Confirmed uses", day.count))
                         .foregroundStyle(AtlasColor.ink)
+                        .cornerRadius(4)
                 }
                 .chartXAxis {
                     AxisMarks(values: .stride(by: .day, count: 4)) {
@@ -273,5 +484,172 @@ struct HomeDashboard: View {
         Text(text)
             .foregroundStyle(AtlasColor.muted)
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// The orb's pointer-driven state. An object rather than Home's own state, so a pointer move or a
+/// scroll frame redraws only the orb, not the whole page.
+@MainActor
+@Observable
+final class OrbState {
+    var direction = OrbMotion.restDirection
+    var glow: CGFloat = 0
+    var lean: CGVector = .zero
+    /// Where the orb's centre is in Home's coordinate space. Read only by the hover handler.
+    @ObservationIgnored var centre: CGPoint?
+}
+
+private struct HomeOrb: View {
+    let state: OrbState
+    let space: String
+    var body: some View {
+        // The breath runs in Core Animation (see AtlasOrbLayer); Reduce Motion turns it off there.
+        AtlasOrbLayer(direction: state.direction, glow: state.glow, lean: state.lean)
+            .frame(width: CGFloat(AtlasOrb.grid) * 1.5, height: CGFloat(AtlasOrb.grid) * 1.5)
+            .onGeometryChange(for: CGPoint.self) { proxy in
+                let frame = proxy.frame(in: .named(space))
+                return CGPoint(x: frame.midX, y: frame.midY)
+            } action: { state.centre = $0 }
+    }
+}
+
+/// Something another part of the app asks Home to do as it shows.
+enum HomeRequest: Equatable {
+    /// Install → Find on Skills.sh: search Skills.sh, with the field focused.
+    case searchSkillsSh
+    /// A Skills.sh skill opened from the inspector: scroll to it.
+    case showResults
+    /// Install → From a Link or ZIP: scroll to Install From a Source.
+    case showSources
+    /// Scroll to Featured Collections.
+    case showFeatured
+}
+
+/// Where Home's search looks: Skills.sh, or the skills already on this Mac.
+enum HomeSearchScope: String, CaseIterable {
+    case directory, library
+
+    var title: String {
+        switch self {
+        case .directory: "Skills.sh"
+        case .library: "My Library"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .directory: "globe"
+        case .library: "square.grid.2x2"
+        }
+    }
+}
+
+/// Home's search: a tall rounded field with a scope menu on the left and a send-style button,
+/// in the manner of a chat composer. Return or the arrow searches.
+private struct HomeSearchField: View {
+    static let height: CGFloat = 52
+    @Binding var scope: HomeSearchScope
+    let libraryCount: Int
+    @Binding var text: String
+    let canSubmit: Bool
+    let focusTrigger: Int
+    let submit: () -> Void
+    @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var prompt: String {
+        switch scope {
+        case .directory: "Search Skills.sh, or paste a link or npx skills add command"
+        case .library: "Search \(libraryCount.formatted()) skills on this Mac"
+        }
+    }
+
+    var body: some View {
+        let shape = Capsule()
+        HStack(spacing: AtlasSpace.s) {
+            scopeMenu
+            TextField(prompt, text: $text)
+                .textFieldStyle(.plain)
+                .font(AtlasFont.detail)
+                .focused($focused)
+                .onSubmit { if canSubmit { submit() } }
+                .onExitCommand { text = "" }
+                .accessibilityLabel(scope == .directory ? "Search Skills.sh" : "Search Library")
+            Button(action: submit) {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(AtlasColor.canvas)
+                    .frame(width: 34, height: 34)
+                    .background(AtlasColor.ink, in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(SendButtonStyle(reduceMotion: reduceMotion))
+            .disabled(!canSubmit)
+            .opacity(canSubmit ? 1 : 0.25)
+            .animation(AtlasMotion.press, value: canSubmit)
+            .help(scope == .directory ? "Search Skills.sh" : "Search the library")
+            .accessibilityLabel("Search")
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 9)
+        .frame(height: Self.height)
+        .background(AtlasColor.canvas, in: shape)
+        .overlay(shape.strokeBorder(focused ? AtlasColor.focus.opacity(0.6) : AtlasColor.border).allowsHitTesting(false))
+        // One soft, low shadow lifts the field off the page the way a composer sits above a chat.
+        .shadow(color: .black.opacity(focused ? 0.09 : 0.05), radius: focused ? 16 : 10, y: 4)
+        .animation(AtlasMotion.press, value: focused)
+        .contentShape(shape)
+        .onTapGesture { focused = true }
+        // Initial too: a request can arrive while the library is loading, before the field exists.
+        .onChange(of: focusTrigger, initial: true) { if focusTrigger > 0 { focused = true } }
+    }
+
+    /// A pill naming the scope; choosing the other one keeps the field focused.
+    private var scopeMenu: some View {
+        Menu {
+            Picker("Search In", selection: $scope) {
+                ForEach(HomeSearchScope.allCases, id: \.self) { scope in
+                    Label(scope.title, systemImage: scope.icon).tag(scope)
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: scope.icon)
+                Text(scope.title)
+                Image(systemName: "chevron.down").font(AtlasIcon.disclosure)
+            }
+            .font(AtlasFont.label)
+            .foregroundStyle(AtlasColor.ink)
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .background(AtlasColor.fill, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Choose where to search")
+        .accessibilityLabel("Search In")
+        .accessibilityValue(scope.title)
+        .onChange(of: scope) { focused = true }
+    }
+
+    private struct SendButtonStyle: ButtonStyle {
+        let reduceMotion: Bool
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.95 : 1)
+                .animation(AtlasMotion.press, value: configuration.isPressed)
+        }
+    }
+}
+
+private extension View {
+    /// One entrance step: fades in and rises into place. The space is held, so nothing below moves.
+    func entrance(_ shown: Bool, rise: CGFloat) -> some View {
+        opacity(shown ? 1 : 0)
+            .offset(y: shown ? 0 : rise)
     }
 }

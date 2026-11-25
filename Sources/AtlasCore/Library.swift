@@ -15,6 +15,12 @@ public struct ICloudSyncReport: Sendable {
     public let removedCopies: [ICloudSkillCopy]
 }
 
+/// What sharing every personal skill did: how many new copies went to iCloud, and which couldn't, with why.
+public struct ICloudShareSummary: Sendable {
+    public let added: Int
+    public let skipped: [String]
+}
+
 public struct ICloudSkillCopy: Identifiable, Sendable {
     public let id: String
     public let name: String
@@ -505,6 +511,9 @@ public actor Library {
     struct History: Codable {
         var locations: [String: Seen] = [:]
         var iCloud: [String: CloudReceipt]?
+        /// iCloud keys the person stopped syncing, here or on another Mac. Sharing everything skips
+        /// them, so Stop Syncing isn't undone by the next pass. Add to iCloud clears the entry.
+        var iCloudStopped: Set<String>?
     }
 
     struct CloudReceipt: Codable, Equatable {
@@ -571,7 +580,51 @@ extension Library {
             try store.write(local, for: key, replacing: nil)
         }
         recordICloud(key, path: location.folder.path, digest: local.digest, in: &history)
+        history.iCloudStopped?.remove(key.filename)
         try saveHistory(history)
+    }
+
+    /// Shares every personal skill on this Mac that isn't in iCloud yet, so other Macs install it on
+    /// their next sync. Each folder syncs once, under the agent whose default folder it is. Linked
+    /// folders are skipped (their real folder syncs instead), as are copies iCloud can't take; the
+    /// summary says why.
+    public func addAllToICloud(_ skills: [Skill], folder: URL) throws -> ICloudShareSummary {
+        let history = try loadHistory()
+        var receipts = history.iCloud ?? [:]
+        let stopped = history.iCloudStopped ?? []
+        let inCloud = Set(try CloudSkillStore(folder: folder).keys().map(\.filename))
+        var added = 0
+        var skipped: [String] = []
+        for skill in skills {
+            for location in skill.locations where location.scope == .personal && !location.linked {
+                let name = location.manifest.name
+                let path = location.folder.standardizedFileURL.path
+                guard !receipts.values.contains(where: { URL(fileURLWithPath: $0.path).standardizedFileURL.path == path }) else { continue }
+                // Names agents can't install can't sync either. Health already reports them, so
+                // repeating it here every pass would only add noise.
+                guard isInstallableSkillName(name) else { continue }
+                let home = location.agents.first {
+                    destination(for: name, agent: $0, project: nil).standardizedFileURL.path == path
+                }
+                guard let agent = home ?? location.agents.first else { continue }
+                let key = CloudSkillKey(agent: agent, name: name)
+                guard !stopped.contains(key.filename) else { continue }
+                if let other = receipts[key.filename], URL(fileURLWithPath: other.path).standardizedFileURL.path != path {
+                    skipped.append("\(name): another copy for \(agent.name) already syncs, at \(other.path).")
+                    continue
+                }
+                do {
+                    try addToICloud(location, agent: agent, folder: folder)
+                    receipts = try loadHistory().iCloud ?? [:]
+                    added += 1
+                } catch {
+                    // When iCloud already holds this key, sync reports any conflict itself.
+                    if !inCloud.contains(key.filename) { skipped.append("\(name): \(error.localizedDescription)") }
+                }
+            }
+        }
+        var seen = Set<String>()
+        return ICloudShareSummary(added: added, skipped: skipped.filter { seen.insert($0).inserted })
     }
 
     public func stopSyncing(_ location: SkillLocation, folder: URL) throws {
@@ -582,6 +635,7 @@ extension Library {
         else { throw AtlasError("This location is no longer syncing.") }
         try CloudSkillStore(folder: folder).remove(key)
         history.iCloud?.removeValue(forKey: filename)
+        history.iCloudStopped = (history.iCloudStopped ?? []).union([filename])
         try saveHistory(history)
     }
 
@@ -591,6 +645,7 @@ extension Library {
         var history = try loadHistory()
         let previous = history.iCloud ?? [:]
         let previousLocations = history.locations
+        let previousStopped = history.iCloudStopped
         var issues: [String] = []
         var downloading = 0
         var removedCopies: [ICloudSkillCopy] = []
@@ -611,8 +666,14 @@ extension Library {
             }
         }
         let activeKeys = Set(keys.map(\.filename))
+        let departed = (history.iCloud ?? [:]).filter { !activeKeys.contains($0.key) && $0.value.removedLocally != true }.keys
+        if !departed.isEmpty { history.iCloudStopped = (history.iCloudStopped ?? []).union(departed) }
+        if let stopped = history.iCloudStopped, !stopped.isDisjoint(with: activeKeys) {
+            history.iCloudStopped = stopped.subtracting(activeKeys)
+        }
         history.iCloud = history.iCloud?.filter { activeKeys.contains($0.key) || $0.value.removedLocally == true }
         let changed = (history.iCloud ?? [:]) != previous || history.locations != previousLocations
+            || history.iCloudStopped != previousStopped
         if changed { try saveHistory(history) }
         return ICloudSyncReport(
             count: keys.count, downloading: downloading, issues: issues,

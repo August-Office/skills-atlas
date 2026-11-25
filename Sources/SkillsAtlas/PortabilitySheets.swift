@@ -356,7 +356,7 @@ private struct LockfileEntryRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.name).font(AtlasFont.rowTitle)
-                Text(entry.path).font(AtlasFont.metadata).foregroundStyle(AtlasColor.muted)
+                Text(entry.path).font(AtlasFont.mono).foregroundStyle(AtlasColor.muted)
                     .lineLimit(1).truncationMode(.middle)
             }
             Spacer()
@@ -478,7 +478,7 @@ struct LockfileReportSheet: View {
             Image(systemName: icon).foregroundStyle(AtlasColor.muted).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.name).font(AtlasFont.rowTitle)
-                Text(item.path).font(AtlasFont.metadata).foregroundStyle(AtlasColor.muted)
+                Text(item.path).font(AtlasFont.mono).foregroundStyle(AtlasColor.muted)
                     .lineLimit(1).truncationMode(.middle)
             }
             Spacer()
