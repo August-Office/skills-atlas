@@ -52,3 +52,13 @@ First public release candidate (0.1.0).
   development builds). Preferences from development builds, such as the chosen project and iCloud
   sync setting, aren't carried over.
 - Licensed under the MIT License.
+
+### Fixed
+
+- Skills folders that are links (such as `~/.claude/skills` pointing into a dotfiles repository) and
+  skills below a linked folder now appear. Each skills folder walks at most 20,000 folders.
+- A SKILL.md whose frontmatter has a list or map as a key (`[a]: b`) no longer crashes Atlas, and
+  frontmatter aliases can't expand without limit.
+- `atlas lock` and project scans no longer rescan the personal library for every nested project folder.
+- Folders Atlas can't read are reported instead of hiding their skills, and `atlas list` warnings name the file.
+- Duplicating a skill with Windows line endings works, and `---` lines with trailing spaces count as frontmatter everywhere.
