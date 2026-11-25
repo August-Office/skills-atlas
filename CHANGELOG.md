@@ -20,6 +20,11 @@ First public release (0.1.0). When it ships, this section becomes `## [0.1.0] - 
 
 ### Added
 
+- After Atlas updates or restores a skill that the `skills` CLI installed, it rewrites that skill's entry in the CLI lock file, so `skills check` stops reporting an update that already happened. Atlas keeps every other entry and field byte for byte. It leaves a damaged or unfamiliar lock alone and says so.
+- Settings has a GitHub section for a personal access token. Without one, GitHub allows 60 requests an hour, shared by update checks, Featured Collections and author avatars.
+- The Health row in the sidebar shows how many critical and warning findings need a look. Atlas runs the check in the background after each scan.
+- Agents carry a state: configured, installed, supported or not found. Agents Atlas supports but can't find on this Mac wait under **More Agents…**. Detection also looks for each agent's app and command-line tool.
+- Settings can add a skill folder for an existing agent or a custom one. A damaged `agents.json` is reported and never overwritten.
 - **Home** merges the old Discover page: one search box searches Skills.sh or your library, with topic shortcuts, **Featured Collections** of open-source skill repositories, and a Popular list that loads only when you ask.
 - **Quick Find** (⌥⌘K) searches your library from any app. Change the shortcut and turn on **Open at Login** in Settings.
 - **Sync iCloud** shares every personal skill and installs what your other Macs shared, so each Mac has the same skills. Stop Syncing keeps a skill out until you add it again.

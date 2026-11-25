@@ -16,33 +16,15 @@ Status as of 2026-11-24. "Done" means implemented, covered by tests, and checked
 | Actionable errors | Done | `ScanIssue` gives a kind, a path and a next step. Covers broken links, dangling `SKILL.md` links, unreadable folders, oversized packages and history failures. |
 | CI | Done | `.github/workflows/ci.yml` runs the tests, checks `docs/AGENTS.md`, builds the universal app and makes a DMG on every push to main and every pull request. |
 
-## Phase 2: Universal agent support (next)
+## Phase 2: Universal agent support (mostly done)
 
 [research/agent-directories.md](research/agent-directories.md) records verified directories for 21 agents, with sources.
 
-Plan:
+Status, 2026-11-25:
 
-1. Replace the hardcoded `Agent` switch statements with an `AgentDefinition` registry. Each definition holds:
-   - name and logo,
-   - detection (config folder, app bundle ID, CLI),
-   - global and project roots, with the scan depth and parent-walk behaviour of each,
-   - shared roots,
-   - plugin roots and how to read their enabled state,
-   - activity source,
-   - install folder.
-2. Add verified agents: GitHub Copilot, Windsurf/Devin, Cline, Roo Code, Continue, Amp, Kiro, Factory Droid, Goose, Trae, Qwen Code, Augment, Antigravity, Pi, OpenHands, Zed.
-3. Fix depth rules from the research:
-   - Codex: up to 6 levels; skips hidden folders.
-   - Claude Code: `<name>/SKILL.md` only.
-   - OpenCode: 6 levels.
-   - Amp: 5 levels.
-   - Gemini: the root and its direct children.
-4. Fix root coverage gaps:
-   - Claude Code doesn't document reading `~/.agents/skills`.
-   - Gemini reads `~/.agents/skills`.
-   - Copilot reads `.github/skills` and `~/.copilot/skills`.
-5. Add agent states: installed, configured, supported, not detected. Add custom agents and custom skill folders in Settings.
-6. Persistent multi-project management. This replaces the single "Choose Project" setting.
+- **Done.** All 21 agents are defined in one `AgentDefinition` registry (`AgentRegistry.swift`). Each definition has its name, maker, logo, detection (config folder, app bundle ID, command on `PATH`), roots with scan depth, shared roots, plugin layout, activity source and install folder. The depth rules and root coverage from the research are covered by tests. States are configured, installed, supported and not detected. Custom agents and skill folders are added in Settings.
+- **Not done.** `walksParents` is recorded but no scan uses it. Walking ancestor folders would list one skill under several projects, so it needs a design first. Plugin roots exist only for Claude, Gemini and Codex, because the research doesn't say how the others store enabled state. The Devin CLI's extra read folders (`.github`, `.claude`, `.codex`, `.kiro`) are left out because they conflict with the rule that a `.github/skills` skill belongs to Copilot alone.
+- **Persistent multi-project management** is below.
 
 | Item | Status | Notes |
 |---|---|---|
@@ -77,15 +59,15 @@ Sources and constraints are in [research/activity-and-discovery.md](research/act
 | skills.sh | Done (existing) | Uses the CLI's **undocumented** `/api/search` and `/api/download`. The documented `/api/v1` needs a Vercel token. Only source with popularity. |
 | GitHub repositories | Done | One recursive trees call per listing; raw files verified against blob SHAs; links and submodules refused. Tested with a stubbed transport. Live smoke test (`ATLAS_NETWORK=1`) on 2026-11-24 listed 20 skills in anthropics/skills, quota 59/60 after one call. |
 | Rate limits | Done | ETag cache (memory + optional disk), freshness window, quota and reset time in `GitHubRateLimitError`, batch checks stop at the first limit. Tested. |
-| GitHub token | Written | `KeychainGitHubToken`. Not covered by tests (they don't touch the Keychain); no Settings UI yet. |
+| GitHub token | Done | `KeychainGitHubToken`, set in Settings → GitHub or from Updates. Not covered by tests (they don't touch the Keychain). |
 | Git URLs | Done | System git, no checkout, hooks off, transport allowlist, deadline. Tested against a local bare repository. ssh and https remotes not exercised in tests. |
 | ZIP archives | Done | Own reader. Traversal, absolute paths, links, special files, duplicates, case collisions, entry-count and size bombs rejected. Tested, including an archive made by `ditto`. |
 | Remote metadata | Done | Name, description, author, repository, licence, version, last updated (commit date), installs (skills.sh), `compatibility` verbatim (nil = unknown), installed status by provenance key and name. Repository-level licence isn't fetched (it would cost a REST call). |
 | Provenance receipts | Done | Source kind, repository, path, ref, commit, tree SHA, version, dates, fingerprint. Old `catalog.json` decodes (tested). |
-| Skills CLI lock files | Done | Global v3 and project v1–2, with offline local-modification checks. The `computedHash` port follows the CLI source but hasn't been checked against a real CLI-written hash. |
+| Skills CLI lock files | Done | Global v3 and project v1–2, with offline local-modification checks. The `computedHash` port matches a hash written by `skills@1.9.0` (pinned in `SkillsCLIHashTests`). |
 | Update checks and plans | Done | Tree SHA comparison, file and line diffs, local-modification state; `.update` refused on modified or unknown copies. Tested. |
 | Backups, rollback, comparison | Done | Transactional `RENAME_SWAP`, pruning by count and size, pinned "keep both" backups, rollback with its own backup. Tested, including failures that must leave the original intact. |
-| Atlas-applied updates and the CLI lock | Known gap | Atlas doesn't rewrite the `skills` CLI lock, so after Atlas updates a CLI-installed skill, `skills check` will still report an update. |
+| Atlas-applied updates and the CLI lock | Done | Update, rollback and restore rewrite the matching lock entry (global v3, project v2) in the CLI's own format. Damaged, unknown-version and v1 locks are left alone with a note. Only entries for folders under `.agents/skills` are matched. |
 | Well-known (`/.well-known/agent-skills`) sources | Not started | |
 
 ## Phase 5: Intelligence
@@ -111,7 +93,7 @@ Sources and constraints are in [research/activity-and-discovery.md](research/act
 | Library health | Done | `Library.health(for:context:)` reports version conflicts, duplicates, scan issues, missing metadata and references, oversized packages, name collisions, cache-only skills, unsupported configurations, updates and security findings. Runs off the main thread, can be cancelled, and caches per package by fingerprint. Tested. |
 | Real-library check | Done | 2026-11-24, on 295 skills and 317 packages, including the Codex plugin cache. Cold run 3.4 s, warm 0.01 s. Rules were tuned to cut noise: quoted attack examples, negated phrases, `__pycache__`, cross-skill links and emoji joiners. |
 | Outdated skills | Done | Health lists skills with a newer version found by the last update check in the Updates tab. Health never checks GitHub itself, so the list stays empty until a check runs in the session. |
-| UI | Done | Health section grouped by severity and kind, with counts, skill links, file and line, Reveal in Finder, a severity filter and the list of checks. It re-runs when the library changes and stops when you leave. The Security tab reviews each copy and opens read-only excerpts that spell out invisible characters. The install sheet reviews folders, staged downloads and directory packages before install, and critical findings need Install Anyway. Checked against the real library at 920 and 1180 pt in light and dark. No sidebar badge yet. |
+| UI | Done | Health section grouped by severity and kind, with counts, skill links, file and line, Reveal in Finder, a severity filter and the list of checks. It re-runs when the library changes and stops when you leave. The Security tab reviews each copy and opens read-only excerpts that spell out invisible characters. The install sheet reviews folders, staged downloads and directory packages before install, and critical findings need Install Anyway. Checked against the real library at 920 and 1180 pt in light and dark. The sidebar badges Health with critical and warning findings, from a background pass after each scan. |
 
 ## Phase 6: Portability
 
