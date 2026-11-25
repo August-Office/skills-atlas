@@ -110,7 +110,12 @@ PLIST
 # purpose, so Sparkle asks the person before it checks automatically.
 update_key="${SPARKLE_PUBLIC_ED_KEY:-$(tr -d '[:space:]' < packaging/sparkle/public-ed-key.txt 2>/dev/null || true)}"
 if [[ -n "$update_key" ]]; then
+    [[ "$update_key" =~ ^[A-Za-z0-9+/]{43}=$ ]] || fail "the Sparkle public key isn't a base64 EdDSA key. See packaging/sparkle/README.md."
     /usr/libexec/PlistBuddy -c "Add :SUPublicEDKey string $update_key" "$contents/Info.plist"
+    # Check the archive's EdDSA signature before Sparkle extracts it, and require a signed appcast.
+    # generate_appcast signs the feed (and embedded release notes) when the app asks for this.
+    /usr/libexec/PlistBuddy -c "Add :SUVerifyUpdateBeforeExtraction bool true" "$contents/Info.plist"
+    /usr/libexec/PlistBuddy -c "Add :SURequireSignedFeed bool true" "$contents/Info.plist"
 elif [[ "${REQUIRE_UPDATE_KEY:-0}" == 1 ]]; then
     fail "packaging/sparkle/public-ed-key.txt is empty. See packaging/sparkle/README.md."
 else
