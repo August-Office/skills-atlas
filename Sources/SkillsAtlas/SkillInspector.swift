@@ -55,8 +55,9 @@ struct SkillInspector: View {
                         InstructionView(library: model.library, skill: skill, location: location)
                             .id(location.id)
                     case .files:
+                        // Keyed on the fingerprint too, so the list re-reads after a rescan finds changes.
                         SkillFiles(library: model.library, folder: location.folder)
-                            .id(location.id)
+                            .id(location.id + (location.fingerprint ?? ""))
                     case .versions:
                         SkillVersionsView(model: model, skill: skill, location: location)
                             .id(location.id)
@@ -600,6 +601,7 @@ struct InstructionView: View {
     @State private var errorMessage: String?
     @State private var compareID: String?
     @State private var comparison: SkillInstructions?
+    @State private var comparisonError: String?
     @State private var copied = false
 
     private var versions: [SkillLocation] { skill.otherVersions(than: location) }
@@ -631,6 +633,9 @@ struct InstructionView: View {
                         InstructionDiff(base: Self.fullText(instructions), other: Self.fullText(comparison),
                                         baseLabel: Self.shortPath(location), otherLabel: Self.shortPath(other))
                             .id(other.id)
+                    } else if let comparisonError {
+                        Label(comparisonError, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(AtlasColor.muted)
                     } else {
                         ProgressView("Reading the other version…").controlSize(.small)
                     }
@@ -657,7 +662,13 @@ struct InstructionView: View {
         .task(id: mode == .compare ? compareLocation?.id : nil) {
             guard mode == .compare, let other = compareLocation else { return }
             comparison = nil
-            comparison = try? await library.instructions(for: other.file)
+            comparisonError = nil
+            do {
+                let document = try await library.instructions(for: other.file)
+                if !Task.isCancelled { comparison = document }
+            } catch {
+                if !Task.isCancelled { comparisonError = error.localizedDescription }
+            }
         }
     }
 
