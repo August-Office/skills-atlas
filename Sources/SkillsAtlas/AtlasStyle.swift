@@ -56,7 +56,6 @@ extension View {
 
 /// The 4 pt grid every padding and stack gap snaps to.
 enum AtlasSpace {
-    static let hairline: CGFloat = 2
     static let xs: CGFloat = 4
     static let s: CGFloat = 8
     static let m: CGFloat = 12
