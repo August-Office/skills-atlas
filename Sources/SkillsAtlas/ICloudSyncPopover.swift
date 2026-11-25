@@ -83,7 +83,7 @@ struct ICloudSyncPopover: View {
         }
         .font(AtlasFont.body)
         .foregroundStyle(AtlasColor.ink)
-        .padding(16)
+        .padding(AtlasSpace.l)
         .frame(width: 340)
         .background(AtlasColor.canvas)
     }

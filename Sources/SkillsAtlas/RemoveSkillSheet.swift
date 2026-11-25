@@ -126,11 +126,11 @@ struct RemoveSkillSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .toggleStyle(.checkbox)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, AtlasSpace.m)
                 .padding(.vertical, 10)
                 .background(selected.contains(copy.id) ? AtlasColor.fill : AtlasColor.canvas)
 
-                if copy.id != copies.last?.id { AtlasDivider().padding(.horizontal, 12) }
+                if copy.id != copies.last?.id { AtlasDivider().padding(.horizontal, AtlasSpace.m) }
             }
         }
     }

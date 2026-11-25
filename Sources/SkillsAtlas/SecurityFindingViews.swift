@@ -127,7 +127,7 @@ private struct ExcerptView: View {
                 Text(reason).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
             }
         }
-        .padding(8)
+        .padding(AtlasSpace.s)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 6))
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(AtlasColor.border))

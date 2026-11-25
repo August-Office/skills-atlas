@@ -46,7 +46,7 @@ struct ActivityView: View {
                             unused(summary)
                             coverage(summary)
                         }
-                        .padding(.top, 8)
+                        .padding(.top, AtlasSpace.s)
                     }
                 } else if model.activityWorking {
                     ProgressView("Reading local agent history…")

@@ -68,7 +68,7 @@ struct SkillInspector: View {
                     }
                 }
                 .frame(maxWidth: 800, alignment: .leading)
-                .padding(.horizontal, 24)
+                .padding(.horizontal, AtlasSpace.xl)
                 .padding(.vertical, 20)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -138,9 +138,9 @@ struct SkillInspector: View {
             }
         }
         .frame(maxWidth: 800, alignment: .leading)
-        .padding(.horizontal, 24)
+        .padding(.horizontal, AtlasSpace.xl)
         .padding(.top, AtlasSpace.xl)
-        .padding(.bottom, 12)
+        .padding(.bottom, AtlasSpace.m)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -240,7 +240,7 @@ struct SkillInspector: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .padding(4)
+        .padding(AtlasSpace.xs)
         .background(AtlasColor.fill, in: shape)
         .overlay(shape.strokeBorder(AtlasColor.border).allowsHitTesting(false))
         .animation(reduceMotion ? AtlasMotion.reducedSelection : AtlasMotion.selection, value: tab)
@@ -277,7 +277,7 @@ struct SkillInspector: View {
                     .help("See line by line where the copies’ instructions differ")
                 }
                 .help("Agents may behave differently depending on which copy they load")
-                .padding(12)
+                .padding(AtlasSpace.m)
                 .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(AtlasColor.border))
             }
@@ -320,7 +320,7 @@ struct SkillInspector: View {
                         stopSyncing: { cloudAction = .stop(row) },
                         openDirectorySkill: openDirectorySkill
                     )
-                    if row.id != skill.locations.last?.id { AtlasDivider().padding(.vertical, 3) }
+                    if row.id != skill.locations.last?.id { AtlasDivider().padding(.vertical, AtlasSpace.xs) }
                 }
             }
 

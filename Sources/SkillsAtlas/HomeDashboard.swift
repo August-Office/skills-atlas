@@ -235,7 +235,7 @@ struct HomeDashboard: View {
     private func entryRows(_ entries: [SkillEntry]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(entries) { entry in
-                if entry.id != entries.first?.id { AtlasDivider().padding(.horizontal, 8) }
+                if entry.id != entries.first?.id { AtlasDivider().padding(.horizontal, AtlasSpace.s) }
                 Button {
                     openSkill(entry.id)
                 } label: {

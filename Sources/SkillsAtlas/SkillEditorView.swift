@@ -36,7 +36,7 @@ struct SkillEditorView: View {
                     $0 ? "Preview" : "Source"
                 }
             }
-            .padding(16)
+            .padding(AtlasSpace.l)
             AtlasDivider()
 
             Group {
@@ -50,7 +50,7 @@ struct SkillEditorView: View {
                     TextEditor(text: $document.text)
                         .font(AtlasFont.code)
                         .scrollContentBackground(.hidden)
-                        .padding(8)
+                        .padding(AtlasSpace.s)
                         .accessibilityLabel("SKILL.md source")
                 }
             }
@@ -72,7 +72,7 @@ struct SkillEditorView: View {
                 }
             }
             .font(AtlasFont.caption)
-            .padding(.horizontal, 16)
+            .padding(.horizontal, AtlasSpace.l)
             .padding(.top, 10)
 
             HStack {
@@ -87,7 +87,7 @@ struct SkillEditorView: View {
                     .disabled(!document.hasChanges || saving)
             }
             .buttonStyle(AtlasButtonStyle())
-            .padding(16)
+            .padding(AtlasSpace.l)
         }
         .font(AtlasFont.body)
         .foregroundStyle(AtlasColor.ink)

@@ -247,8 +247,8 @@ struct DiscoverSourcesSection: View {
                         .buttonStyle(AtlasButtonStyle())
                         .disabled(browser.staging != nil)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 9)
+                .padding(.horizontal, AtlasSpace.l)
+                .padding(.vertical, AtlasSpace.s)
                 .background(AtlasColor.inset)
                 AtlasDivider()
                 ForEach(listing.warnings, id: \.self) { warning in
@@ -256,19 +256,19 @@ struct DiscoverSourcesSection: View {
                         .font(AtlasFont.caption)
                         .foregroundStyle(AtlasColor.muted)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, AtlasSpace.l)
                         .padding(.top, 10)
                 }
                 if let command = browser.command { commandSummary(command, listing: listing) }
                 if listing.skills.isEmpty {
                     Text("No SKILL.md files found here.")
                         .foregroundStyle(AtlasColor.muted)
-                        .padding(16)
+                        .padding(AtlasSpace.l)
                 }
                 let visible = browser.visibleSkills(in: listing)
                 ForEach(visible) { skill in
                     row(skill)
-                    if skill.id != visible.last?.id { AtlasDivider().padding(.horizontal, 16) }
+                    if skill.id != visible.last?.id { AtlasDivider().padding(.horizontal, AtlasSpace.l) }
                 }
             }
         }
@@ -314,7 +314,7 @@ struct DiscoverSourcesSection: View {
                 reviewButton(skill)
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, AtlasSpace.l)
         .padding(.vertical, 10)
     }
 
@@ -347,7 +347,7 @@ struct DiscoverSourcesSection: View {
                 .buttonStyle(AtlasButtonStyle())
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, AtlasSpace.l)
         .padding(.vertical, 10)
     }
 

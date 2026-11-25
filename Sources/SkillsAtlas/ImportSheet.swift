@@ -401,7 +401,7 @@ struct ImportSheet: View {
             case .reviewed(let review):
                 DisclosureGroup(isExpanded: $showingSecurity) {
                     SecurityReviewSummary(review: review, excerptFolder: excerptFolder, compact: true)
-                        .padding(.top, 8)
+                        .padding(.top, AtlasSpace.s)
                 } label: {
                     HStack(spacing: 6) {
                         SeverityBadge(severity: review.highestSeverity)

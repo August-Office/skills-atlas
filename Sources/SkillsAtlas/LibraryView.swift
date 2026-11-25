@@ -334,7 +334,7 @@ struct LibraryView: View {
                         }
                     }
             }
-            .padding(16)
+            .padding(AtlasSpace.l)
 
             AtlasDivider()
             if currentFilter == .cache && !model.hasLoadedPluginCache {
@@ -483,7 +483,7 @@ struct LibraryView: View {
                                 }
                             }
                         }
-                        .padding(16)
+                        .padding(AtlasSpace.l)
                         .frame(width: 380, height: 220, alignment: .topLeading)
                     }
                 }

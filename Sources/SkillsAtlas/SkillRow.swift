@@ -58,7 +58,7 @@ struct HighlightedSkillRow: View {
         SkillRow(skill: skill)
             // Reaches past the row insets to fill the whole row, like the list's own highlight.
             .background {
-                if highlighted { Rectangle().fill(AtlasColor.selected).padding(.horizontal, -16) }
+                if highlighted { Rectangle().fill(AtlasColor.selected).padding(.horizontal, -AtlasSpace.l) }
             }
     }
 }

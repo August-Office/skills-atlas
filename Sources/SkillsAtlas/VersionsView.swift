@@ -160,7 +160,7 @@ struct SkillVersionsView: View {
                         Text("Kept")
                             .font(AtlasFont.caption)
                             .foregroundStyle(AtlasColor.muted)
-                            .padding(.horizontal, 5)
+                            .padding(.horizontal, AtlasSpace.xs)
                             .background(AtlasColor.fill, in: RoundedRectangle(cornerRadius: 4))
                             .help("Atlas never removes this backup automatically")
                     }

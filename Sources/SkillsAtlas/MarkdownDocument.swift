@@ -30,7 +30,7 @@ struct MarkdownDocument: View {
         case .heading(let level, let text):
             inline(text)
                 .font(level == 1 ? AtlasFont.heading : (level == 2 ? AtlasFont.section : AtlasFont.rowTitle))
-                .padding(.top, level <= 2 ? 10 : 4)
+                .padding(.top, level <= 2 ? 10 : AtlasSpace.xs)
                 .accessibilityAddTraits(.isHeader)
         case .paragraph(let text):
             inline(text).font(AtlasFont.detail).lineSpacing(3)
@@ -48,21 +48,21 @@ struct MarkdownDocument: View {
             inline(text)
                 .font(AtlasFont.detail)
                 .foregroundStyle(AtlasColor.muted)
-                .padding(.leading, 12)
+                .padding(.leading, AtlasSpace.m)
                 .overlay(alignment: .leading) { Rectangle().fill(AtlasColor.border).frame(width: 3) }
         case .code(let text):
             ScrollView(.horizontal) {
                 Text(verbatim: text)
                     .font(AtlasFont.code)
                     .fixedSize(horizontal: true, vertical: true)
-                    .padding(12)
+                    .padding(AtlasSpace.m)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(AtlasColor.border))
             .help("Code or a command from the instructions. Select it to copy.")
         case .rule:
-            AtlasDivider().padding(.vertical, 4)
+            AtlasDivider().padding(.vertical, AtlasSpace.xs)
         }
     }
 

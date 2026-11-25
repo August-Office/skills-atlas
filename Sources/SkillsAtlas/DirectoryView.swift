@@ -196,12 +196,12 @@ struct DirectoryView: View {
                         .font(AtlasFont.section)
                         .accessibilityAddTraits(.isHeader)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
+                        .padding(AtlasSpace.l)
                         .background(AtlasColor.inset)
                     AtlasDivider()
                     ForEach(skills) { skill in
                         resultRow(skill, installedSkill: installed[skill.id.lowercased()])
-                        if skill.id != skills.last?.id { AtlasDivider().padding(.horizontal, 16) }
+                        if skill.id != skills.last?.id { AtlasDivider().padding(.horizontal, AtlasSpace.l) }
                     }
                 }
             }
@@ -261,7 +261,7 @@ struct DirectoryView: View {
             }
             .frame(width: 152, alignment: .trailing)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, AtlasSpace.l)
         .padding(.vertical, 10)
     }
 

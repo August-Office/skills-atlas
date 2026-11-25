@@ -56,7 +56,7 @@ struct InstructionDiff: View {
                                         .font(AtlasFont.caption)
                                         .foregroundStyle(AtlasColor.muted)
                                         .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(.horizontal, 12)
+                                        .padding(.horizontal, AtlasSpace.m)
                                         .padding(.vertical, 6)
                                         .contentShape(Rectangle())
                                 }
@@ -102,7 +102,7 @@ struct InstructionDiff: View {
         }
         .font(AtlasFont.code)
         .textSelection(.enabled)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, AtlasSpace.m)
         .padding(.vertical, 1)
         .background(tint.map { $0.opacity(0.12) } ?? .clear)
     }

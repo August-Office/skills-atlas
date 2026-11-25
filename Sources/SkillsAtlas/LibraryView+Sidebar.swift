@@ -77,7 +77,7 @@ extension LibraryView {
                     Text("More Agents…").font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                 }
                 .buttonStyle(.plain)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, AtlasSpace.s)
                 .padding(.top, 2)
                 .help("See all supported agents in Settings")
             }

@@ -52,7 +52,7 @@ struct PlanReviewSheet: View {
         }
         .font(AtlasFont.body)
         .foregroundStyle(AtlasColor.ink)
-        .padding(24)
+        .padding(AtlasSpace.sheet)
         .frame(width: 680, height: 580)
         .background(AtlasColor.canvas)
         .onAppear {
@@ -154,7 +154,7 @@ struct PlanReviewSheet: View {
                 PlanGroup(title: "Unavailable", items: plan.unavailable) { row($0) }
             }
         }
-        .padding(.bottom, 4)
+        .padding(.bottom, AtlasSpace.xs)
     }
 
     private func row(_ item: InstallPlan.Item) -> some View {
@@ -200,8 +200,8 @@ struct PlanReviewSheet: View {
                 }
             }
         }
-        .padding(.vertical, 9)
-        .padding(.horizontal, 12)
+        .padding(.vertical, AtlasSpace.s)
+        .padding(.horizontal, AtlasSpace.m)
         .accessibilityElement(children: .combine)
     }
 
@@ -248,8 +248,8 @@ struct PlanReviewSheet: View {
             }
             Spacer()
         }
-        .padding(.vertical, 8)
-        .padding(.horizontal, 12)
+        .padding(.vertical, AtlasSpace.s)
+        .padding(.horizontal, AtlasSpace.m)
     }
 
     // MARK: - Footer

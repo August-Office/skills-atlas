@@ -221,7 +221,7 @@ private struct AgentStatusRow: View {
                     if status.definition.support != .verified {
                         Text(status.definition.support == .custom ? "Custom" : "Experimental")
                             .font(AtlasFont.caption)
-                            .padding(.horizontal, 5)
+                            .padding(.horizontal, AtlasSpace.xs)
                             .background(AtlasColor.fill, in: RoundedRectangle(cornerRadius: 4))
                     }
                 }

@@ -64,7 +64,7 @@ struct PluginCacheReviewSheet: View {
                                 ForEach(protected.filter(matchesSearch)) { row($0) }
                             } else {
                                 DisclosureGroup("Kept versions (\(protected.count))", isExpanded: $showProtected) {
-                                    ForEach(protected) { row($0).padding(.vertical, 4) }
+                                    ForEach(protected) { row($0).padding(.vertical, AtlasSpace.xs) }
                                 }
                             }
                         }
@@ -134,7 +134,7 @@ struct PluginCacheReviewSheet: View {
             .fixedSize()
             .help(version.folder.path)
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, AtlasSpace.xs)
     }
 
     private func uninstallCommand(_ version: PluginCacheVersion) -> String? {

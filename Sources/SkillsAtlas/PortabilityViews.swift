@@ -218,7 +218,7 @@ struct PortabilitySheetFrame<Content: View, Buttons: View>: View {
         }
         .font(AtlasFont.body)
         .foregroundStyle(AtlasColor.ink)
-        .padding(24)
+        .padding(AtlasSpace.sheet)
         .frame(width: width)
         .background(AtlasColor.canvas)
     }

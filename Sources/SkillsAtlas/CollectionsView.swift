@@ -45,7 +45,7 @@ struct CollectionsView: View {
         .buttonStyle(AtlasButtonStyle())
         .font(AtlasFont.body)
         .foregroundStyle(AtlasColor.ink)
-        .padding(24)
+        .padding(AtlasSpace.sheet)
         .frame(width: 780, height: 560)
         .background(AtlasColor.canvas)
         .task { await load() }
@@ -182,8 +182,8 @@ struct CollectionsView: View {
                                 .help("Remove from Collection")
                                 .accessibilityLabel("Remove \(item.name)")
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
+                            .padding(.horizontal, AtlasSpace.m)
+                            .padding(.vertical, AtlasSpace.s)
                         }
                     }
                 }
