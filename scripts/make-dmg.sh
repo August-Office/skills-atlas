@@ -19,6 +19,7 @@ version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/
 output="${DMG_OUTPUT:-$PWD/.build/SkillsAtlas-$version.dmg}"
 volume="$app_name $version"
 check_team
+check_notarization_required
 
 codesign --verify --strict --deep "$app" || fail "$app isn't validly signed"
 

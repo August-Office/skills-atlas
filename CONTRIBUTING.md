@@ -3,7 +3,8 @@
 We welcome bug reports, new agent definitions, fixes and documentation. For a large change, open an
 issue first so we can agree on the approach before you start coding.
 
-By contributing you agree your work is released under the [MIT License](LICENSE).
+By contributing you agree your work is released under the [MIT License](LICENSE), and to follow the
+[code of conduct](CODE_OF_CONDUCT.md).
 
 ## Build and run
 
@@ -73,4 +74,4 @@ Agent support is data in [`Sources/AtlasCore/AgentRegistry.swift`](Sources/Atlas
 
 - Keep each pull request focused, and describe what you checked (tests, a real library, the running app).
 - Add a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md) for anything people will notice.
-- Report security problems privately through GitHub's **Report a vulnerability** rather than in an issue.
+- Report security problems privately, as described in [SECURITY.md](SECURITY.md), rather than in an issue.

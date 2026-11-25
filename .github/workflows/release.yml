@@ -1,8 +1,9 @@
 name: Release
 
-# Push a tag such as v0.2.0 that matches VERSION. The workflow tests, builds a universal app, signs and
-# notarises it when the secrets exist, makes the DMG and Sparkle appcast, and opens a draft release.
-# Nothing is published until the owner reviews the draft. See docs/RELEASING.md.
+# Push a tag such as v0.2.0 that matches VERSION and points at a commit on main. The workflow tests,
+# builds a universal app, signs and notarises it, makes the DMG, the Sparkle appcast and the Homebrew
+# cask, and opens a draft release. Nothing is published until the owner reviews the draft.
+# See docs/RELEASING.md for the secrets it needs.
 on:
   push:
     tags: ["v*"]
@@ -24,7 +25,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       sha256: ${{ steps.dmg.outputs.sha256 }}
-      signed: ${{ steps.mode.outputs.signed }}
+      signed: ${{ steps.secrets.outputs.signed }}
     env:
       DEVELOPER_ID_APPLICATION: ${{ secrets.DEVELOPER_ID_APPLICATION }}
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -33,28 +34,81 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # the build number is the commit count
+          fetch-depth: 0 # the build number is the commit count; also needed for the main-branch check
           persist-credentials: false
 
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode_16.4.app
 
-      - name: Check the tag matches VERSION
+      - name: Check the tag matches VERSION and is on main
         id: version
         run: |
           version="$(tr -d '[:space:]' < VERSION)"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error file=VERSION::VERSION must be a semantic version, found '$version'"
+            exit 1
+          fi
           if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
             echo "::error::Tag $GITHUB_REF_NAME doesn't match VERSION ($version)"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME isn't on main. Sparkle compares build numbers (the commit count), so release only from main."
             exit 1
           fi
           ./scripts/release-notes.sh "$version" > /dev/null
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      # Fails before anything is built, naming every missing secret. Only a pre-release (a version
+      # with a suffix such as 0.2.0-beta.1) may skip Developer ID signing, and only when the repository
+      # variable ALLOW_UNSIGNED_PRERELEASE is "true". Pre-releases never become the "latest" release,
+      # so installed copies don't see them in the update feed.
+      - name: Check release secrets
+        id: secrets
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          ALLOW_UNSIGNED_PRERELEASE: ${{ vars.ALLOW_UNSIGNED_PRERELEASE }}
+          HAS_SPARKLE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY != '' }}
+          HAS_CERTIFICATE: ${{ secrets.DEVELOPER_ID_CERTIFICATE_P12 != '' }}
+          HAS_CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_CERTIFICATE_PASSWORD != '' }}
+          HAS_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 != '' }}
+        run: |
+          missing=()
+          [[ "$HAS_SPARKLE_KEY" == true ]] || missing+=(SPARKLE_ED_PRIVATE_KEY)
+          if [[ -z "$(tr -d '[:space:]' < packaging/sparkle/public-ed-key.txt 2>/dev/null)" ]]; then
+            echo "::error file=packaging/sparkle/public-ed-key.txt::The Sparkle public key isn't committed. See packaging/sparkle/README.md."
+            exit 1
+          fi
+
+          signing=()
+          [[ -n "$DEVELOPER_ID_APPLICATION" ]] || signing+=(DEVELOPER_ID_APPLICATION)
+          [[ "$HAS_CERTIFICATE" == true ]] || signing+=(DEVELOPER_ID_CERTIFICATE_P12)
+          [[ "$HAS_CERTIFICATE_PASSWORD" == true ]] || signing+=(DEVELOPER_ID_CERTIFICATE_PASSWORD)
+          [[ "$HAS_API_KEY" == true ]] || signing+=(APP_STORE_CONNECT_API_KEY_P8)
+          [[ -n "$APP_STORE_CONNECT_KEY_ID" ]] || signing+=(APP_STORE_CONNECT_KEY_ID)
+          [[ -n "$APP_STORE_CONNECT_ISSUER_ID" ]] || signing+=(APP_STORE_CONNECT_ISSUER_ID)
+
+          signed=true
+          if [[ ${#signing[@]} -gt 0 ]]; then
+            if [[ "$VERSION" == *-* && "$ALLOW_UNSIGNED_PRERELEASE" == true && ${#signing[@]} -eq 6 ]]; then
+              signed=false
+              echo "::warning::No Developer ID secrets. This pre-release is ad-hoc signed and not notarised; Gatekeeper will block it on other Macs."
+            else
+              missing+=("${signing[@]}")
+            fi
+          fi
+
+          if [[ ${#missing[@]} -gt 0 ]]; then
+            echo "::error::Missing release secrets: ${missing[*]}. Add them to the 'release' environment. See docs/RELEASING.md."
+            exit 1
+          fi
+          echo "signed=$signed" >> "$GITHUB_OUTPUT"
+
       - name: Test
         run: ./scripts/test.sh
 
       - name: Import the Developer ID certificate
-        if: env.DEVELOPER_ID_APPLICATION != ''
+        if: steps.secrets.outputs.signed == 'true'
         env:
           CERTIFICATE_P12: ${{ secrets.DEVELOPER_ID_CERTIFICATE_P12 }}
           CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_CERTIFICATE_PASSWORD }}
@@ -70,47 +124,61 @@ jobs:
           rm -f "$RUNNER_TEMP/certificate.p12"
           security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          identities="$(security find-identity -v -p codesigning "$keychain")"
+          if ! grep -qF "\"$DEVELOPER_ID_APPLICATION\"" <<< "$identities"; then
+            echo "::error::The certificate in DEVELOPER_ID_CERTIFICATE_P12 doesn't contain the identity named in DEVELOPER_ID_APPLICATION."
+            exit 1
+          fi
 
       - name: Write the App Store Connect API key
-        if: env.DEVELOPER_ID_APPLICATION != '' && env.APP_STORE_CONNECT_KEY_ID != ''
+        if: steps.secrets.outputs.signed == 'true'
         env:
           API_KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
         run: |
           path="$RUNNER_TEMP/AuthKey.p8"
-          printf '%s' "$API_KEY_P8" > "$path"
-          chmod 600 "$path"
+          (umask 077 && printf '%s' "$API_KEY_P8" > "$path")
           echo "APP_STORE_CONNECT_API_KEY_PATH=$path" >> "$GITHUB_ENV"
 
-      - name: Report signing mode
-        id: mode
-        run: |
-          if [[ -n "$DEVELOPER_ID_APPLICATION" ]]; then
-            echo "signed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::No Developer ID secrets. This release is ad-hoc signed and not notarised; Gatekeeper will block it on other Macs."
-          fi
-
       - name: Build universal app
-        run: REQUIRE_UNIVERSAL=1 REQUIRE_UPDATE_KEY=1 ./scripts/build-app.sh
+        env:
+          SIGNED: ${{ steps.secrets.outputs.signed }}
+        run: |
+          require_notarization=0
+          if [[ "$SIGNED" == true ]]; then require_notarization=1; fi
+          REQUIRE_UNIVERSAL=1 REQUIRE_UPDATE_KEY=1 REQUIRE_NOTARIZATION="$require_notarization" ./scripts/build-app.sh
 
       - name: Make DMG
         id: dmg
+        env:
+          SIGNED: ${{ steps.secrets.outputs.signed }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
+          require_notarization=0
+          if [[ "$SIGNED" == true ]]; then require_notarization=1; fi
           mkdir -p dist
-          DMG_OUTPUT="$PWD/dist/SkillsAtlas-${{ steps.version.outputs.version }}.dmg" ./scripts/make-dmg.sh
-          sha="$(shasum -a 256 "dist/SkillsAtlas-${{ steps.version.outputs.version }}.dmg" | awk '{ print $1 }')"
-          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          dmg="$PWD/dist/SkillsAtlas-$VERSION.dmg"
+          DMG_OUTPUT="$dmg" REQUIRE_NOTARIZATION="$require_notarization" ./scripts/make-dmg.sh
+          echo "sha256=$(shasum -a 256 "$dmg" | awk '{ print $1 }')" >> "$GITHUB_OUTPUT"
+
+      - name: Verify signatures and notarisation
+        if: steps.secrets.outputs.signed == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          app=".build/Skills Atlas.app"
+          dmg="dist/SkillsAtlas-$VERSION.dmg"
+          codesign --verify --strict --deep --verbose=2 "$app"
+          codesign -dv --verbose=4 "$app" 2>&1 | grep -E '^(Identifier|Authority|TeamIdentifier|Timestamp|Runtime Version|CodeDirectory)'
+          spctl --assess --type execute --verbose=4 "$app"
+          spctl --assess --type open --context context:primary-signature --verbose=4 "$dmg"
+          xcrun stapler validate "$app"
+          xcrun stapler validate "$dmg"
 
       - name: Generate the Sparkle appcast
         env:
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          if [[ -z "$SPARKLE_ED_PRIVATE_KEY" ]]; then
-            echo "::error::The SPARKLE_ED_PRIVATE_KEY secret is missing. See packaging/sparkle/README.md."
-            exit 1
-          fi
           ./scripts/release-notes.sh "$VERSION" > "dist/SkillsAtlas-$VERSION.md"
           printf '%s' "$SPARKLE_ED_PRIVATE_KEY" | .build/artifacts/sparkle/Sparkle/bin/generate_appcast \
             --ed-key-file - \
@@ -120,9 +188,17 @@ jobs:
             dist
           rm "dist/SkillsAtlas-$VERSION.md"
           rm -rf dist/old_updates
+          if ! grep -q 'sparkle:edSignature=' dist/appcast.xml; then
+            echo "::error::appcast.xml has no EdDSA signature. Check SPARKLE_ED_PRIVATE_KEY matches packaging/sparkle/public-ed-key.txt."
+            exit 1
+          fi
 
       - name: Render the Homebrew cask
-        run: ./scripts/render-cask.sh "${{ steps.version.outputs.version }}" "dist/SkillsAtlas-${{ steps.version.outputs.version }}.dmg" > dist/skills-atlas.rb
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          ./scripts/render-cask.sh "$VERSION" "dist/SkillsAtlas-$VERSION.dmg" > dist/skills-atlas.rb
+          ruby -c dist/skills-atlas.rb
 
       - name: Write checksums
         working-directory: dist
@@ -162,13 +238,14 @@ jobs:
           SHA256: ${{ needs.build.outputs.sha256 }}
           SIGNED: ${{ needs.build.outputs.signed }}
         run: |
+          (cd dist && shasum -a 256 -c SHA256SUMS)
           {
             ./scripts/release-notes.sh "$VERSION"
             echo
             echo "---"
             echo
             if [[ "$SIGNED" != true ]]; then
-              echo "> **Unsigned build.** This release isn't signed with a Developer ID or notarised. To open it, right-click the app and choose **Open**."
+              echo "> **Unsigned pre-release.** This build isn't signed with a Developer ID or notarised. To open it, right-click the app and choose **Open**."
               echo
             fi
             echo "SHA-256 of \`SkillsAtlas-$VERSION.dmg\`: \`$SHA256\`"
@@ -177,4 +254,4 @@ jobs:
           if [[ "$VERSION" == *-* ]]; then prerelease=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag "${prerelease[@]}" \
             --title "Skills Atlas $VERSION" --notes-file notes.md \
-            dist/SkillsAtlas-*.dmg dist/appcast.xml dist/skills-atlas.rb dist/SHA256SUMS
+            "dist/SkillsAtlas-$VERSION.dmg" dist/appcast.xml dist/skills-atlas.rb dist/SHA256SUMS

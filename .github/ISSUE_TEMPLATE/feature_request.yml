@@ -1,0 +1,16 @@
+name: Feature or agent request
+description: Suggest an improvement or support for another agent.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you'd like
+      description: The problem you're trying to solve, and how you'd like Atlas to help.
+    validations:
+      required: true
+  - type: textarea
+    id: sources
+    attributes:
+      label: For a new agent, its documentation
+      description: Links to where the agent documents its skill folders. Atlas only adds folders the vendor documents or ships in source.

@@ -8,6 +8,8 @@
 #     NOTARY_KEYCHAIN_PROFILE  A profile saved with `xcrun notarytool store-credentials`.
 #     APP_STORE_CONNECT_API_KEY_PATH + APP_STORE_CONNECT_KEY_ID + APP_STORE_CONNECT_ISSUER_ID
 #   NOTARIZE=0                 Skip notarisation even when credentials exist.
+#   REQUIRE_NOTARIZATION=1     Fail unless the build is Developer ID signed and notarised. The
+#                              release workflow sets it so a release can't ship un-notarised.
 
 bundle_id="com.augustoffice.SkillsAtlas"
 app_name="Skills Atlas"
@@ -63,6 +65,14 @@ notary_available() {
     developer_id_signing || return 1
     [[ -n "${NOTARY_KEYCHAIN_PROFILE:-}" ]] && return 0
     [[ -n "${APP_STORE_CONNECT_API_KEY_PATH:-}" && -n "${APP_STORE_CONNECT_KEY_ID:-}" && -n "${APP_STORE_CONNECT_ISSUER_ID:-}" ]]
+}
+
+# Fails when REQUIRE_NOTARIZATION=1 but signing or notary credentials are missing.
+check_notarization_required() {
+    [[ "${REQUIRE_NOTARIZATION:-0}" == 1 ]] || return 0
+    developer_id_signing || fail "REQUIRE_NOTARIZATION=1 but DEVELOPER_ID_APPLICATION is not set"
+    [[ "${NOTARIZE:-1}" != 0 ]] || fail "REQUIRE_NOTARIZATION=1 contradicts NOTARIZE=0"
+    notary_available || fail "REQUIRE_NOTARIZATION=1 but no notary credentials (NOTARY_KEYCHAIN_PROFILE or the APP_STORE_CONNECT_* variables)"
 }
 
 # Submits a .zip or .dmg and waits for the verdict. Prints Apple's log on failure.

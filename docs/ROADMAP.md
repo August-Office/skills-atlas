@@ -14,7 +14,7 @@ Status as of 2026-11-24. "Done" means implemented, covered by tests, and checked
 | Plugin caches kept separate | Done | Cache copies never split or merge identity, and never count toward version conflicts. |
 | Filesystem monitoring | Done | Uses FSEvents with file-level events, relevance filtering and coalescing. A live FSEvents test covers it. Verified in the running app against a temporary home folder: a new skill, a newly created root and an edited supporting file each trigger a rescan, while transcript writes don't. |
 | Actionable errors | Done | `ScanIssue` gives a kind, a path and a next step. Covers broken links, dangling `SKILL.md` links, unreadable folders, oversized packages and history failures. |
-| CI | Written | `.github/workflows/ci.yml`. Not run yet, because nothing has been pushed. |
+| CI | Done | `.github/workflows/ci.yml` runs the tests, checks `docs/AGENTS.md`, builds the universal app and makes a DMG on every push to main and every pull request. |
 
 ## Phase 2: Universal agent support (next)
 
@@ -135,8 +135,8 @@ Sources and constraints are in [research/activity-and-discovery.md](research/act
 | DMG | Done | `scripts/make-dmg.sh`: LZFSE-compressed, Applications link, optional background. Mounted and checked locally. |
 | Developer ID signing and notarisation | Written | Runs when `DEVELOPER_ID_APPLICATION` and notary credentials exist. Not run yet: needs an Apple Developer account. Ad-hoc signing checked locally. |
 | Sparkle updates | Partial | Sparkle 2.10 embedded, **Check for Updates…** command, feed on GitHub Releases, automatic checks off until the person agrees. Checked locally that the framework loads and the updater starts. Needs the owner's EdDSA key (`packaging/sparkle`) and a public repository before the first release. |
-| Release workflow | Written | `.github/workflows/release.yml` drafts a GitHub release with DMG, appcast, cask and checksums. Appcast generation checked locally with a throwaway key; the workflow itself hasn't run. |
-| Homebrew cask | Written | `packaging/homebrew/skills-atlas.rb` passes `brew style`. Publish in a personal tap first; homebrew/cask needs notability and notarisation. See [RELEASING.md](RELEASING.md). |
+| Release workflow | Written | `.github/workflows/release.yml` drafts a GitHub release with DMG, appcast, cask and checksums, and fails early naming any missing secret. Appcast generation checked locally with a throwaway key; the workflow itself hasn't run. |
+| Homebrew cask | Written | `packaging/homebrew/skills-atlas.rb` passes `brew style`. Published through `august-office/tap`; homebrew/cask needs notability and notarisation. See [RELEASING.md](RELEASING.md). |
 | Documentation | Done | README, [INSTALL](INSTALL.md), [USAGE](USAGE.md), [PRIVACY](PRIVACY.md), [AGENTS](AGENTS.md) (generated from the registry), CONTRIBUTING, CHANGELOG, THIRD_PARTY_NOTICES. |
 | Licence | Done | MIT. Third-party notices ship in the app bundle. |
 | Performance profiling | Not started | See the baseline in [ARCHITECTURE.md](ARCHITECTURE.md). |
