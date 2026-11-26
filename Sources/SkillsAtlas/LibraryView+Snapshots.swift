@@ -123,6 +123,30 @@ extension LibraryView {
             NSApp.terminate(nil)
             return
         }
+        if only == "mcp" {
+            // Settings → MCP against the fixture home, then the Atlas Check workflow sheet.
+            // Hosted in its own window: a snapshot run can't always open the Settings scene.
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 640),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.title = "MCP"
+            window.contentView = NSHostingView(rootView: MCPSettingsView(model: model).font(AtlasFont.body).frame(width: 640, height: 640))
+            let hidden = NSApp.windows.filter { $0.isVisible && $0 != window }
+            hidden.forEach { $0.orderOut(nil) }
+            window.center()
+            window.makeKeyAndOrderFront(nil)
+            await SnapshotCapture.settle(2)
+            SnapshotCapture.capture("settings-mcp")
+            window.orderOut(nil)
+            hidden.forEach { $0.orderFront(nil) }
+            if let fixture = SnapshotFixture.project {
+                SnapshotCapture.prepareWindow(width: 1180, height: 770)
+                model.portabilitySheet = .checkWorkflow(fixture, existing: false)
+                await SnapshotCapture.settle(1.5)
+                SnapshotCapture.capture("check-workflow")
+            }
+            NSApp.terminate(nil)
+            return
+        }
         if only == "command", let command = ProcessInfo.processInfo.environment["ATLAS_SNAPSHOT_COMMAND"] {
             // Pastes a Skills CLI command into Discover. Lists the source over the network once.
             filter = .home

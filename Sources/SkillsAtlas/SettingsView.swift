@@ -6,13 +6,20 @@ import SwiftUI
 
 struct SettingsView: View {
     let model: LibraryModel
+    /// The last tab shown, so Settings reopens where the person left it.
+    @AppStorage("settingsTab") private var tab = "general"
 
     var body: some View {
-        TabView {
+        TabView(selection: $tab) {
             GeneralSettings()
                 .tabItem { Label("General", systemImage: "gearshape") }
+                .tag("general")
             AgentSettingsView(model: model)
                 .tabItem { Label("Agents", systemImage: "person.2") }
+                .tag("agents")
+            MCPSettingsView(model: model)
+                .tabItem { Label("MCP", systemImage: "point.3.connected.trianglepath.dotted") }
+                .tag("mcp")
         }
         .frame(width: 640, height: 520)
         .font(AtlasFont.body)

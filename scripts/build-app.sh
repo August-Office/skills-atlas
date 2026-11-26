@@ -8,6 +8,8 @@
 #   REQUIRE_NOTARIZATION=1        Fail unless the app is Developer ID signed and notarised.
 #   BUILD_NUMBER=N                Override CFBundleVersion (default: git commit count).
 #   SPARKLE_PUBLIC_ED_KEY=...     Override the public update key from packaging/sparkle.
+#   RELEASE_COMMIT=<sha>          Record this full commit SHA as AtlasReleaseCommit. Without it, the
+#                                 key is recorded only when HEAD is the tag v$VERSION.
 #
 # Signing: ad-hoc by default. Set DEVELOPER_ID_APPLICATION (and notary credentials) for a
 # Developer ID build with the hardened runtime and notarisation. See scripts/lib/common.sh.
@@ -22,6 +24,9 @@ build="$(build_number)"
 native="$(uname -m)"
 check_team
 check_notarization_required
+if [[ -n "${RELEASE_COMMIT:-}" && ! "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+    fail "RELEASE_COMMIT must be a full 40-character lowercase commit SHA"
+fi
 
 if [[ "$configuration" == release ]]; then
     read -r -a archs <<< "${ARCHS:-arm64 x86_64}"
@@ -35,19 +40,25 @@ trap 'rm -rf "$work"' EXIT
 
 # Build each architecture separately: `swift build --arch a --arch b` needs Xcode's build system,
 # while a single --arch works with Command Line Tools too.
+# The app and the atlas command-line tool, which agents start as `atlas mcp`.
 binaries=()
+tools=()
 bin=""
 for arch in "${archs[@]}"; do
     note "Building $configuration for $arch"
-    flags=(--configuration "$configuration" --arch "$arch" --product SkillsAtlas)
+    flags=(--configuration "$configuration" --arch "$arch")
     if [[ "$configuration" == release ]]; then flags+=(-Xswiftc -Osize); fi
-    if swift build "${flags[@]}"; then
+    if swift build "${flags[@]}" --product SkillsAtlas && swift build "${flags[@]}" --product atlas; then
         path="$(swift build --configuration "$configuration" --arch "$arch" --show-bin-path)"
         # Xcode can reuse the same product path for both builds. Save each slice before the next build.
         binary="$work/SkillsAtlas-$arch"
+        tool="$work/atlas-$arch"
         lipo "$path/SkillsAtlas" -verify_arch "$arch" || fail "the build output is missing $arch"
+        lipo "$path/atlas" -verify_arch "$arch" || fail "the atlas build is missing $arch"
         cp "$path/SkillsAtlas" "$binary"
+        cp "$path/atlas" "$tool"
         binaries+=("$binary")
+        tools+=("$tool")
         if [[ "$arch" == "$native" || -z "$bin" ]]; then bin="$path"; fi
     elif [[ "$arch" != "$native" && "${REQUIRE_UNIVERSAL:-0}" != 1 ]]; then
         warn "couldn't cross-compile for $arch with this toolchain; this app will run on $native only."
@@ -62,10 +73,13 @@ staged="$work/$app_name.app"
 contents="$staged/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources" "$contents/Frameworks" "$work/Atlas.iconset"
 executable="$contents/MacOS/SkillsAtlas"
+tool="$contents/MacOS/atlas"
 if [[ ${#binaries[@]} -gt 1 ]]; then
     lipo -create "${binaries[@]}" -output "$executable"
+    lipo -create "${tools[@]}" -output "$tool"
 else
     mv "${binaries[0]}" "$executable"
+    mv "${tools[0]}" "$tool"
 fi
 
 # Sparkle ships one universal framework. ditto keeps its symlinks and signatures intact.
@@ -84,7 +98,14 @@ done <<< "$rpaths"
 if ! grep -qx '@executable_path/../Frameworks' <<< "$rpaths"; then
     install_name_tool -add_rpath @executable_path/../Frameworks "$executable"
 fi
-if [[ "$configuration" == release ]]; then strip -S -x "$executable"; fi
+# The tool links no frameworks from the bundle, but drop build-machine rpaths from it too.
+tool_rpaths="$(otool -l "$tool" | awk '/cmd LC_RPATH/ { getline; getline; print $2 }' | sort -u)"
+while IFS= read -r rpath; do
+    case "$rpath" in
+        /Library/Developer/*|/Applications/Xcode*) install_name_tool -delete_rpath "$rpath" "$tool" ;;
+    esac
+done <<< "$tool_rpaths"
+if [[ "$configuration" == release ]]; then strip -S -x "$executable" "$tool"; fi
 
 year="$(date +%Y)"
 cat > "$contents/Info.plist" <<PLIST
@@ -130,6 +151,19 @@ elif [[ "${REQUIRE_UPDATE_KEY:-0}" == 1 ]]; then
 else
     warn "no Sparkle public key (packaging/sparkle/public-ed-key.txt), so updates are off in this build"
 fi
+# The release commit, so the Atlas Check workflow the app writes can pin the action to a commit
+# instead of a tag someone could move. Only for a build of the exact release tag (or a commit
+# given on purpose): a dev build doesn't know which release it is.
+release_commit="${RELEASE_COMMIT:-}"
+if [[ -n "$release_commit" ]]; then
+    [[ "$release_commit" =~ ^[0-9a-f]{40}$ ]] || fail "RELEASE_COMMIT must be a full 40-character lowercase commit SHA"
+elif git tag --points-at HEAD 2>/dev/null | grep -qx "v$version"; then
+    release_commit="$(git rev-parse HEAD)"
+fi
+if [[ -n "$release_commit" ]]; then
+    /usr/libexec/PlistBuddy -c "Add :AtlasReleaseCommit string $release_commit" "$contents/Info.plist"
+    note "Recording release commit $release_commit"
+fi
 plutil -lint -s "$contents/Info.plist"
 
 for size in 16 32 128 256 512; do
@@ -154,6 +188,7 @@ codesign "${sign[@]}" --preserve-metadata=entitlements "$sparkle/Versions/B/XPCS
 codesign "${sign[@]}" "$sparkle/Versions/B/Autoupdate"
 codesign "${sign[@]}" "$sparkle/Versions/B/Updater.app"
 codesign "${sign[@]}" "$sparkle"
+codesign "${sign[@]}" --identifier "$bundle_id.atlas" "$tool"
 if developer_id_signing; then
     codesign "${sign[@]}" --entitlements packaging/SkillsAtlas.entitlements "$staged"
 else
@@ -175,5 +210,6 @@ if ! mv "$staged" "$app"; then
     if [[ -e "$work/previous.app" ]]; then mv "$work/previous.app" "$app"; fi
     exit 1
 fi
+"$app/Contents/MacOS/atlas" --version >/dev/null || fail "the bundled atlas tool doesn't run"
 note "Built $app_name $version ($build) for $(lipo -archs "$app/Contents/MacOS/SkillsAtlas")"
 printf '%s\n' "$app"

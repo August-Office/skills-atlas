@@ -1,0 +1,103 @@
+# Skills Atlas Check: reviews agent skills in a repository with `atlas check`.
+# Each finding becomes an annotation on the pull request; optionally, a SARIF report goes to code scanning.
+# Runs on macOS runners. Usage: docs/CHECK.md.
+name: Skills Atlas Check
+description: Review agent skills for risky scripts, prompt injection, broad permissions and SKILL.md problems.
+author: August Office
+branding:
+  icon: shield
+  color: gray-dark
+
+inputs:
+  path:
+    description: Folders to check, one per line. Every SKILL.md below them is reviewed.
+    default: .
+  fail-on:
+    description: Fail the step when a finding is at this severity or worse (info, warning or critical).
+    default: critical
+  sarif-file:
+    description: Also write a SARIF report to this path.
+    default: ""
+  upload-sarif:
+    description: Upload the SARIF report to GitHub code scanning. Needs `security-events write` permission.
+    default: "false"
+
+outputs:
+  sarif-file:
+    description: Path of the SARIF report, when one was written.
+    value: ${{ steps.check.outputs.sarif }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check the runner
+      shell: bash
+      run: |
+        if [[ "$RUNNER_OS" != macOS ]]; then
+          echo "::error::Skills Atlas Check needs a macOS runner, for example runs-on: macos-15."
+          exit 1
+        fi
+
+    - name: Select Xcode
+      shell: bash
+      # The package needs the macOS 26 SDK. Use the newest Xcode 26 the runner has.
+      run: |
+        xcode="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"
+        if [[ -n "$xcode" ]]; then sudo xcode-select -s "$xcode"; fi
+        swift --version
+
+    - name: Cache the atlas build
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ github.action_path }}/.build
+        key: skills-atlas-check-${{ runner.os }}-${{ runner.arch }}-${{ github.action_ref || github.sha }}
+
+    - name: Build atlas
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: swift build --configuration release --product atlas
+
+    - name: Check skills
+      id: check
+      shell: bash
+      # Inputs go through the environment, never into the script text.
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_UPLOAD_SARIF: ${{ inputs.upload-sarif }}
+      run: |
+        atlas="$(cd "$GITHUB_ACTION_PATH" && swift build --configuration release --show-bin-path)/atlas"
+        paths=()
+        while IFS= read -r line; do
+          line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
+          if [[ -n "$line" ]]; then paths+=("$line"); fi
+        done <<< "$INPUT_PATH"
+        if [[ ${#paths[@]} -eq 0 ]]; then paths=(.); fi
+
+        sarif="$INPUT_SARIF_FILE"
+        if [[ -z "$sarif" && "$INPUT_UPLOAD_SARIF" == true ]]; then sarif="$RUNNER_TEMP/skills-atlas.sarif"; fi
+        echo "sarif=$sarif" >> "$GITHUB_OUTPUT"
+
+        args=(check --format github --fail-on "$INPUT_FAIL_ON")
+        if [[ -n "$sarif" ]]; then args+=(--sarif "$sarif"); fi
+        status=0
+        "$atlas" "${args[@]}" -- "${paths[@]}" || status=$?
+
+        # File names come from the pull request, so the report is HTML-escaped inside <pre>
+        # rather than put in a Markdown fence it could close.
+        {
+          echo "### Skills Atlas Check"
+          echo "<pre>"
+          "$atlas" check --no-fail -- "${paths[@]}" 2>&1 \
+            | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' || true
+          echo "</pre>"
+        } >> "$GITHUB_STEP_SUMMARY"
+        exit "$status"
+
+    - name: Upload to code scanning
+      if: ${{ always() && inputs.upload-sarif == 'true' && steps.check.outputs.sarif != '' }}
+      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      with:
+        sarif_file: ${{ steps.check.outputs.sarif }}
+        category: skills-atlas

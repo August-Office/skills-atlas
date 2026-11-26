@@ -26,6 +26,7 @@ enum PortabilitySheet: Identifiable {
     /// The lockfile Atlas would write, and the one already in the project, if any.
     case writeLockfile(Project, ProjectLockfile, existing: ProjectLockfile?)
     case lockfileReport(Project, LockfileReport, hasLockfile: Bool)
+    case checkWorkflow(Project, existing: Bool)
 
     var id: String {
         switch self {
@@ -34,6 +35,7 @@ enum PortabilitySheet: Identifiable {
         case .addToCollection(let skill): "collect-\(skill.id)"
         case .writeLockfile(let project, _, _): "lock-\(project.id)"
         case .lockfileReport(let project, _, _): "verify-\(project.id)"
+        case .checkWorkflow(let project, _): "check-\(project.id)"
         }
     }
 }
@@ -159,6 +161,12 @@ extension LibraryModel {
         }
     }
 
+    /// Shows the workflow first. It's written only from that sheet.
+    func addCheckWorkflow(for project: Project) {
+        let existing = FileManager.default.fileExists(atPath: project.url.appending(path: CheckWorkflow.relativePath).path)
+        portabilitySheet = .checkWorkflow(project, existing: existing)
+    }
+
     func verifyLockfile(for project: Project) {
         Task {
             do {
@@ -184,6 +192,8 @@ struct PortabilitySheetView: View {
             WriteLockfileSheet(project: project, lockfile: lockfile, existing: existing, model: model)
         case .lockfileReport(let project, let report, let hasLockfile):
             LockfileReportSheet(project: project, report: report, hasLockfile: hasLockfile, model: model)
+        case .checkWorkflow(let project, let existing):
+            CheckWorkflowSheet(project: project, existing: existing)
         }
     }
 }

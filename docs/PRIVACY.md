@@ -24,6 +24,15 @@ such as transcripts.
 - Preferences (`com.augustoffice.SkillsAtlas`): the open project, recently viewed skills, iCloud sync
   and update settings.
 - Skill folders when you save edits, install, update, restore, remove or sync a copy. Removed copies go to the Trash.
+- An agent's MCP settings file, only when you choose **Connect** or **Disconnect** in Settings → MCP. Atlas
+  changes one `skills-atlas` entry and keeps a backup in `Backups/MCP` in its Application Support folder.
+  See [MCP](MCP.md). The server itself reads only and makes no network requests.
+- `.github/workflows/skills-atlas-check.yml` in a project, only when you choose **Add Atlas Check Workflow…**.
+
+The first time Settings → MCP opens in a launch, Atlas runs your login shell once, if `/etc/shells` lists
+it, to read `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GEMINI_CLI_HOME`. It also reads the paths and
+arguments of your own running processes to tell whether an agent is open. Neither is stored or sent.
+The **Let Agents Read Skill Files** setting and the list of agents Atlas connected are kept in preferences.
 - **iCloud Drive → Skills Atlas**, only after you turn on iCloud sync. Apple syncs that folder between
   your Macs under your Apple Account; Atlas has no server of its own.
 

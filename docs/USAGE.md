@@ -67,8 +67,8 @@ Turn on **Keep Between Launches** to save the activity index on this Mac. Choose
 
 ## Command line
 
-`atlas` runs the same library checks without the app, for scripts and CI. Build it with
-`swift build -c release --product atlas`.
+`atlas` runs the same library checks without the app, for scripts and CI. It ships inside the app at
+`Skills Atlas.app/Contents/MacOS/atlas`; to build it alone, run `swift build -c release --product atlas`.
 
 ```
 atlas list [--project <path>] [--json]
@@ -76,7 +76,12 @@ atlas health [--project <path>] [--json] [--fail-on info|warning|critical]
 atlas lock verify --project <path> [--json]
 atlas lock write --project <path>
 atlas export inventory --output <path> [--format json|markdown]
+atlas check [<path> ...] [--format text|json|github|sarif] [--fail-on <severity>] [--no-fail] [--sarif <file>]
+atlas mcp [--project <path>]
 ```
+
+`atlas check` reviews every skill folder in a repository; see [Atlas Check](CHECK.md). `atlas mcp` is
+the server agents connect to; see [Connect agents to Atlas](MCP.md).
 
 `atlas health --fail-on critical` exits with 1 when a critical finding exists, and `atlas lock verify`
 exits with 1 when the project has drifted from `skills-atlas.lock.json` or has no lockfile. Other exit
@@ -89,4 +94,4 @@ Every command has its own help: `atlas --help`, `atlas lock verify --help` or `a
 on your `fpath`.
 
 `atlas` makes no network requests, so `health` doesn't report available updates. It never installs,
-removes or changes a skill. `lock write` and `export inventory` write only the file you name.
+removes or changes a skill. `lock write`, `export inventory` and `check --sarif` write only the file you name.

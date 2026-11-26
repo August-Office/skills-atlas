@@ -17,7 +17,9 @@ let package = Package(
         .package(url: "https://github.com/kean/Nuke", from: "12.8.0"),
         .package(url: "https://github.com/sindresorhus/LaunchAtLogin-Modern", from: "1.1.0"),
         // Command-line tool only.
-        .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0")
+        .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),
+        // Command-line tool only: `atlas mcp`, the Model Context Protocol server agents connect to.
+        .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", from: "0.12.1")
     ],
     targets: [
         .target(name: "AtlasCore", dependencies: ["Yams"]),
@@ -38,9 +40,13 @@ let package = Package(
         .target(name: "KeyboardShortcuts", exclude: ["LICENSE", "VENDORED.md"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .target(name: "Highlightr", exclude: ["LICENSE", "VENDORED.md"], swiftSettings: [.swiftLanguageMode(.v5)]),
         // Command-line front end. The logic lives in AtlasCLI so tests can import it.
-        .target(name: "AtlasCLI", dependencies: ["AtlasCore", .product(name: "ArgumentParser", package: "swift-argument-parser")]),
+        .target(name: "AtlasCLI", dependencies: [
+            "AtlasCore",
+            .product(name: "ArgumentParser", package: "swift-argument-parser"),
+            .product(name: "MCP", package: "swift-sdk")
+        ]),
         .executableTarget(name: "atlas", dependencies: ["AtlasCLI"]),
         .testTarget(name: "AtlasCoreTests", dependencies: ["AtlasCore"]),
-        .testTarget(name: "AtlasCLITests", dependencies: ["AtlasCLI", "AtlasCore"])
+        .testTarget(name: "AtlasCLITests", dependencies: ["AtlasCLI", "AtlasCore", .product(name: "MCP", package: "swift-sdk")])
     ]
 )

@@ -10,6 +10,9 @@ First public release (0.1.0). When it ships, this section becomes `## [0.1.0] - 
 
 ### Security
 
+- `atlas mcp` redacts common credentials (cloud, GitHub, AI provider, Slack, Stripe keys, private keys, JWTs) from skill text it returns, never returns hidden files, reads files without following links, and caps each session at 100 files and 20 MB.
+- `atlas check` follows links the way agents do, so a skill can't hide in a skipped folder such as `node_modules` behind a link, and reports links it won't follow. A path that doesn't exist fails the run.
+- Disconnecting an agent never writes a settings file that no longer parses; backups of agent settings are owner-only from creation.
 - File previews refuse symbolic links anywhere inside a skill's folder, so a planted link can't show a file from outside it.
 
 - Collection and backup archives are now extracted with Atlas's strict ZIP reader instead of `ditto`, so an entry that inflates past its declared size, or a Windows-made entry the size check skipped, can no longer fill the disk.
@@ -20,6 +23,13 @@ First public release (0.1.0). When it ships, this section becomes `## [0.1.0] - 
 
 ### Added
 
+- **Settings → MCP** connects Claude Code, Codex, Cursor, Gemini CLI and Windsurf to `atlas mcp`, a read-only Model Context Protocol server built on the official MCP Swift SDK. Agents can list and search skills, read a skill and its files, review any skill folder and run health checks. Atlas previews the one entry it adds, backs up the file first, keeps every other setting, and refuses files it can't read exactly, such as JSON with comments. Other agents get a configuration to paste.
+- **Atlas Check**: `atlas check` reviews every skill folder in a repository and prints text, JSON, GitHub annotations or SARIF 2.1.0, exiting 1 at `--fail-on` (critical by default). The repository is also a GitHub Action, and a project's context menu offers **Add Atlas Check Workflow…**, which previews and writes `.github/workflows/skills-atlas-check.yml`.
+- The `atlas` command-line tool now ships inside the app, at `Contents/MacOS/atlas`.
+- Settings reopens on the tab you last used.
+- MCP connections warn when the agent is running (Claude Code rewrites `~/.claude.json`), notice when an agent removes the entry, and find settings files through `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GEMINI_CLI_HOME` read once from your login shell.
+- **Let Agents Read Skill Files** in Settings → MCP (`atlas mcp --no-file-contents`) gives agents names, locations and findings without skill text.
+- Release builds pin the generated Atlas Check workflow to the release's commit SHA.
 - **Install From a Source** reads websites that publish skills at `/.well-known/agent-skills/index.json` (the Agent Skills Discovery RFC). Paste a site such as `docs.langchain.com`; Atlas checks each download against the site’s published SHA-256 and opens `.zip` and `.tar.gz` packages with its own strict readers.
 - After Atlas updates or restores a skill that the `skills` CLI installed, it rewrites that skill's entry in the CLI lock file, so `skills check` stops reporting an update that already happened. Atlas keeps every other entry and field byte for byte. It leaves a damaged or unfamiliar lock alone and says so.
 - Settings has a GitHub section for a personal access token. Without one, GitHub allows 60 requests an hour, shared by update checks, Featured Collections and author avatars.

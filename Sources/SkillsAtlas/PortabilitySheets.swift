@@ -543,3 +543,77 @@ struct LabeledPath: View {
         }
     }
 }
+
+// MARK: - Atlas Check workflow
+
+/// Previews the GitHub Actions workflow that runs Atlas's checks on a project's pull requests.
+struct CheckWorkflowSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let project: Project
+    let existing: Bool
+    @State private var failOn = "critical"
+    @State private var error: String?
+
+    /// The release commit build-app.sh records for a tagged build. Dev builds have none.
+    private static let releaseCommit = (Bundle.main.infoDictionary?["AtlasReleaseCommit"] as? String)
+        .flatMap(CheckWorkflow.validCommit)
+
+    private var workflow: CheckWorkflow {
+        CheckWorkflow(version: BundledCLI.appVersion, failOn: failOn, commit: Self.releaseCommit)
+    }
+
+    private var pinCaption: String {
+        if let commit = workflow.commit {
+            return "It runs on a macOS runner and uses \(CheckWorkflow.actionRepository) at the v\(workflow.version) release commit (\(commit.prefix(12))…), so the code can’t change under it. Commit the file to turn it on."
+        }
+        return "This build doesn’t know its release commit, so the workflow uses the v\(workflow.version) tag. Pin it to a commit before relying on it. It runs on a macOS runner; commit the file to turn it on."
+    }
+
+    var body: some View {
+        PortabilitySheetFrame(title: "Add Atlas Check Workflow", subtitle: "\(project.name) · \(CheckWorkflow.relativePath)", width: 640) {
+            Text(existing
+                 ? "This project already has \(CheckWorkflow.relativePath). Atlas won’t replace it; copy the text below if you want to compare."
+                 : "On each pull request that changes a skill, GitHub runs Atlas’s security and format checks and marks findings on the diff.")
+                .fixedSize(horizontal: false, vertical: true)
+            Picker("Fail the Check On", selection: $failOn) {
+                Text("Critical Findings").tag("critical")
+                Text("Warnings or Worse").tag("warning")
+            }
+            .pickerStyle(.segmented)
+            AtlasCard {
+                ScrollView {
+                    Text(workflow.text)
+                        .font(AtlasFont.mono)
+                        .textSelection(.enabled)
+                        .padding(AtlasSpace.s)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 280)
+            }
+            Text(pinCaption)
+                .font(AtlasFont.caption)
+                .foregroundStyle(AtlasColor.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            if let error { ErrorLine(message: error) }
+        } buttons: {
+            Button("Copy") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(workflow.text, forType: .string)
+            }
+            Spacer()
+            Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Add Workflow") {
+                do {
+                    let url = try workflow.write(to: project.url)
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                    dismiss()
+                } catch {
+                    self.error = error.localizedDescription
+                }
+            }
+            .buttonStyle(AtlasButtonStyle(prominent: true))
+            .keyboardShortcut(.defaultAction)
+            .disabled(existing)
+        }
+    }
+}

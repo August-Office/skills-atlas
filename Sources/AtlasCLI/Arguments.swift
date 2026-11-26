@@ -12,6 +12,15 @@ public enum ExitCode {
 
 public enum OutputFormat: String, Sendable { case json, markdown }
 
+/// How `atlas check` prints its report on stdout.
+public enum CheckFormat: String, Sendable, CaseIterable {
+    case text, json
+    /// GitHub Actions workflow commands, which show each finding on the pull request's diff.
+    case github
+    /// SARIF 2.1.0, for GitHub code scanning and other tools that read static-analysis results.
+    case sarif
+}
+
 public enum Severity: Int, Comparable, Sendable, CaseIterable {
     case info, warning, critical
 
@@ -38,4 +47,6 @@ public enum Invocation: Equatable, Sendable {
     case lockVerify(project: String, json: Bool)
     case lockWrite(project: String)
     case exportInventory(output: String, format: OutputFormat)
+    case check(paths: [String], format: CheckFormat, failOn: Severity?, sarif: String?)
+    case mcp(project: String?, fileContents: Bool)
 }

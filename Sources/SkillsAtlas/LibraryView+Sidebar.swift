@@ -142,6 +142,7 @@ extension LibraryView {
             Button("Compare Skills Across Projects…") { model.showingMatrix = true }
             Button("Write Lockfile…") { model.writeLockfile(for: status.project) }.disabled(!available)
             Button("Verify Lockfile") { model.verifyLockfile(for: status.project) }.disabled(!available)
+            Button("Add Atlas Check Workflow…") { model.addCheckWorkflow(for: status.project) }.disabled(!available)
             Divider()
             Button("Remove from Atlas", role: .destructive) { Task { await model.removeProject(status.id) } }
         }

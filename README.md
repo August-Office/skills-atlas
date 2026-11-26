@@ -19,7 +19,11 @@ Atlas runs locally on macOS. It's free under the [MIT License](LICENSE) and has 
 - Scan local agent history to see which skills and models appear in your sessions.
 - Check skills for risky scripts, prompt injection and broad permissions before you trust them.
   See the [security model](docs/SECURITY.md).
-- Run the same checks from scripts and CI with the `atlas` command-line tool (build from source).
+- Connect Claude Code, Codex, Cursor, Gemini CLI or Windsurf to Atlas over [MCP](docs/MCP.md), so agents can
+  search your skills, read them and review a folder before installing it. The server only reads.
+- Add [Atlas Check](docs/CHECK.md) to a repository: a GitHub Action that annotates pull requests with
+  findings and can upload SARIF to code scanning.
+- Run the same checks from scripts and CI with the `atlas` command-line tool, which ships inside the app.
 
 ## Install
 
@@ -52,6 +56,7 @@ for storage and update settings.
 ## Documentation
 
 - [Install](docs/INSTALL.md) · [Using Atlas](docs/USAGE.md) · [Supported agents](docs/AGENTS.md) · [Privacy](docs/PRIVACY.md)
+- [Connect agents (MCP)](docs/MCP.md) · [Atlas Check](docs/CHECK.md)
 - [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md)
 - [Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Releasing](docs/RELEASING.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 

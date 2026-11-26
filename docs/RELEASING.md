@@ -168,3 +168,10 @@ brew install --cask skills-atlas && brew uninstall --cask --zap skills-atlas
 Then open a pull request to [Homebrew/homebrew-cask](https://github.com/Homebrew/homebrew-cask) following
 its contributing guide. Once accepted, Homebrew's autobump bot follows new releases through the
 cask's `livecheck` (the Sparkle appcast), so further updates need no pull requests.
+
+## Release commit in the app
+
+A build of the commit tagged `v$VERSION` records that commit's SHA in `Info.plist` as
+`AtlasReleaseCommit`, so **Add Atlas Check Workflow…** pins the action to the commit instead of the tag.
+Set `RELEASE_COMMIT=<full 40-character lowercase SHA>` to override it; anything else fails the build.
+Development builds leave the key out.

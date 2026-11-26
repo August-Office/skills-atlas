@@ -30,8 +30,8 @@ struct Atlas: ParsableCommand {
         abstract: "Inspect the Skills Atlas library from scripts and CI.",
         discussion: """
             Reads only; it never installs, removes or changes a skill, and makes no network \
-            requests. The exceptions are “atlas lock write” and “atlas export inventory”, which \
-            write only the file you name.
+            requests. The exceptions are “atlas lock write”, “atlas export inventory” and \
+            “atlas check --sarif”, which write only the file you name.
 
             Exit codes:
               0  success
@@ -41,7 +41,7 @@ struct Atlas: ParsableCommand {
 
             Shell completions: atlas --generate-completion-script zsh|bash|fish
             """,
-        subcommands: [List.self, Health.self, Lock.self, Export.self]
+        subcommands: [List.self, Health.self, Check.self, Lock.self, Export.self, MCPServe.self]
     )
 
     /// Declared here rather than as the configuration's `version`, which ArgumentParser would
@@ -53,6 +53,11 @@ struct Atlas: ParsableCommand {
 extension Severity: ExpressibleByArgument {
     public init?(argument: String) { self.init(name: argument) }
     public static var allValueStrings: [String] { allCases.map(\.name) }
+}
+
+extension CheckFormat: ExpressibleByArgument {
+    public init?(argument: String) { self.init(rawValue: argument.lowercased()) }
+    public static var allValueStrings: [String] { allCases.map(\.rawValue) }
 }
 
 extension OutputFormat: ExpressibleByArgument {
@@ -98,6 +103,75 @@ struct Health: AtlasCommand {
     static let singleValueOptions = ["--project", "--fail-on"]
     func validate() throws { try requireValue(project, "--project") }
     var invocation: Invocation { .health(project: project, json: json, failOn: failOn) }
+}
+
+struct Check: AtlasCommand {
+    static let configuration = CommandConfiguration(
+        abstract: "Review skill folders for risky scripts, prompt injection and format problems.",
+        discussion: """
+            Finds every SKILL.md under the paths (the current folder by default) and runs the same \
+            checks as the app’s Security tab. Meant for CI: use --format github in GitHub Actions \
+            to annotate the pull request, and --sarif to upload results to code scanning.
+
+            Exits 1 when a finding is at --fail-on or worse (critical by default). \
+            These checks look for known patterns; a clean result doesn’t prove a skill is safe.
+            """
+    )
+
+    @Argument(help: ArgumentHelp("Skill folders, or folders that contain them.", valueName: "path"), completion: .directory)
+    var paths: [String] = []
+
+    @Option(help: ArgumentHelp("Output on stdout.", valueName: "format"))
+    var format: CheckFormat = .text
+
+    @Option(help: ArgumentHelp("Exit 1 when a finding of this severity or worse exists.", valueName: "severity"))
+    var failOn: Severity?
+
+    @Flag(help: "Always exit 0 when the check ran, whatever it found.")
+    var noFail = false
+
+    @Option(parsing: .unconditional, help: ArgumentHelp("Also write a SARIF report to this file.", valueName: "path"), completion: .file())
+    var sarif: String?
+
+    static let singleValueOptions = ["--format", "--fail-on", "--sarif"]
+    func validate() throws {
+        try requireValue(sarif, "--sarif")
+        if noFail, failOn != nil { throw ValidationError("--no-fail can’t be combined with --fail-on.") }
+        if paths.contains(where: \.isEmpty) { throw ValidationError("A path can’t be empty.") }
+    }
+    var invocation: Invocation { .check(paths: paths, format: format, failOn: noFail ? nil : failOn ?? .critical, sarif: sarif) }
+}
+
+struct MCPServe: AtlasCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "mcp",
+        abstract: "Run a Model Context Protocol server on stdin and stdout.",
+        discussion: """
+            Lets a coding agent search your skill library, read a skill, review a folder and run \
+            health checks. It reads only: there are no tools that install, change or remove a \
+            skill. Agents start it themselves; connect one in Skills Atlas → Settings → MCP, or \
+            add “atlas mcp” as a stdio server in the agent’s settings.
+
+            Without --project, the server also scans the folder the agent starts it in, unless \
+            that is your home folder.
+
+            Credentials in skill text are replaced with [redacted …], and one server returns at \
+            most 100 skill files and sets of instructions (20 MB) through read_skill_file and \
+            get_skill together. With --no-file-contents it returns no skill text at all: \
+            no read_skill_file tool, no instructions in get_skill and no evidence in review_skill. \
+            Use it for agents that approve read-only tools without asking.
+            """
+    )
+
+    @Option(parsing: .unconditional, help: ArgumentHelp("Project folder to include in every scan.", valueName: "path"), completion: .directory)
+    var project: String?
+
+    @Flag(name: .customLong("no-file-contents"), help: "Return no skill text: no read_skill_file, instructions or finding evidence.")
+    var noFileContents = false
+
+    static let singleValueOptions = ["--project"]
+    func validate() throws { try requireValue(project, "--project") }
+    var invocation: Invocation { .mcp(project: project, fileContents: !noFileContents) }
 }
 
 struct Lock: ParsableCommand {

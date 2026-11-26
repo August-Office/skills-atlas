@@ -22,11 +22,15 @@ public struct Environment: Sendable {
     public var home: URL
     public var libraryState: URL
     public var variables: [String: String]
+    /// Where relative paths start, and the folder `atlas check` reports paths from.
+    public var currentDirectory: URL
 
-    public init(home: URL, libraryState: URL, variables: [String: String]) {
+    public init(home: URL, libraryState: URL, variables: [String: String], currentDirectory: URL? = nil) {
         self.home = home
         self.libraryState = libraryState
         self.variables = variables
+        self.currentDirectory = currentDirectory
+            ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
     }
 
     public static var current: Environment {
@@ -133,7 +137,79 @@ public enum AtlasCommandLine {
             catch { throw RuntimeFailure(message: "Couldn’t write \(target.path). \(error.localizedDescription)") }
             streams.out("Wrote \(target.path) (\(catalog.skills.count) skills).")
             return ExitCode.success
+
+        case .check(let paths, let format, let failOn, let sarif):
+            let base = environment.currentDirectory.standardizedFileURL
+            let roots = (paths.isEmpty ? ["."] : paths).map { resolve($0, from: base) }
+            let sarifURL = sarif.map { resolve($0, from: base) }
+            if let sarifURL {
+                var isDirectory: ObjCBool = false
+                if FileManager.default.fileExists(atPath: sarifURL.path, isDirectory: &isDirectory), isDirectory.boolValue {
+                    throw RuntimeFailure(message: "\(sarifURL.path) is a folder. Give --sarif a file path.")
+                }
+            }
+            let session = await ReadOnlySession(environment, streams: streams)
+            defer { session.finish() }
+            let report = await CheckRunner.run(paths: roots, base: base, library: session.library)
+            switch format {
+            case .text: streams.out(Format.checkText(report))
+            case .json: streams.out(Format.json(report))
+            case .github: streams.out(Format.checkGitHub(report))
+            case .sarif: streams.out(Format.checkSARIF(report))
+            }
+            if let sarifURL {
+                // Replaced on each run: CI writes the same report file every time.
+                do { try Data(Format.checkSARIF(report).utf8).write(to: sarifURL, options: .atomic) }
+                catch { throw RuntimeFailure(message: "Couldn’t write \(sarifURL.path). \(error.localizedDescription)") }
+            }
+            // A path that doesn't exist or holds no skill is a mistake in the script; passing
+            // would hide it, so it fails the run even when other paths were checked.
+            if !report.errors.isEmpty {
+                // Errors name paths from the repository. In Actions, the runner reads workflow
+                // commands from stderr too, so a crafted folder name mustn't be able to start a line.
+                let message = report.errors.joined(separator: " ")
+                throw RuntimeFailure(message: format == .github ? Format.data(message) : message)
+            }
+            if let failOn {
+                let count = report.count(atLeast: failOn)
+                if count > 0 {
+                    streams.err("atlas: \(count) finding\(count == 1 ? "" : "s") at \(failOn.name) or worse.")
+                    return ExitCode.checkFailed
+                }
+            }
+            return ExitCode.success
+
+        case .mcp(let project, let fileContents):
+            let defaultProject = try projectURL(project) ?? AtlasMCPServer.defaultProject(environment)
+            let session = await ReadOnlySession(environment, streams: streams)
+            defer { session.finish() }
+            // Agents often stop a server with a signal rather than by closing stdin. Remove the
+            // session's scratch copy of Atlas's state either way.
+            // A client that closes its end mid-reply must not kill the server outright with
+            // SIGPIPE: the write fails with EPIPE instead, the server ends and the cleanup runs.
+            signal(SIGPIPE, SIG_IGN)
+            let signals = [SIGTERM, SIGINT, SIGHUP].map { number in
+                signal(number, SIG_IGN)
+                let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+                source.setEventHandler {
+                    session.finish()
+                    exit(128 + number)
+                }
+                source.resume()
+                return source
+            }
+            defer { signals.forEach { $0.cancel() } }
+            try await AtlasMCPServer(library: session.library, registry: session.registry, defaultProject: defaultProject,
+                                     fileContents: fileContents)
+                .runOverStandardIO()
+            return ExitCode.success
         }
+    }
+
+    static func resolve(_ path: String, from base: URL) -> URL {
+        let expanded = (path as NSString).expandingTildeInPath
+        let url = expanded.hasPrefix("/") ? URL(fileURLWithPath: expanded) : base.appending(path: expanded)
+        return url.standardizedFileURL
     }
 
     static func resolve(_ path: String) -> URL {

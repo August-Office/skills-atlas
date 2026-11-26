@@ -123,6 +123,16 @@ Sources and constraints are in [research/activity-and-discovery.md](research/act
 | Licence | Done | MIT. Third-party notices ship in the app bundle. |
 | Performance profiling | Not started | See the baseline in [ARCHITECTURE.md](ARCHITECTURE.md). |
 
+## Phase 8: Agent access and CI (core done)
+
+| Item | Status | Notes |
+|---|---|---|
+| MCP server | Done | `atlas mcp` on the official MCP Swift SDK (0.12): `list_skills`, `get_skill`, `read_skill_file`, `review_skill`, `library_health`, `list_agents`, all read-only and annotated as such. Tested in-process with the SDK's in-memory transport, and over stdio against this Mac's library (list 0.5 s, cold health 4.5 s). |
+| Connecting agents | Done | Settings → MCP for Claude Code, Codex, Cursor, Gemini CLI and Windsurf. Preview, backup, one entry, links followed, permissions kept, result read back before writing. Connect then disconnect on copies of this Mac's real files left four byte-identical; Cursor's hand-formatted file kept its content but not its inline arrays. Not run against the live files. |
+| Atlas Check | Done | `atlas check` with text, JSON, GitHub and SARIF output. `action.yml` at the repository root; **Add Atlas Check Workflow…** on projects. The action hasn't run on GitHub yet: it needs the repository to be public and a `v0.1.0` tag. |
+| Hardening | Done | Secret redaction, hidden-file refusal, link-safe reads and session caps in the server; `--no-file-contents`; link-following and fail-on-missing-path in `atlas check`; strict parse before any settings write; running-agent warning and removed-entry detection; shell variables for settings locations; commit-pinned workflow in release builds. |
+| Not built | | OpenCode and VS Code connections (their files allow comments, and their documented formats disagree between versions); shell variables in library scanning; MCP tools for activity and updates; a Linux build of `atlas` for cheaper CI runners. |
+
 ## Known limitations
 
 - Opening **Plugin Cache** logs one AppKit warning: "reentrant operation in its NSTableView delegate". It doesn't crash, but Apple says it will become an assertion. It reproduces only when switching to that list, even with the cache preloaded and with selection changes delayed; selection timing, loading and duplicate IDs are ruled out. Next step: profile it with Xcode's debugger (lldb crashes with the Command Line Tools on the development Mac).

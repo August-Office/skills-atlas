@@ -28,6 +28,8 @@ struct ParserTests {
                 == .invocation(.exportInventory(output: "/o.md", format: .markdown)))
         #expect(parse("export", "inventory", "--output", "/o.json") == .invocation(.exportInventory(output: "/o.json", format: .json)))
         #expect(parse("--version") == .output("atlas \(Usage.version)"))
+        #expect(parse("mcp") == .invocation(.mcp(project: nil, fileContents: true)))
+        #expect(parse("mcp", "--no-file-contents", "--project", "/p") == .invocation(.mcp(project: "/p", fileContents: false)))
     }
 
     @Test func helpAtAnyLevel() {
