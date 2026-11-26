@@ -189,6 +189,7 @@ struct HealthFixSheet: View {
         let result = await model.library.applyHealthFixes(chosen)
         outcome = result
         working = false
+        await model.recordHealthFixes(result, skills: model.skills)
         await model.reload()
     }
 

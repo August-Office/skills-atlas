@@ -4,7 +4,7 @@ import SwiftUI
 
 extension LibraryView {
     private static let mainFilters: [LibraryFilter] = [.home, .all, .favourites]
-    static let toolFilters: [LibraryFilter] = [.updates, .activity, .health, .variants, .cache]
+    static let toolFilters: [LibraryFilter] = [.updates, .activity, .recentChanges, .health, .variants, .cache]
 
     private var agentFilters: [LibraryFilter] {
         var agents = model.relevantAgents

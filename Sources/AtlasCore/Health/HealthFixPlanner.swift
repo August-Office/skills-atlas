@@ -12,7 +12,7 @@ public enum HealthFixOperation: Hashable, Sendable {
 
 /// Fixes Atlas can make to one skill folder, or to one broken link, without judgement calls.
 public struct HealthFix: Identifiable, Sendable {
-    public enum Target: Sendable, Hashable {
+    public enum Target: String, Sendable, Hashable, Codable {
         /// A skill folder Atlas edits in place, after backing it up.
         case package
         /// A link in a skills folder whose target is gone. Atlas moves the link to the Trash.

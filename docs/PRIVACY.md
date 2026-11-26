@@ -18,11 +18,12 @@ such as transcripts.
 ## What Atlas writes
 
 - `~/Library/Application Support/Skills Atlas`: install history (`catalog.json`, with each install's
-  date, source and fingerprint), custom agents (`agents.json`), and `github-cache`: GitHub API replies
+  date, source and fingerprint), a **Recent Changes** log (`changes.json`, the last 100 changes Atlas made and enough data to undo them), `known-copies.json` and `risky-notified.json` (which skill copies Atlas already knew about and which risky ones it notified you about), custom agents (`agents.json`), and `github-cache`: GitHub API replies
   with their ETags, so repeat requests can be answered with “not modified”. That includes author
   profiles (`/users/{name}`) when **Show Author Profiles From GitHub** is on.
 - Preferences (`com.augustoffice.SkillsAtlas`): the open project, recently viewed skills, iCloud sync
-  and update settings.
+  and update settings, and whether to **Notify About Risky New Skills**.
+- macOS notification permission, only if you allow it when Atlas first needs to warn you about a newly seen risky skill. Notifications stay on this Mac; Atlas does not send them elsewhere.
 - Skill folders when you save edits, install, update, restore, remove, sync or fix a copy. Removed copies go to the Trash.
   Before Health fixes a skill, Atlas copies it to `Backups/Fixes` in its Application Support folder
   (owner-only, the last 30 kept). The list of items you marked as reviewed is kept in preferences.

@@ -85,6 +85,15 @@ private struct GeneralSettings: View {
                     .foregroundStyle(AtlasColor.muted)
             }
             Section {
+                Toggle("Notify About Risky New Skills", isOn: Binding(
+                    get: { RiskySkillNotifications.isEnabled },
+                    set: { UserDefaults.standard.set($0, forKey: RiskySkillNotifications.enabledKey) }
+                ))
+            } footer: {
+                Text("When a new skill copy gets a critical security finding, Atlas can notify you once. Clicking the notification opens that skill’s Security tab.")
+                    .foregroundStyle(AtlasColor.muted)
+            }
+            Section {
                 Toggle("Show Author Profiles From GitHub", isOn: $showAuthorProfiles)
             } footer: {
                 Text("Loads the avatar, name and bio of a skill’s author from GitHub when you open the skill. Each author is fetched at most once a day and kept in Atlas’s caches folder, so the list can show avatars without going online.")

@@ -78,6 +78,8 @@ public struct KeepOneCopyResult: Sendable {
     var move: Move? = nil
     public let failures: [(path: String, message: String)]
     public var changedCount: Int { changes.count }
+
+    public var isReversible: Bool { !changes.isEmpty && failures.isEmpty }
 }
 
 extension Skill {

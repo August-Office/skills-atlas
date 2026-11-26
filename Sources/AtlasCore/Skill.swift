@@ -160,7 +160,7 @@ public enum SkillScope: String, Hashable, Codable, Sendable {
     case cache = "Plugin cache"
 }
 
-public enum SkillRemovalKind: Equatable, Sendable {
+public enum SkillRemovalKind: String, Equatable, Sendable, Codable {
     case folder, link
 }
 
@@ -235,7 +235,7 @@ struct SkillRemoval: Equatable, Sendable {
     let identity: FileIdentity
 }
 
-struct FileIdentity: Codable, Equatable, Sendable {
+public struct FileIdentity: Codable, Equatable, Sendable {
     let volume: UInt64
     let inode: UInt64
     let created: Date?

@@ -46,6 +46,7 @@ struct HomeDashboard: View {
     /// Bumped when a pasted Skills CLI command goes to Install From a Source.
     @State private var sourcesScrolls = 0
     @State private var orb = OrbState()
+    @State private var reviewUnused = false
 
     private struct DailyCalls: Identifiable {
         let date: Date
@@ -74,6 +75,9 @@ struct HomeDashboard: View {
                 VStack(alignment: .leading, spacing: AtlasSpace.xl) {
                     if model.hasLoaded && !skills.isEmpty {
                         recents
+                    }
+                    if let unused = model.unusedSkillsSummary {
+                        unusedSkillsCard(unused)
                     }
                     FeaturedCollectionsSection(model: model) { sourcesScrolls += 1 }
                         .id(Section.featured)
@@ -137,6 +141,26 @@ struct HomeDashboard: View {
         .coordinateSpace(name: Self.space)
         .onContinuousHover(coordinateSpace: .named(Self.space), perform: pointerMoved)
         .task { await playEntrance() }
+        .sheet(isPresented: $reviewUnused) {
+            if let unused = model.unusedSkillsSummary {
+                UnusedSkillsReviewSheet(summary: unused, model: model)
+            }
+        }
+    }
+
+    private func unusedSkillsCard(_ unused: UnusedSkillsSummary) -> some View {
+        AtlasCard(fill: AtlasColor.inset) {
+            VStack(alignment: .leading, spacing: AtlasSpace.s) {
+                Text("\(unused.count) \(unused.count == 1 ? "skill hasn’t" : "skills haven’t") been used in 90 days")
+                    .font(AtlasFont.label)
+                Text(unused.explanation).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Review…") { reviewUnused = true }
+                    .buttonStyle(AtlasButtonStyle())
+            }
+            .padding(AtlasSpace.m)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     private nonisolated static let space = "home"
