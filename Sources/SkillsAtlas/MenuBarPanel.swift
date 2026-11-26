@@ -144,6 +144,12 @@ struct MenuBarPanel: View {
     @ViewBuilder private var status: some View {
         MenuBarRow(icon: LibraryFilter.health.icon, title: "Health", detail: healthDetail.text,
                    detailTint: healthDetail.attention ? AtlasColor.warning : nil, chevron: true) { show(.health) }
+        MenuBarRow(icon: "sparkles", title: "Tidy Up…", detail: tidyUpDetail) {
+            showLibrary()
+            model.tidyingUp = true
+        }
+        .disabled(model.presentsSheet || model.tidyUpPlan?.isEmpty != false)
+        .help("Fix the problems Atlas can fix safely and keep one copy of skills saved more than once")
         MenuBarRow(icon: LibraryFilter.updates.icon, title: "Updates", detail: updatesDetail.text,
                    detailTint: updatesDetail.attention ? AtlasColor.warning : nil, chevron: true) { show(.updates) }
         projectRow
@@ -237,6 +243,11 @@ struct MenuBarPanel: View {
         if critical > 0 { parts.append("\(critical) critical") }
         if warnings > 0 { parts.append("\(warnings) \(warnings == 1 ? "warning" : "warnings")") }
         return parts.isEmpty ? ("No problems", false) : (parts.joined(separator: " · "), true)
+    }
+
+    private var tidyUpDetail: String {
+        guard let plan = model.tidyUpPlan else { return "Checking…" }
+        return plan.isEmpty ? "Nothing to tidy" : plan.summary
     }
 
     private var updatesDetail: (text: String, attention: Bool) {

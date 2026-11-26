@@ -218,6 +218,8 @@ final class LibraryModel {
     #endif
     var showingCollections = false
     var showingMatrix = false
+    /// Opens Tidy Up from Home or the menu bar.
+    var tidyingUp = false
     var portabilitySheet: PortabilitySheet?
     /// Opens the next sheet once the current one has gone. A window shows one sheet at a time, so
     /// setting the next one while the first is still up is ignored.
@@ -228,6 +230,7 @@ final class LibraryModel {
     var presentsSheet: Bool {
         importing != nil || removing != nil || bulkRemoval != nil || editing != nil || creatingSkill
             || planRequest != nil || reviewingPluginCache || showingCollections || showingMatrix || portabilitySheet != nil
+            || tidyingUp
     }
 
     func runAfterSheet() {
@@ -255,6 +258,9 @@ final class LibraryModel {
     /// the Health row. Nil until the first pass finishes.
     private(set) var healthReport: HealthReport?
     @ObservationIgnored private var healthTask: Task<Void, Never>?
+    /// What Tidy Up would do for the latest health pass, worked out after it on a background
+    /// thread. Home and the menu bar offer Tidy Up only when it isn't empty.
+    private(set) var tidyUpPlan: TidyUpPlan?
 
     /// Critical and warning findings, the number the Health row badges.
     var healthAttentionCount: Int {
@@ -277,7 +283,22 @@ final class LibraryModel {
                   !Task.isCancelled else { return }
             self?.healthReport = report
             await self?.handleRiskyNewSkills(report: report)
+            // Trial fixes copy packages, so they stay off the main thread. Unchanged packages reuse their last trial.
+            let tidy = await Task.detached(priority: .utility) { library.tidyUpPlan(report: report, catalog: catalog) }.value
+            guard !Task.isCancelled else { return }
+            self?.tidyUpPlan = tidy
         }
+    }
+
+    /// Applies the chosen parts of Tidy Up, rescanning between the fixes and Keep One Copy with
+    /// the library's own scan options, then reloads.
+    func applyTidyUp(fixes: [HealthFix], copySkillIDs: Set<String>) async -> TidyUpOutcome {
+        let outcome = await library.applyTidyUp(fixes: fixes, copySkillIDs: copySkillIDs, project: project,
+                                                includePluginCache: includesPluginCache, iCloudEnabled: iCloudEnabled)
+        // The old plan describes work that's done; the next health pass works out a new one.
+        tidyUpPlan = nil
+        await reload()
+        return outcome
     }
     private(set) var activityWorking = false
     private(set) var activityPersistent = false
@@ -770,12 +791,22 @@ final class LibraryModel {
     }
 
     func remove(_ locations: [SkillLocation]) async -> [SkillRemovalFailure] {
-        let ordered = locations.filter { $0.removalKind == .link } + locations.filter { $0.removalKind != .link }
+        let all = skills.flatMap(\.locations)
+        let chosen = Set(locations.map(\.id))
+        // A real copy that other agents read through links isn't trashed: it moves into one of the
+        // links' places. That goes through the library's hand-off; everything else is recorded so
+        // Recent Changes can undo it.
+        let handOffs = locations.filter { !$0.linksLeftBehind(removing: chosen, among: all).isEmpty }
+        let handOffIDs = Set(handOffs.map(\.id))
+        let trashed = locations.filter { !handOffIDs.contains($0.id) }
+        let ordered = trashed.filter { $0.removalKind == .link } + trashed.filter { $0.removalKind != .link }
         var failures: [SkillRemovalFailure] = []
+        var removedIDs: Set<String> = []
         for location in ordered {
             let skill = skills.first { $0.locations.contains { $0.id == location.id } }
             do {
                 let (_, record) = try await library.recordedMoveToTrash(location)
+                removedIDs.insert(location.id)
                 if let skill {
                     let change = ChangeRecord(
                         kind: .removal, skillID: skill.id, skillName: skill.displayName,
@@ -786,6 +817,10 @@ final class LibraryModel {
             } catch {
                 failures.append(SkillRemovalFailure(location: location, message: error.localizedDescription))
             }
+        }
+        if !handOffs.isEmpty {
+            // Links already in the Trash can't take the copy.
+            failures += await library.moveToTrash(handOffs, among: all.filter { !removedIDs.contains($0.id) })
         }
         let count = locations.count - failures.count
         if count > 0 {

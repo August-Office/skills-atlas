@@ -447,6 +447,9 @@ private struct UpdateReviewSheet: View {
     @State private var error: String?
     /// Set when the update is applied but the Skills CLI lock couldn’t be updated.
     @State private var lockNote: String?
+    /// Set when the update is applied while agents that read it are running.
+    @State private var restart: (agents: Set<Agent>, running: [RunningAgent])?
+    private var applied: Bool { lockNote != nil || restart != nil }
 
     init(plan: UpdatePlan, model: LibraryModel, store: UpdatesStore) {
         self.plan = plan
@@ -476,6 +479,11 @@ private struct UpdateReviewSheet: View {
             }
             if let lockNote {
                 Label("Updated. " + lockNote, systemImage: "info.circle").fixedSize(horizontal: false, vertical: true)
+            } else if restart != nil {
+                Label("Updated.", systemImage: "checkmark.circle.fill")
+            }
+            if let restart {
+                RestartReminder(agents: restart.agents, model: model, known: restart.running)
             }
             AtlasDivider()
             HStack {
@@ -484,12 +492,12 @@ private struct UpdateReviewSheet: View {
                     .foregroundStyle(AtlasColor.muted)
                 Spacer()
                 if working { AtlasProgress("Updating") }
-                Button(lockNote == nil ? "Cancel" : "Close", role: .cancel) { dismiss() }
+                Button(applied ? "Close" : "Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button(applyTitle) { apply() }
                     .buttonStyle(AtlasButtonStyle(prominent: true))
                     .keyboardShortcut(.defaultAction)
-                    .disabled(lockNote != nil || (plan.requiresDecision && decision == .update))
+                    .disabled(applied || (plan.requiresDecision && decision == .update))
             }
             .buttonStyle(AtlasButtonStyle())
             .disabled(working)
@@ -574,11 +582,15 @@ private struct UpdateReviewSheet: View {
         Task {
             defer { working = false }
             do {
+                // Every agent that reads this copy, through links too: an update replaces it for all of them.
+                let agents = model.agents(reading: [plan.location.resolvedFolder])
                 let outcome = try await model.library.applyUpdate(plan, decision: decision)
                 store.markUpdated(plan)
                 await model.reload()
                 store.publishOutdated(to: model)
-                if case .skipped = outcome.lock { lockNote = outcome.lock.note } else { dismiss() }
+                let running = await model.runningAgents(affecting: agents)
+                if !running.isEmpty { restart = (agents, running) }
+                if case .skipped = outcome.lock { lockNote = outcome.lock.note } else if running.isEmpty { dismiss() }
             } catch {
                 self.error = error.localizedDescription
             }
@@ -600,6 +612,8 @@ private struct BatchUpdateSheet: View {
     @State private var results: [String: String] = [:]
     @State private var failures: [String: String] = [:]
     @State private var expanded: String?
+    /// Agents that read the updated copies, for the restart reminder.
+    @State private var updatedAgents: Set<Agent> = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -623,6 +637,9 @@ private struct BatchUpdateSheet: View {
                                 }
                             }
                         }
+                    }
+                    if phase == .done, !results.isEmpty {
+                        RestartReminder(agents: updatedAgents, model: model)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -733,10 +750,13 @@ private struct BatchUpdateSheet: View {
     private func apply() async {
         guard phase == .ready else { return }
         phase = .applying
+        var agents: Set<Agent> = []
         for plan in plans {
+            let readers = model.agents(reading: [plan.location.resolvedFolder])
             do {
                 let outcome = try await model.library.applyUpdate(plan, decision: plan.decisionPreservingLocalChanges)
                 store.markUpdated(plan)
+                agents.formUnion(readers)
                 if case .skipped = outcome.lock, let note = outcome.lock.note {
                     results[plan.location.id] = "Updated. " + note
                 } else {
@@ -746,6 +766,7 @@ private struct BatchUpdateSheet: View {
                 failures[plan.location.id] = error.localizedDescription
             }
         }
+        updatedAgents = agents
         await model.reload()
         store.publishOutdated(to: model)
         phase = .done

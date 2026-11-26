@@ -10,6 +10,8 @@ struct RemoveSkillSheet: View {
     @State private var selected: Set<String>
     @State private var failures: [SkillRemovalFailure] = []
     @State private var removing = false
+    /// Set when the copies went to the Trash while their agents are running, so the sheet stays to say so.
+    @State private var finished: (agents: Set<Agent>, running: [RunningAgent])?
 
     init(request: RemovalRequest, model: LibraryModel, onlyRequestedCopy: Bool = false) {
         self.request = request
@@ -25,7 +27,39 @@ struct RemoveSkillSheet: View {
         copies.filter { selected.contains($0.id) }
     }
 
+    /// Links that lead to a chosen real copy but aren't chosen themselves. Atlas hands the copy to one
+    /// of them rather than break them; see `Library.moveToTrash(_:among:)`.
+    private var strandedLinks: [SkillLocation] {
+        var seen = Set<String>()
+        return chosenCopies.flatMap { $0.linksLeftBehind(removing: selected, among: request.skill.locations) }
+            .filter { seen.insert($0.id).inserted }
+    }
+
     var body: some View {
+        if let finished {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Moved to Trash").atlasHeading().accessibilityAddTraits(.isHeader)
+                RestartReminder(agents: finished.agents, model: model, known: finished.running)
+                AtlasDivider()
+                HStack {
+                    Spacer()
+                    Button("Done") { dismiss() }
+                        .buttonStyle(AtlasButtonStyle(prominent: true))
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
+            .font(AtlasFont.body)
+            .foregroundStyle(AtlasColor.ink)
+            .tint(AtlasColor.ink)
+            .padding(AtlasSpace.sheet)
+            .frame(width: 530)
+            .background(AtlasColor.canvas)
+        } else {
+            form
+        }
+    }
+
+    private var form: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(onlyRequestedCopy ? "Move Skill Copy to Trash" : "Move Skill Copies to Trash")
@@ -68,8 +102,20 @@ struct RemoveSkillSheet: View {
                 if chosenCopies.contains(where: \.isICloudCopy) {
                     Label("Shared copies stay in iCloud and on your other Macs.", systemImage: "icloud")
                 }
-                if chosenCopies.contains(where: { $0.removalKind == .folder }),
-                   request.skill.locations.contains(where: \.linked) {
+                let stranded = strandedLinks
+                if !stranded.isEmpty {
+                    Label(Library.linksLeftBehindMessage(stranded), systemImage: "link")
+                        .fixedSize(horizontal: false, vertical: true)
+                    let selectable = stranded.filter { link in copies.contains { $0.id == link.id } }
+                    if !selectable.isEmpty {
+                        Button(selectable.count == 1 ? "Select the Link Too" : "Select the Links Too") {
+                            selected.formUnion(selectable.map(\.id))
+                        }
+                        .buttonStyle(AtlasButtonStyle())
+                        .disabled(removing)
+                    }
+                } else if chosenCopies.contains(where: { $0.removalKind == .folder }),
+                          request.skill.locations.contains(where: \.linked) {
                     Text("Links to a removed folder stop working.")
                 }
             }
@@ -157,11 +203,14 @@ struct RemoveSkillSheet: View {
     }
 
     private func remove(_ targets: [SkillLocation]) async {
+        let agents = Set(targets.flatMap(\.agents))
         failures = await model.remove(targets)
         let succeeded = Set(targets.map(\.id)).subtracting(failures.map(\.id))
         copies.removeAll { succeeded.contains($0.id) }
         selected.subtract(succeeded)
+        guard failures.isEmpty else { removing = false; return }
+        let running = await model.runningAgents(affecting: agents)
         removing = false
-        if failures.isEmpty { dismiss() }
+        if running.isEmpty { dismiss() } else { finished = (agents, running) }
     }
 }

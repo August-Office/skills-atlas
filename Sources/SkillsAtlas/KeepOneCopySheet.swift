@@ -12,6 +12,8 @@ struct KeepOneCopySheet: View {
     @State private var result: KeepOneCopyResult?
     @State private var undone = false
     @State private var problems: [String] = []
+    /// Agents that read any copy the plan touched, for the restart reminder.
+    @State private var affected: Set<Agent> = []
 
     init(skill: Skill, model: LibraryModel) {
         self.skill = skill
@@ -210,8 +212,9 @@ struct KeepOneCopySheet: View {
             if undone {
                 Text("Every copy is back where it was.")
             } else if result.changedCount > 0 {
-                Label("\(result.changedCount) \(result.changedCount == 1 ? "copy" : "copies") now use one folder. Restart agents that are running to pick up the change.",
+                Label("\(result.changedCount) \(result.changedCount == 1 ? "copy" : "copies") now use one folder.",
                       systemImage: "checkmark.circle.fill")
+                RestartReminder(agents: affected, model: model)
             }
             ForEach(result.failures, id: \.path) { failure in
                 Label("\((failure.path as NSString).abbreviatingWithTildeInPath): \(failure.message)", systemImage: "exclamationmark.triangle")
@@ -255,6 +258,7 @@ struct KeepOneCopySheet: View {
 
     private func apply(_ plan: KeepOneCopyPlan) async {
         working = true
+        affected = KeepOneCopyPlan.affectedAgents([plan])
         let outcome = await model.library.keepOneCopy(plan)
         result = outcome
         working = false

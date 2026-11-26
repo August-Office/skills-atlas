@@ -22,9 +22,10 @@ such as transcripts.
   with their ETags, so repeat requests can be answered with “not modified”. That includes author
   profiles (`/users/{name}`) when **Show Author Profiles From GitHub** is on.
 - Preferences (`com.augustoffice.SkillsAtlas`): the open project, recently viewed skills, iCloud sync
-  and update settings, and whether to **Notify About Risky New Skills**.
+  and update settings, whether to **Notify About Risky New Skills**, and **Install One Copy for All Agents**.
 - macOS notification permission, only if you allow it when Atlas first needs to warn you about a newly seen risky skill. Notifications stay on this Mac; Atlas does not send them elsewhere.
-- Skill folders when you save edits, install, update, restore, remove, sync or fix a copy. Removed copies go to the Trash.
+- Skill folders when you save edits, install, update, restore, remove, sync, fix or tidy a copy. Removed copies go to the Trash.
+  A multi-agent install writes one folder and symbolic links to it in the other agents' folders.
   Before Health fixes a skill, Atlas copies it to `Backups/Fixes` in its Application Support folder
   (owner-only, the last 30 kept). Manually reviewed items and trusted sources are kept in local preferences.
 - An agent's MCP settings file, only when you choose **Connect** or **Disconnect** in Settings → MCP. Atlas
@@ -34,7 +35,9 @@ such as transcripts.
 
 The first time Settings → MCP opens in a launch, Atlas runs your login shell once, if `/etc/shells` lists
 it, to read `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GEMINI_CLI_HOME`. It also reads the paths and
-arguments of your own running processes to tell whether an agent is open. Neither is stored or sent.
+arguments of your own running processes to tell whether an agent is open. After a change to skills,
+Atlas reads them again to remind you which affected agents to restart. Neither is stored or sent.
+**Switch to…** in that reminder only brings the app forward; Atlas never quits or signals another app.
 The **Let Agents Read Skill Files** setting and the list of agents Atlas connected are kept in preferences.
 - **iCloud Drive → Skills Atlas**, only after you turn on iCloud sync. Apple syncs that folder between
   your Macs under your Apple Account; Atlas has no server of its own.
