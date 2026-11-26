@@ -20,6 +20,7 @@ struct HealthFixSheet: View {
     @State private var outcome: HealthFixOutcome?
     @State private var undone = false
     @State private var undoError: String?
+    @State private var affected: Set<Agent> = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: AtlasSpace.l) {
@@ -131,6 +132,9 @@ struct HealthFixSheet: View {
                 Text("Backups are in Skills Atlas’s Backups/Fixes folder.")
                     .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
             }
+            if !undone, !outcome.applied.isEmpty {
+                RestartReminder(agents: affected, model: model)
+            }
         }
     }
 
@@ -186,6 +190,7 @@ struct HealthFixSheet: View {
         guard let fixes else { return }
         working = true
         let chosen = fixes.filter { selected.contains($0.id) }
+        affected = model.agents(reading: chosen.map(\.folder))
         let result = await model.library.applyHealthFixes(chosen)
         outcome = result
         working = false

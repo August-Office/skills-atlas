@@ -48,6 +48,7 @@ private struct GeneralSettings: View {
     @AppStorage(ExternalEditor.key) private var editorPath = ""
     @AppStorage(AuthorProfiles.settingKey) private var showAuthorProfiles = true
     @AppStorage(MenuBarSetting.key) private var showsMenuBarExtra = true
+    @AppStorage(InstallSetting.oneCopyKey) private var installOneCopy = true
     /// The Updates screen's token state, so this section and its sheet agree on whether one is saved.
     private let updates = UpdatesStore.shared
     @State private var token = ""
@@ -75,6 +76,12 @@ private struct GeneralSettings: View {
                 }
             } footer: {
                 Text("Opens a search of your library from any app. Return shows the skill in Atlas.")
+                    .foregroundStyle(AtlasColor.muted)
+            }
+            Section {
+                Toggle("Install One Copy for All Agents", isOn: $installOneCopy)
+            } footer: {
+                Text("When a skill goes to several agents’ folders, Atlas installs one copy and links the other folders to it, so an update changes it for every agent. The copy goes in ~/.agents/skills when you choose an agent that reads it, otherwise in the first agent’s folder. Turn this off to give each folder its own copy. Installs into a project always get copies.")
                     .foregroundStyle(AtlasColor.muted)
             }
             Section {

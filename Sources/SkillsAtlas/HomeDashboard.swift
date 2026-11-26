@@ -72,6 +72,9 @@ struct HomeDashboard: View {
             VStack(spacing: 0) {
                 hero
                 VStack(alignment: .leading, spacing: AtlasSpace.xl) {
+                    if let tidy = model.tidyUpPlan, !tidy.isEmpty {
+                        tidyUp(tidy)
+                    }
                     if model.hasLoaded && !skills.isEmpty {
                         recents
                     }
@@ -410,6 +413,28 @@ struct HomeDashboard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Shown only when there's something safe to tidy: Health fixes or identical copies.
+    private func tidyUp(_ plan: TidyUpPlan) -> some View {
+        HStack(spacing: AtlasSpace.m) {
+            Image(systemName: "sparkles")
+                .foregroundStyle(AtlasColor.muted)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Your library could be tidier").font(AtlasFont.label)
+                Text(plan.summary).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+            }
+            Spacer(minLength: AtlasSpace.s)
+            Button("Tidy Up…") { model.tidyingUp = true }
+                .buttonStyle(AtlasButtonStyle())
+                .disabled(model.presentsSheet)
+                .help("Review the fixes and identical copies Atlas can sort out, then apply them together")
+        }
+        .padding(AtlasSpace.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .atlasCallout()
+        .accessibilityElement(children: .contain)
     }
 
     private var recents: some View {

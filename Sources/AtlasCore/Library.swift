@@ -866,5 +866,6 @@ extension Library {
         history.locations[file] = Seen(
             identity: FileIdentity(target), firstSeen: previous?.firstSeen ?? now, installation: installation
         )
+        syncLinkedReceipts(to: target, replacing: oldIdentity, identity: FileIdentity(target), installation: installation, history: &history)
     }
 }

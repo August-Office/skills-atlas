@@ -1,6 +1,11 @@
 import AtlasCore
 import SwiftUI
 
+/// Settings → General → Install One Copy for All Agents.
+enum InstallSetting {
+    static let oneCopyKey = "installOneCopyForAllAgents"
+}
+
 struct ImportSheet: View {
     @Environment(\.dismiss) private var dismiss
     let request: ImportRequest
@@ -22,6 +27,15 @@ struct ImportSheet: View {
     @State private var existing: Set<Agent> = []
     @State private var failures: [Agent: String] = [:]
     @State private var showAllAgents = false
+    @AppStorage(InstallSetting.oneCopyKey) private var installOneCopy = true
+    /// Folders that got a link to the real copy rather than a copy of their own.
+    @State private var linked: Set<Agent> = []
+    /// Folders that should have been links but got a copy, with why.
+    @State private var notes: [Agent: String] = [:]
+    /// The real copy a linked install made, so a retry after a failure links to it instead of making another.
+    @State private var realCopy: (agent: Agent, name: String)?
+    /// Set when the install finished while affected agents are running, or with notes to read, so the sheet stays to say so.
+    @State private var finished: (agents: Set<Agent>, running: [RunningAgent])?
 
     private var project: URL? { inProject ? model.project : nil }
 
@@ -40,6 +54,13 @@ struct ImportSheet: View {
     }
 
     private var pending: [Agent] { targets.filter { !installed.contains($0) && !existing.contains($0) } }
+
+    /// One real copy and links to it, when the setting is on and the install needs several
+    /// personal folders. Folders that already have the skill are left out.
+    private var linkedPlan: LinkedInstallPlan? {
+        guard installOneCopy else { return nil }
+        return LinkedInstallPlan(targets: plan.filter { pending.contains($0.agent) }, project: project)
+    }
     private var isReinstall: Bool { request.reinstallLocation != nil }
     private var action: String { isReinstall ? "Reinstall" : "Install" }
     private var canSubmit: Bool {
@@ -69,37 +90,27 @@ struct ImportSheet: View {
                     .foregroundStyle(AtlasColor.muted)
                 }
             }
-            ViewThatFits(in: .vertical) {
-                review.fixedSize(horizontal: false, vertical: true)
-                ScrollView { review }
-            }
-            .frame(maxHeight: 420)
-            AtlasDivider()
-            HStack {
-                if installing {
-                    AtlasProgress(isReinstall ? "Reinstalling…" : "Installing…")
-                } else if !isReinstall, plannedKey == destinationKey, pending.isEmpty, installed.isEmpty {
-                    // Say why Install is unavailable instead of leaving a grey button to decode.
-                    Text(agents.isEmpty ? "Choose at least one agent." : "The chosen agents already have this skill.")
-                        .font(AtlasFont.caption)
-                        .foregroundStyle(AtlasColor.muted)
-                        .fixedSize(horizontal: false, vertical: true)
+            if let finished {
+                VStack(alignment: .leading, spacing: AtlasSpace.m) {
+                    Label(linked.isEmpty ? "Installed." : "Installed once, with \(linked.count) \(linked.count == 1 ? "link" : "links") to the copy.",
+                          systemImage: "checkmark.circle.fill")
+                    ForEach(plan.filter { notes[$0.agent] != nil }, id: \.agent) { target in
+                        Label("\(target.agent.name): \(notes[target.agent] ?? "")", systemImage: "info.circle")
+                            .font(AtlasFont.caption)
+                            .foregroundStyle(AtlasColor.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    RestartReminder(agents: finished.agents, model: model, known: finished.running)
                 }
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .buttonStyle(AtlasButtonStyle())
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(installing)
-                Button(pending.count > 1 ? "Install in \(pending.count) Folders" : action) {
-                    if criticalCount > 0 { confirmCritical = true } else { Task { await install() } }
+                AtlasDivider()
+                HStack {
+                    Spacer()
+                    Button("Done") { dismiss() }
+                        .buttonStyle(AtlasButtonStyle(prominent: true))
+                        .keyboardShortcut(.defaultAction)
                 }
-                .buttonStyle(AtlasButtonStyle(prominent: true))
-                .keyboardShortcut(.defaultAction)
-                .disabled(!canSubmit)
-                .help(security == .checking ? "Atlas is reviewing the package. Install is available when it finishes."
-                      : isReinstall ? "Back up and reinstall this copy in the same folder"
-                      : pending.isEmpty ? "Choose at least one agent that doesn’t have this skill yet"
-                      : "Copy the skill into \(pending.count == 1 ? "1 folder" : "\(pending.count) folders")")
+            } else {
+                form
             }
         }
         .font(AtlasFont.body)
@@ -139,7 +150,47 @@ struct ImportSheet: View {
             destinations = paths
             existing = found
             installed = []
+            linked = []
+            realCopy = nil
             failures = [:]
+            notes = [:]
+        }
+    }
+
+    @ViewBuilder
+    private var form: some View {
+        ViewThatFits(in: .vertical) {
+            review.fixedSize(horizontal: false, vertical: true)
+            ScrollView { review }
+        }
+        .frame(maxHeight: 420)
+        AtlasDivider()
+        HStack {
+            if installing {
+                AtlasProgress(isReinstall ? "Reinstalling…" : "Installing…")
+            } else if !isReinstall, plannedKey == destinationKey, pending.isEmpty, installed.isEmpty {
+                // Say why Install is unavailable instead of leaving a grey button to decode.
+                Text(agents.isEmpty ? "Choose at least one agent." : "The chosen agents already have this skill.")
+                    .font(AtlasFont.caption)
+                    .foregroundStyle(AtlasColor.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Button("Cancel", role: .cancel) { dismiss() }
+                .buttonStyle(AtlasButtonStyle())
+                .keyboardShortcut(.cancelAction)
+                .disabled(installing)
+            Button(pending.count > 1 ? "Install in \(pending.count) Folders" : action) {
+                if criticalCount > 0 { confirmCritical = true } else { Task { await install() } }
+            }
+            .buttonStyle(AtlasButtonStyle(prominent: true))
+            .keyboardShortcut(.defaultAction)
+            .disabled(!canSubmit)
+            .help(security == .checking ? "Atlas is reviewing the package. Install is available when it finishes."
+                  : isReinstall ? "Back up and reinstall this copy in the same folder"
+                  : pending.isEmpty ? "Choose at least one agent that doesn’t have this skill yet"
+                  : linkedPlan.map { "Copy the skill into 1 folder and link \($0.links.count == 1 ? "1 more" : "\($0.links.count) more") to it" }
+                  ?? "Copy the skill into \(pending.count == 1 ? "1 folder" : "\(pending.count) folders")")
         }
     }
 
@@ -267,6 +318,13 @@ struct ImportSheet: View {
             if !targets.isEmpty {
                 AtlasDivider()
                 VStack(alignment: .leading, spacing: AtlasSpace.s) {
+                    if let linkedPlan, let place = destinations[linkedPlan.real.agent] {
+                        Label("One copy goes in \(abbreviatedPath(place.deletingLastPathComponent())). The other \(linkedPlan.links.count == 1 ? "folder links" : "\(linkedPlan.links.count) folders link") to it, so every agent reads the same files and an update changes them all.",
+                              systemImage: "link")
+                            .font(AtlasFont.caption)
+                            .foregroundStyle(AtlasColor.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     ForEach(plan, id: \.agent) { target in destinationRow(target) }
                 }
             }
@@ -306,14 +364,31 @@ struct ImportSheet: View {
                         .font(AtlasFont.caption)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if let note = notes[agent] {
+                    Label(note, systemImage: "info.circle")
+                        .font(AtlasFont.caption)
+                        .foregroundStyle(AtlasColor.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: 4)
             Group {
-                if installed.contains(agent) {
+                if linked.contains(agent) {
+                    Label("Linked", systemImage: "link")
+                        .help("This folder is a link to the one copy")
+                } else if installed.contains(agent) {
                     Label("Installed", systemImage: "checkmark.circle")
                 } else if existing.contains(agent) {
                     Label("Already Here", systemImage: "checkmark.circle")
                         .help("A skill with this name is already in this folder. Atlas won’t overwrite it.")
+                } else if let linkedPlan, !installing {
+                    if linkedPlan.real.agent == agent {
+                        Label("Copy", systemImage: "folder")
+                            .help("The one real copy goes in this folder")
+                    } else if linkedPlan.links.contains(where: { $0.agent == agent }) {
+                        Label("Link", systemImage: "link")
+                            .help("This folder gets a link to the copy, not a copy of its own")
+                    }
                 }
             }
             .font(AtlasFont.caption)
@@ -338,9 +413,30 @@ struct ImportSheet: View {
             }
             return
         }
+        notes = [:]
         var firstName: String?
         var firstTarget: String?
-        for agent in pending {
+        // A retry after a partial failure links to the real copy made the first time.
+        let anchor = installOneCopy && project == nil ? realCopy : nil
+        let linkedPlan = anchor == nil ? linkedPlan : nil
+        // The real copy first, so every other folder can link to it.
+        let order = linkedPlan.map { [$0.real.agent] + $0.links.map(\.agent) } ?? pending
+        for agent in order {
+            let source = anchor ?? linkedPlan.flatMap { plan in
+                installed.contains(plan.real.agent) ? firstName.map { (plan.real.agent, $0) } : nil
+            }
+            if let source, agent != source.agent {
+                do {
+                    try await model.library.linkInstall(name: source.name, from: source.agent, to: agent)
+                    installed.insert(agent)
+                    linked.insert(agent)
+                    firstName = firstName ?? source.name
+                    continue
+                } catch {
+                    // A link that can't be made shouldn't cost the agent the skill: it gets a copy instead.
+                    notes[agent] = "Atlas couldn’t link this folder, so it installed a separate copy. \(error.localizedDescription)"
+                }
+            }
             do {
                 let name: String
                 switch request.source {
@@ -353,9 +449,11 @@ struct ImportSheet: View {
                     name = try await model.library.install(staged, agent: agent, project: project)
                 }
                 installed.insert(agent)
+                if linkedPlan?.real.agent == agent { realCopy = (agent, name) }
                 firstName = firstName ?? name
                 firstTarget = firstTarget ?? destinations[agent]?.standardizedFileURL.path
             } catch {
+                notes[agent] = nil
                 failures[agent] = error.localizedDescription
             }
         }
@@ -368,7 +466,10 @@ struct ImportSheet: View {
             skill.locations.contains { $0.folder.standardizedFileURL.path == firstTarget }
         }?.id ?? firstName
         // Keep the sheet open when some folders failed, so the reasons stay visible.
-        if failures.isEmpty { dismiss() }
+        guard failures.isEmpty else { return }
+        let reached = Set(plan.filter { installed.contains($0.agent) }.flatMap { $0.serves + $0.alsoReadBy })
+        let running = await model.runningAgents(affecting: reached)
+        if running.isEmpty, notes.isEmpty { dismiss() } else { finished = (reached, running) }
     }
 
     // MARK: Security review

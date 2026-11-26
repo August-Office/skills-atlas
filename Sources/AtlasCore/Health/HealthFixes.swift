@@ -330,6 +330,7 @@ extension Library {
     private func restore(_ folder: URL, from backup: URL) throws {
         let manager = FileManager.default
         let staged = folder.deletingLastPathComponent().appending(path: ".atlas-restore-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let replaced = FileIdentity(folder)
         try manager.copyItem(at: backup, to: staged)
         do {
             if manager.fileExists(atPath: folder.path) {
@@ -340,6 +341,21 @@ extension Library {
             try? manager.removeItem(at: staged)
             throw error
         }
+        followRestoredFolder(folder, replacing: replaced)
+    }
+
+    /// The restored folder is a new folder with the old contents, so its own receipt and those of
+    /// links to it (a linked install) move over to it.
+    private func followRestoredFolder(_ folder: URL, replacing old: FileIdentity?) {
+        guard let old, let identity = FileIdentity(folder), var history = try? loadHistory() else { return }
+        let key = folder.appending(path: "SKILL.md").path
+        var changed = false
+        if let seen = history.locations[key], seen.identity == old {
+            history.locations[key] = Seen(identity: identity, firstSeen: seen.firstSeen, installation: seen.installation)
+            changed = true
+        }
+        if syncLinkedReceipts(to: folder, replacing: old, identity: identity, installation: nil, history: &history) { changed = true }
+        if changed { try? saveHistory(history) }
     }
 
     // MARK: Links

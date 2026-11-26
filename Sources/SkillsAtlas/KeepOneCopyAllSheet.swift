@@ -13,6 +13,7 @@ struct KeepOneCopyAllSheet: View {
     @State private var results: [KeepOneCopyResult]?
     @State private var undone = false
     @State private var problems: [String] = []
+    @State private var affected: Set<Agent> = []
 
     init(plans: [KeepOneCopyPlan], model: LibraryModel) {
         self.plans = plans
@@ -20,12 +21,9 @@ struct KeepOneCopyAllSheet: View {
         _selected = State(initialValue: Set(plans.map(\.id)))
     }
 
-    /// Plans for skills whose active copies are all the same package. A skill with a link to the
-    /// person's own folder stays on its own sheet: the copy they edit may not be the one kept.
+    /// Plans for skills whose active copies are all the same package; see `KeepOneCopyPlan.identicalCopies`.
     static func plans(for skills: [Skill]) -> [KeepOneCopyPlan] {
-        skills.filter { $0.versionGroups.count == 1 }.compactMap { $0.keepOneCopyPlan() }
-            .filter { !$0.leavesOwnFolderLinks }
-            .sorted { $0.skillName.localizedStandardCompare($1.skillName) == .orderedAscending }
+        KeepOneCopyPlan.identicalCopies(in: skills)
     }
 
     var body: some View {
@@ -49,7 +47,7 @@ struct KeepOneCopyAllSheet: View {
                                 )) {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(plan.skillName).font(AtlasFont.label)
-                                        Text(summary(plan)).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                                        Text(Self.summary(plan)).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                                             .fixedSize(horizontal: false, vertical: true)
                                     }
                                 }
@@ -107,13 +105,13 @@ struct KeepOneCopyAllSheet: View {
         if let results {
             if undone { return "Every copy is back where it was." }
             let count = results.reduce(0) { $0 + $1.changedCount }
-            return "\(count) \(count == 1 ? "copy" : "copies") now point to one folder. Restart running agents to pick up the change."
+            return "\(count) \(count == 1 ? "copy" : "copies") now point to one folder."
         }
         let copies = plans.reduce(0) { $0 + $1.steps.count + 1 }
         return "\(plans.count) \(plans.count == 1 ? "skill is" : "skills are") saved \(copies) times in all"
     }
 
-    private func summary(_ plan: KeepOneCopyPlan) -> String {
+    static func summary(_ plan: KeepOneCopyPlan) -> String {
         let links = plan.steps.filter { $0.action == .link || $0.action == .relink }.count
         let removals = plan.steps.filter { $0.action == .remove }.count
         var parts = ["Keep \((plan.home.path as NSString).abbreviatingWithTildeInPath)"]
@@ -137,12 +135,16 @@ struct KeepOneCopyAllSheet: View {
             if failures.isEmpty, problems.isEmpty, !undone {
                 Label("Done. Each skill now lives in one folder.", systemImage: "checkmark.circle.fill")
             }
+            if !undone, results.contains(where: { $0.changedCount > 0 }) {
+                RestartReminder(agents: affected, model: model)
+            }
         }
     }
 
     private func apply() async {
         working = true
         var done: [KeepOneCopyResult] = []
+        affected = KeepOneCopyPlan.affectedAgents(plans.filter { selected.contains($0.id) })
         for plan in plans where selected.contains(plan.id) {
             done.append(await model.library.keepOneCopy(plan))
         }

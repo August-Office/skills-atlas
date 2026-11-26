@@ -174,6 +174,32 @@ extension LibraryView {
             NSApp.terminate(nil)
             return
         }
+        if only == "tidyup" {
+            // Home's Tidy Up row, the review sheet, and the restart reminder with sample running agents.
+            while model.tidyUpPlan == nil { await SnapshotCapture.settle(0.2) }
+            filter = .home
+            await SnapshotCapture.settle(2)
+            SnapshotCapture.capture("tidyup-home")
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 600),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.contentView = NSHostingView(rootView: TidyUpSheet(model: model))
+            let hidden = NSApp.windows.filter { $0.isVisible && $0 != window }
+            hidden.forEach { $0.orderOut(nil) }
+            window.setContentSize(NSSize(width: 640, height: 600))
+            window.center()
+            window.makeKeyAndOrderFront(nil)
+            await SnapshotCapture.settle(4)
+            SnapshotCapture.capture("tidyup-sheet")
+            let sample = [RunningAgent(agent: .claude, name: "Claude Code", app: nil),
+                          RunningAgent(agent: .cursor, name: "Cursor", app: URL(fileURLWithPath: "/Applications/Cursor.app"))]
+            window.contentView = NSHostingView(rootView: RestartReminder(agents: [.claude, .cursor], model: model, known: sample)
+                .padding(AtlasSpace.sheet).frame(width: 520).background(AtlasColor.canvas))
+            window.setContentSize(NSSize(width: 520, height: 180))
+            await SnapshotCapture.settle(1)
+            SnapshotCapture.capture("tidyup-reminder")
+            NSApp.terminate(nil)
+            return
+        }
         if only == "menubar" {
             // The menu bar panel in both appearances, hosted in a window: the real one opens only
             // from a click on the status item.

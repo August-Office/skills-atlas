@@ -145,6 +145,7 @@ extension Library {
                                      receipt: nil, version: manifest.version)
         backups.prune(.standard, keeping: [saved.id])
         let backup = saved.packageFolder
+        let replacedIdentity = FileIdentity(target)
         let aside = target.deletingLastPathComponent().appending(path: ".atlas-replaced-\(UUID().uuidString)", directoryHint: .isDirectory)
         guard renamex_np(target.path, aside.path, UInt32(RENAME_EXCL)) == 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
@@ -159,6 +160,12 @@ extension Library {
             throw error
         }
         try? FileManager.default.removeItem(at: aside)
+        // Links to the replaced copy now lead to the new one, so they carry its receipt.
+        if var history = try? loadHistory(), let seen = history.locations[target.appending(path: "SKILL.md").path] {
+            if syncLinkedReceipts(to: target, replacing: replacedIdentity, identity: seen.identity, installation: seen.installation, history: &history) {
+                try? saveHistory(history)
+            }
+        }
         return .replaced(target, backup: backup)
     }
 

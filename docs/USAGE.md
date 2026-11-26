@@ -21,10 +21,12 @@ Press **⌥⌘K** in any app to search your library without switching to Atlas. 
 
 ## Menu bar
 
-The orb in the menu bar shows your library at a glance: how many skills and agents Atlas found, Health findings, available updates, the current project and, when it's on, iCloud sync. A dot appears beside the orb when Health finds something critical. Choose a row to open that part of the library, switch projects from **Project**, or use the shortcuts at the bottom: Quick Find, New Skill, Connect Agents (Settings → MCP), Settings and Quit. Recently opened skills are listed too. Turn the item off with **Settings → General → Show in Menu Bar**.
+The orb in the menu bar shows your library at a glance: how many skills and agents Atlas found, Health findings, available updates, the current project and, when it's on, iCloud sync. **Tidy Up…** opens the same review as on Home (see [Tidy up](#tidy-up)). A dot appears beside the orb when Health finds something critical. Choose a row to open that part of the library, switch projects from **Project**, or use the shortcuts at the bottom: Quick Find, New Skill, Connect Agents (Settings → MCP), Settings and Quit. Recently opened skills are listed too. Turn the item off with **Settings → General → Show in Menu Bar**.
 ## Install or remove a copy
 
 Choose **Install Skill** > **From a Folder…** and pick a folder with a `SKILL.md`, or choose **Install Copy** on a skill you already have. The review lists every file Atlas will copy, including hidden and executable files. Atlas leaves out `.git`, `.DS_Store` and `__MACOSX`. If the folder changes after you review it, Atlas asks you to review it again. Pick an agent, then choose **All My Projects** or the project you’ve opened. Atlas records where its copy came from and when you installed it. For copies installed elsewhere, Atlas shows when it first saw the folder and any dates macOS reports.
+
+When the agents you pick need more than one folder, Atlas installs **one copy** and makes the other folders links to it, the layout the open-source `skills` CLI uses. The copy goes in the shared `~/.agents/skills` folder when one of the agents you picked reads it, otherwise in the first agent's folder; Atlas never adds the shared folder on its own, since other agents read it too. The review shows which folder gets the copy and which get links before anything is written. Every agent then reads the same files, an update replaces the one copy for all of them, and each link carries the same install record, so its source and local-change checks still work. If a link can't be made, that folder gets its own copy and the sheet says why. Turn this off with **Settings → General → Install One Copy for All Agents** to give each folder its own copy. Installs into a project always get copies, because a repository would commit links that only work on this Mac.
 
 To find new skills, use the search box on **Home** with **Skills.sh** chosen in its pill: search by name, pick a topic, or paste a link to a skill. **Show Popular Skills** lists the most-installed skills; Atlas doesn't contact Skills.sh until you search or ask for that list. Select **Review…** to read the instructions and check the files before installing. See [Privacy](PRIVACY.md).
 
@@ -36,7 +38,9 @@ When Atlas recognizes the source of a copy on this Mac, the Skills.sh results sh
 
 In a skill's **Files** tab, open any file to read it. Scripts and code are coloured by language. Invisible characters that can make code look different from what runs, such as right-to-left overrides, show as orange markers like `⟨U+202E⟩`; the file itself isn't changed.
 
-Choose **Remove Copies…** to pick what goes to Trash. If you select a linked copy, Atlas moves the link itself.
+Choose **Remove Copies…** to pick what goes to Trash. If you select a linked copy, Atlas moves the link itself, and the copy it points to stays for the other agents. If you remove a real copy that other agents read through links you didn't select, Atlas doesn't break those links: it moves the copy into one of their places (a link in `~/.agents/skills` first) and points the other links there, so only the agents you chose lose the skill. The sheet says so beforehand and offers **Select the Links Too** to remove it everywhere.
+
+After an install, update, removal, Health fix, Keep One Copy or Tidy Up, Atlas checks whether any agent that reads the changed skill is running, and if so says which ones to restart: agents read skills when a session starts. Mac apps such as Cursor or Windsurf get a **Switch to…** button that brings them forward so you can quit and reopen them; for command-line agents such as Claude Code, start a new session.
 
 To remove many skills from one agent, select the agent in the sidebar, press **⌘A**, then **Delete**. Atlas lists the copies only that agent reads and moves them to Trash after you confirm. Folders that other agents share, such as `~/.agents/skills`, stay unless you choose **Also remove shared copies**, which removes those skills for the other agents too. ⇧-click and ⌘-click select several skills in any view.
 
@@ -65,7 +69,16 @@ When the copies differ, choose the version to keep. Atlas recommends one: your e
 
 For skills whose copies are all identical, **Keep One Copy of N Skills…** at the top of Health does every skill at once.
 
-Project copies, plugin and iCloud copies, and folders with a different name are left alone. Removed folders and replaced links go to the Trash, and **Undo** puts every copy back, with its install record. Restart running agents to pick up the change.
+Project copies, plugin and iCloud copies, and folders with a different name are left alone. Removed folders and replaced links go to the Trash, and **Undo** puts every copy back, with its install record. Atlas then lists any affected agents that are running, so you know what to restart.
+
+## Tidy up
+
+When there's something Atlas can sort out safely, Home shows **Tidy Up…** with a one-line summary such as "3 problems to fix · 9 skills saved twice", and the menu bar has a **Tidy Up…** row. It opens one review of both kinds of change, each with a checkbox:
+
+- **Problems to Fix**: the Health fixes for warnings and critical items, each tried on a copy first (see [Fix Health problems](#fix-health-problems));
+- **Saved More Than Once**: Keep One Copy for every skill whose copies are identical, so no version has to be chosen.
+
+Atlas applies the fixes first, then keeps one copy of each chosen skill. If a fix leaves a skill's copies different, that skill is skipped and listed, so nothing is linked to a version you didn't review. The result lists what changed, and **Undo** reverses all of it.
 
 ## Update skills
 

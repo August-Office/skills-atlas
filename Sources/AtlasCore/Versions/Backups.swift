@@ -309,6 +309,7 @@ extension Library {
 
         let key = target.appending(path: "SKILL.md").path
         let previous = history.locations[key]
+        let replacedIdentity = FileIdentity(target)
         history.locations[key] = Seen(identity: identity, firstSeen: firstSeen, installation: installation)
         try saveHistory(history)
         func restoreHistory() {
@@ -335,6 +336,9 @@ extension Library {
                 restoreHistory()
                 throw AtlasError("The skill changed while Atlas was replacing it. Nothing was replaced. Try again.")
             }
+        }
+        if syncLinkedReceipts(to: target, replacing: replacedIdentity, identity: identity, installation: installation, history: &history) {
+            try? saveHistory(history)
         }
     }
 }
