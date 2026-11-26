@@ -66,6 +66,8 @@ public actor Library {
     private var lastICloudSync: (signature: String, report: ICloudSyncReport)?
     /// Health analyses by package, reused across runs. Per library, so one library's pruning never evicts another's.
     nonisolated let healthCache = HealthCache()
+    /// The app may ask macOS for a notarization ticket. CLI runs use local validation only.
+    let allowNotarizationLookup: Bool
     /// Health fix trials by package folder; see Health/HealthFixes.swift.
     nonisolated let healthFixCache = HealthFixCache()
     /// Activity counts; see Activity/ActivityIndex.swift.
@@ -76,10 +78,12 @@ public actor Library {
         stateDirectory: URL = URL.applicationSupportDirectory.appending(path: "Skills Atlas"),
         environment: [String: String] = ProcessInfo.processInfo.environment,
         registry: AgentRegistry = .shared,
-        applications: ApplicationLookup = .system
+        applications: ApplicationLookup = .system,
+        allowNotarizationLookup: Bool = false
     ) {
         discovery = Discovery(home: home, environment: environment, registry: registry, applications: applications)
         self.stateDirectory = stateDirectory
+        self.allowNotarizationLookup = allowNotarizationLookup
         historyFile = stateDirectory.appending(path: "catalog.json")
         activityIndex = ActivityIndex(file: stateDirectory.appending(path: "activity.json"))
     }

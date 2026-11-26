@@ -58,6 +58,10 @@ struct FindingRow: View {
             SeverityBadge(severity: finding.severity)
             VStack(alignment: .leading, spacing: 3) {
                 Text(finding.title).font(AtlasFont.label).fixedSize(horizontal: false, vertical: true)
+                if let signer = finding.signer {
+                    Label(signer, systemImage: "signature")
+                        .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                }
                 if let location {
                     if let folder {
                         Button {

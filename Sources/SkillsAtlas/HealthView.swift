@@ -19,9 +19,9 @@ struct HealthView: View {
     @State private var keepingOneCopy: Skill?
     @State private var keepAllPlans: [KeepOneCopyPlan] = []
     @State private var keepingAll = false
-    /// Items a trial run showed Atlas can fix, worked out after each check. Fix buttons appear
-    /// only for these, so a button never leads to "no safe fix".
+    /// Local fixes can run a trial up front. Script pins are only checked for eligibility here.
     @State private var fixableItemIDs: Set<String> = []
+    @State private var scriptPins: [String: [HealthScriptPin]] = [:]
     /// The library state `fixableItemIDs` was worked out for. It covers reviewed items too, so
     /// marking an item as reviewed, or showing it again, doesn't repeat the trial runs.
     @State private var fixableFor: FixableKey?
@@ -34,12 +34,13 @@ struct HealthView: View {
         let catalogVersion: Int
         let outdatedSkillIDs: Set<String>
         let reviewed: Set<String>
+        let trustedSources: Set<String>
         let refreshes: Int
     }
 
     private var reportKey: ReportKey {
         ReportKey(catalogVersion: model.catalogVersion, outdatedSkillIDs: model.outdatedSkillIDs,
-                  reviewed: model.reviewedHealthKeys, refreshes: refreshes)
+                  reviewed: model.reviewedHealthKeys, trustedSources: model.trustedHealthSources, refreshes: refreshes)
     }
 
     private struct FixableKey: Equatable {
@@ -287,11 +288,13 @@ struct HealthView: View {
                                               openSkill: openSkill, openUpdates: openUpdates,
                                               resolveVersions: { resolvingSkill = $0 },
                                               fixable: fixableItemIDs.union(copyItemIDs(in: report)),
-                                              fix: { item in
+                                              scriptPins: scriptPins,
+                                              fix: { item, url in
                                                   if let skill = copySkill(for: item) {
                                                       keepingOneCopy = skill
                                                   } else {
-                                                      fixRequest = HealthFixRequest(items: [item])
+                                                      let pins = scriptPins[item.id]?.filter { $0.url == url } ?? []
+                                                      fixRequest = HealthFixRequest(items: [item], pins: pins)
                                                   }
                                               })
                         }
@@ -327,22 +330,20 @@ struct HealthView: View {
                               identical: KeepOneCopyAllSheet.plans(for: model.skills))
     }
 
-    /// Trial-runs fixes for the items that might have one, off the main thread. Packages that
-    /// haven't changed since their last trial reuse its result.
-    private static func fixableItems(in items: [HealthItem], catalog: Catalog, library: Library) async -> Set<String> {
-        let candidates = items.filter { $0.mayBeFixable(in: catalog.skills) }
-        guard !candidates.isEmpty else { return [] }
-        return await Task.detached(priority: .utility) {
-            Set(library.healthFixes(for: candidates, catalog: catalog).flatMap(\.improvedItemIDs))
+    /// Checks local fix availability off the main thread. Pins defer their download and trial.
+    private static func fixOptions(in items: [HealthItem], catalog: Catalog, library: Library) async
+    -> (local: Set<String>, pins: [String: [HealthScriptPin]]) {
+        await Task.detached(priority: .utility) {
+            let local = Set(library.healthFixes(for: items, catalog: catalog).flatMap(\.improvedItemIDs))
+            return (local, Dictionary(grouping: library.healthScriptPins(for: items, catalog: catalog), by: \.itemID))
         }.value
     }
 
-    /// Items the person marked as reviewed. They return on their own when the skill changes.
     private func reviewedCard(_ report: HealthReport) -> some View {
         let skills = Dictionary(model.skills.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return DetailGroup(title: "Reviewed (\(report.dismissed.count))", icon: "checkmark.seal") {
             VStack(alignment: .leading, spacing: 4) {
-                Text("You marked these as reviewed. Each comes back if its skill changes.")
+                Text("Items you mark as reviewed return when the skill changes. Trusted sources are managed in Settings.")
                     .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                 ForEach(report.dismissed) { item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -353,11 +354,20 @@ struct HealthView: View {
                             if !names.isEmpty {
                                 Text(names.prefix(3).joined(separator: ", ")).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                             }
+                            if let source = item.trustedSource {
+                                Text("Trusted source · \(source)").font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                                DisclosureGroup("Show Findings") {
+                                    ForEach(item.findings) { FindingRow(finding: $0, folder: nil) }
+                                }
+                                .font(AtlasFont.caption)
+                            }
                         }
                         Spacer(minLength: AtlasSpace.s)
-                        Button("Show Again") { model.setHealthItems([item], reviewed: false) }
-                            .buttonStyle(AtlasButtonStyle())
-                            .fixedSize()
+                        if item.trustedSource == nil {
+                            Button("Show Again") { model.setHealthItems([item], reviewed: false) }
+                                .buttonStyle(AtlasButtonStyle())
+                                .fixedSize()
+                        }
                     }
                     .padding(.vertical, 6)
                     if item.id != report.dismissed.last?.id { AtlasDivider() }
@@ -394,25 +404,26 @@ struct HealthView: View {
         defer { if !Task.isCancelled { running = false } }
         let fixKey = FixableKey(catalogVersion: model.catalogVersion, refreshes: refreshes)
         do {
-            let context = HealthContext(outdatedSkillIDs: model.outdatedSkillIDs, reviewedKeys: model.reviewedHealthKeys)
-            let result = try await model.library.health(for: catalog, context: context)
+            let result = try await model.library.health(for: catalog, context: model.healthContext)
             try Task.checkCancellation()
             report = result
             checkedAt = .now
             error = nil
             updateCopyPlans(for: result, catalogVersion: fixKey.catalogVersion)
             guard fixableFor != fixKey else { return }
-            let fixable = await Self.fixableItems(in: result.items + result.dismissed, catalog: catalog, library: model.library)
+            let options = await Self.fixOptions(in: result.items + result.dismissed, catalog: catalog, library: model.library)
             // The trials don't stop when this check is cancelled, so a newer check may already have
             // replaced the report; its own trials set the buttons.
             guard !Task.isCancelled, model.catalogVersion == fixKey.catalogVersion else { return }
-            fixableItemIDs = fixable
+            fixableItemIDs = options.local
+            scriptPins = options.pins
             fixableFor = fixKey
         } catch is CancellationError {
         } catch {
             if !Task.isCancelled {
                 self.error = error.localizedDescription
                 fixableItemIDs = []
+                scriptPins = [:]
                 fixableFor = nil
             }
         }
@@ -429,7 +440,8 @@ private struct HealthKindSection: View {
     let openUpdates: () -> Void
     let resolveVersions: (Skill) -> Void
     let fixable: Set<String>
-    let fix: (HealthItem) -> Void
+    let scriptPins: [String: [HealthScriptPin]]
+    let fix: (HealthItem, URL?) -> Void
     @State private var showingAll = false
     private static let limit = 12
 
@@ -446,7 +458,7 @@ private struct HealthKindSection: View {
             ForEach(showingAll ? items : Array(items.prefix(Self.limit))) { item in
                 HealthItemRow(item: item, skills: item.skillIDs.compactMap { skills[$0] }, model: model,
                               openSkill: openSkill, openUpdates: openUpdates, resolveVersions: resolveVersions,
-                              canFix: fixable.contains(item.id),
+                              canFix: fixable.contains(item.id), pinURLs: Set(scriptPins[item.id]?.map(\.url) ?? []),
                               // Scan problems belong to no skill, so they have no siblings.
                               siblings: item.skillIDs.isEmpty ? [] : items.filter { $0.skillIDs == item.skillIDs }, fix: fix)
                 if item.id != items.last?.id { AtlasDivider() }
@@ -467,14 +479,17 @@ private struct HealthItemRow: View {
     let openUpdates: () -> Void
     let resolveVersions: (Skill) -> Void
     let canFix: Bool
+    let pinURLs: Set<URL>
     /// Items of the same kind for the same skill, such as one finding in each of six copies.
     let siblings: [HealthItem]
-    let fix: (HealthItem) -> Void
+    let fix: (HealthItem, URL?) -> Void
     @State private var expanded: Bool
+    @State private var sourceToTrust: String?
 
     init(item: HealthItem, skills: [Skill], model: LibraryModel,
          openSkill: @escaping (String, InspectorTab?, String?) -> Void, openUpdates: @escaping () -> Void,
-         resolveVersions: @escaping (Skill) -> Void, canFix: Bool, siblings: [HealthItem], fix: @escaping (HealthItem) -> Void) {
+         resolveVersions: @escaping (Skill) -> Void, canFix: Bool, pinURLs: Set<URL>,
+         siblings: [HealthItem], fix: @escaping (HealthItem, URL?) -> Void) {
         self.item = item
         self.skills = skills
         self.model = model
@@ -482,6 +497,7 @@ private struct HealthItemRow: View {
         self.openUpdates = openUpdates
         self.resolveVersions = resolveVersions
         self.canFix = canFix
+        self.pinURLs = pinURLs
         self.siblings = siblings
         self.fix = fix
         _expanded = State(initialValue: item.severity == .critical)
@@ -506,11 +522,19 @@ private struct HealthItemRow: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if canFix {
-                    Button([.duplicatePackage, .conflictingVersions].contains(item.kind) ? "Keep One Copy…" : "Fix…") { fix(item) }
+                if pinURLs.count > 1 {
+                    Menu("Pin Script…") {
+                        ForEach(pinURLs.sorted { $0.absoluteString < $1.absoluteString }, id: \.self) { url in
+                            Button(url.absoluteString) { fix(item, url) }
+                        }
+                    }
+                    .fixedSize()
+                    .help("Choose which script to download and preview")
+                } else if canFix || !pinURLs.isEmpty {
+                    Button(fixTitle) { fix(item, pinURLs.first) }
                         .buttonStyle(AtlasButtonStyle(prominent: true))
                         .fixedSize()
-                        .help("Preview the changes Atlas can make to fix this")
+                        .help(!pinURLs.isEmpty ? "Download the script to preview a local copy" : "Preview the changes Atlas can make to fix this")
                 } else if let action = recommendedAction {
                     Button(action.title, action: action.perform)
                         .buttonStyle(AtlasButtonStyle())
@@ -534,6 +558,12 @@ private struct HealthItemRow: View {
             }
         }
         .padding(.vertical, 6)
+        .confirmHealthSourceTrust($sourceToTrust, model: model)
+    }
+
+    private var fixTitle: String {
+        if !pinURLs.isEmpty { return "Pin Script…" }
+        return [.duplicatePackage, .conflictingVersions].contains(item.kind) ? "Keep One Copy…" : "Fix…"
     }
 
     private var details: some View {
@@ -557,7 +587,7 @@ private struct HealthItemRow: View {
     /// removing the copy, and marking the item as reviewed when the person has judged it.
     private var moreActions: some View {
         Menu {
-            if canFix, let action = recommendedAction { Button(action.title, action: action.perform) }
+            if canFix || !pinURLs.isEmpty, let action = recommendedAction { Button(action.title, action: action.perform) }
             if let folder {
                 Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
             }
@@ -566,6 +596,9 @@ private struct HealthItemRow: View {
                 Button("Move Copy to Trash…") { model.reviewRemoval(of: skill, location: location) }
             }
             Divider()
+            ForEach(untrustedSources, id: \.self) { source in
+                Button("Trust \(source)…") { sourceToTrust = source }
+            }
             Button("Mark as Reviewed") { model.setHealthItems([item], reviewed: true) }
             if siblings.count > 1 {
                 Button("Mark All \(siblings.count) for This Skill as Reviewed") { model.setHealthItems(siblings, reviewed: true) }
@@ -578,6 +611,12 @@ private struct HealthItemRow: View {
         .fixedSize()
         .help("More actions")
         .accessibilityLabel("More actions for \(item.title)")
+    }
+
+    private var untrustedSources: [String] {
+        guard item.kind == .securityFindings else { return [] }
+        let sources = skills.flatMap(\.locations).filter { item.paths.contains($0.folder.path) }.compactMap(\.provenance)
+        return Set(sources).subtracting(model.trustedHealthSources).sorted()
     }
 
     private var reviewsCopies: Bool {
@@ -651,6 +690,7 @@ struct SkillSecurityView: View {
     let model: LibraryModel
     let location: SkillLocation
     @State private var review: Result<SecurityReview, Error>?
+    @State private var sourceToTrust: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -658,6 +698,15 @@ struct SkillSecurityView: View {
                 .font(AtlasFont.metadata).foregroundStyle(AtlasColor.muted)
                 .lineLimit(1).truncationMode(.middle)
                 .help("The copy Atlas checked")
+            if let source = location.provenance {
+                if model.trustedHealthSources.contains(source) {
+                    Label("Trusted source · \(source)", systemImage: "checkmark.shield")
+                        .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                } else {
+                    Button("Trust \(source)…") { sourceToTrust = source }
+                        .buttonStyle(AtlasButtonStyle())
+                }
+            }
             switch review {
             case .success(let review):
                 SecurityReviewSummary(review: review, excerptFolder: location.folder)
@@ -667,11 +716,26 @@ struct SkillSecurityView: View {
                 AtlasProgress("Checking this copy")
             }
         }
+        .confirmHealthSourceTrust($sourceToTrust, model: model)
         .task(id: location.id + (location.fingerprint ?? "")) {
             review = nil
             let result: Result<SecurityReview, Error>
             do { result = .success(try await model.library.securityReview(folder: location.folder)) } catch { result = .failure(error) }
             if !Task.isCancelled { review = result }
+        }
+    }
+}
+
+private extension View {
+    func confirmHealthSourceTrust(_ source: Binding<String?>, model: LibraryModel) -> some View {
+        alert("Trust This Source?", isPresented: Binding(
+            get: { source.wrappedValue != nil },
+            set: { if !$0 { source.wrappedValue = nil } }
+        ), presenting: source.wrappedValue) { name in
+            Button("Trust Source") { model.setHealthSource(name, trusted: true) }
+            Button("Cancel", role: .cancel) {}
+        } message: { name in
+            Text("Health will move warnings and notes for copies from \(name) to Reviewed, including in future updates. Critical findings still appear unless you mark them as reviewed. You can remove trust in Settings.")
         }
     }
 }

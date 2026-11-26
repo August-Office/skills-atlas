@@ -42,18 +42,24 @@ To remove many skills from one agent, select the agent in the sidebar, press **�
 
 ## Fix Health problems
 
-**Health** lists what's wrong with your skills. Where there's one right fix, Atlas makes it for you: choose **Fix…** on an item, or **Fix Problems…** at the top for everything listed. Atlas can:
+**Health** lists what's wrong with your skills. Choose **Fix…** on an item, or **Fix Problems…** at the top to preview the local fixes together. Atlas can:
 
 - set `name` to the folder's name, add a missing description from the first paragraph of the instructions, shorten a description or `compatibility` that's over the limit, move unknown fields under `metadata`, and remove a byte order mark or add a missing settings block;
 - delete invisible text-direction, tag and zero-width characters, and HTML comments that hide instructions;
 - stop pre-approving `Bash` or an interpreter for any command, so the agent asks before running one (narrower permissions such as `Bash(git log:*)` stay);
 - move a broken link in a skills folder to the Trash.
 
-Atlas tries every fix on a copy of the skill first, and offers it only if it clears the problem without adding a new one, so a **Fix** button never leads nowhere. The sheet lists each change, with the exact text difference under **Show Changes**. Atlas backs up each skill to `Backups/Fixes` in its Application Support folder before changing it (the last 30 are kept), and **Undo** puts it back. A skill that changed after the preview isn't touched.
+Atlas tries each fix on a copy of the skill first and checks the result. The sheet lists each change, with the exact text difference under **Show Changes**. Atlas backs up each skill to `Backups/Fixes` in its Application Support folder before changing it (the last 30 are kept), and **Undo** puts it back. A skill that changed after the preview isn't touched.
 
 Atlas edits only copies you own: personal and project folders that aren't links, iCloud copies or plugin copies, since their source would overwrite the change.
 
-Some findings need a judgement call, such as a script that downloads and runs code. For those, the **⋯** menu offers **Move Copy to Trash…** and **Mark as Reviewed**. Reviewed items move to the **Reviewed** section and stop counting toward the Health badge and the menu bar dot. A reviewed item comes back on its own if the skill changes, or choose **Show Again**.
+For simple commands such as `curl -fsSL https://example.com/install.sh | sh`, choose **Pin Script…** on the finding. If the item lists several URLs, choose the one to preview. Opening the preview downloads the script once, up to 1 MB of UTF-8 text, with a five-second timeout and redirects limited to the same HTTPS host and port. The sheet shows the full script as plain text and highlights any findings in it, including critical ones. If you apply the fix, Atlas saves a local copy under `scripts/` with the source URL and SHA-256 of the downloaded bytes, then rewrites the command to use it. Atlas never runs the script. The usual backup and **Undo** apply.
+
+For compiled macOS programs, Health checks the signature across every architecture and shows the signer when available. A notarized Developer ID signature appears as a note, a missing or unconfirmed signature as a warning, and an invalid signature as critical. Signature and notarization checks describe where the program came from and whether its signed bytes changed.
+
+The **⋯** menu offers **Move Copy to Trash…** and **Mark as Reviewed**. Manually reviewed items stop counting toward the Health badge and return when the skill changes. Choose **Show Again** to bring one back sooner.
+
+Choose **Trust [source]…** from a security finding’s **⋯** menu or the skill’s **Security** tab. Health moves warnings and notes for copies attributed to that source to **Reviewed**, including after updates, and labels them **Trusted source**. Critical findings still appear unless you review them individually. Remove a source under **Settings → General → Trusted Sources** to see its warnings and notes again. Trust is a local Health preference. The inspector and CLI still report their full security checks.
 
 ## Keep one copy of a skill
 

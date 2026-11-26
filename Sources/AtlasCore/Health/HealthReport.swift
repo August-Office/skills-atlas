@@ -9,9 +9,13 @@ public struct HealthContext: Sendable {
     /// behind its item does, so a skill that changes after review is checked again.
     public var reviewedKeys: Set<String>
 
-    public init(outdatedSkillIDs: Set<String> = [], reviewedKeys: Set<String> = []) {
+    /// Provenance keys whose noncritical security findings go to Reviewed.
+    public var trustedSources: Set<String>
+
+    public init(outdatedSkillIDs: Set<String> = [], reviewedKeys: Set<String> = [], trustedSources: Set<String> = []) {
         self.outdatedSkillIDs = outdatedSkillIDs
         self.reviewedKeys = reviewedKeys
+        self.trustedSources = trustedSources
     }
 }
 
@@ -52,9 +56,11 @@ public struct HealthItem: Identifiable, Sendable {
     /// such as its findings or the fingerprints of the copies involved. `id` stays stable so the
     /// rest of the app can track an item; this changes whenever there is something new to review.
     public let reviewKey: String
+    /// The source that placed this item in Reviewed, when applicable.
+    public let trustedSource: String?
 
     init(id: String, kind: HealthItemKind, severity: FindingSeverity, title: String, explanation: String, suggestion: String,
-         skillIDs: [String], paths: [String], findings: [Finding], reviewing content: [String]) {
+         skillIDs: [String], paths: [String], findings: [Finding], reviewing content: [String], trustedSource: String? = nil) {
         self.id = id
         self.kind = kind
         self.severity = severity
@@ -64,6 +70,7 @@ public struct HealthItem: Identifiable, Sendable {
         self.skillIDs = skillIDs
         self.paths = paths
         self.findings = findings
+        self.trustedSource = trustedSource
         let digest = SHA256.hash(data: Data(content.sorted().joined(separator: "\n").utf8)).hex.prefix(16)
         reviewKey = id + "|" + digest
     }
@@ -89,7 +96,7 @@ public struct HealthReport: Sendable {
     /// Distinct packages the report covers, and how many came from the cache.
     public let packageCount: Int
     public let cachedPackageCount: Int
-    /// Items the person marked as reviewed, left out of `items` and the counts.
+    /// Manually reviewed items and findings from trusted sources, excluded from the counts.
     public var dismissed: [HealthItem] = []
 
     public func items(of kind: HealthItemKind) -> [HealthItem] { items.filter { $0.kind == kind } }
@@ -116,6 +123,7 @@ final class HealthCache: @unchecked Sendable {
 
 struct HealthAnalyzer: Sendable {
     let cache: HealthCache
+    var allowNotarizationLookup = false
     var maxConcurrentPackages = min(8, max(2, ProcessInfo.processInfo.activeProcessorCount))
 
     private struct Job: Sendable {
@@ -144,10 +152,12 @@ struct HealthAnalyzer: Sendable {
             var pending = jobs.values.sorted { $0.key < $1.key }[...]
             func addNext() {
                 guard let job = pending.popFirst() else { return }
-                group.addTask { [cache] in
+                group.addTask { [cache, allowNotarizationLookup] in
                     try Task.checkCancellation()
                     if let cacheKey = job.cacheKey, let hit = cache.value(for: cacheKey) { return (job.key, hit, true) }
-                    guard let analysis = try? PackageAnalysis.analyze(folder: job.folder) else { return (job.key, nil, false) }
+                    guard let analysis = try? PackageAnalysis.analyze(
+                        folder: job.folder, allowNotarizationLookup: allowNotarizationLookup
+                    ) else { return (job.key, nil, false) }
                     if let fingerprint = analysis.fingerprint {
                         cache.store(analysis, for: HealthCache.key(fingerprint: fingerprint, folderName: job.folder.lastPathComponent))
                     }
@@ -166,7 +176,8 @@ struct HealthAnalyzer: Sendable {
         var items: [HealthItem] = []
         var locationFindings: [String: [Finding]] = [:]
         for skill in catalog.skills {
-            items += packageItems(for: skill, analyses: analyses, jobKey: jobKey, locationFindings: &locationFindings)
+            items += packageItems(for: skill, analyses: analyses, jobKey: jobKey, trustedSources: context.trustedSources,
+                                  locationFindings: &locationFindings)
             items += skillItems(for: skill, context: context)
         }
         items += duplicateItems(catalog)
@@ -176,22 +187,24 @@ struct HealthAnalyzer: Sendable {
             $0.severity != $1.severity ? $0.severity > $1.severity
                 : $0.kind != $1.kind ? $0.kind.rawValue < $1.kind.rawValue : $0.id < $1.id
         }
-        var report = HealthReport(items: items.filter { !context.reviewedKeys.contains($0.reviewKey) }, locationFindings: locationFindings,
+        func isReviewed(_ item: HealthItem) -> Bool {
+            item.trustedSource != nil || context.reviewedKeys.contains(item.reviewKey)
+        }
+        var report = HealthReport(items: items.filter { !isReviewed($0) }, locationFindings: locationFindings,
                                   packageCount: jobs.count, cachedPackageCount: cached)
-        report.dismissed = items.filter { context.reviewedKeys.contains($0.reviewKey) }
+        report.dismissed = items.filter(isReviewed)
         return report
     }
 
     // MARK: Package findings
 
     private func packageItems(for skill: Skill, analyses: [String: PackageAnalysis], jobKey: [String: String],
-                              locationFindings: inout [String: [Finding]]) -> [HealthItem] {
+                              trustedSources: Set<String>, locationFindings: inout [String: [Finding]]) -> [HealthItem] {
         var items: [HealthItem] = []
         let byPackage = Dictionary(grouping: skill.activeLocations) { jobKey[$0.id] ?? $0.id }
         for (key, locations) in byPackage.sorted(by: { $0.key < $1.key }) {
             guard let analysis = analyses[key] else { continue }
             for location in locations { locationFindings[location.id] = analysis.findings }
-            let paths = locations.map(\.folder.path)
             // Identical packages in differently named folders can have distinct manifest findings.
             let packageID = SHA256.hash(data: Data(key.utf8)).hex.prefix(16)
             var groups: [HealthItemKind: [Finding]] = [:]
@@ -200,12 +213,32 @@ struct HealthAnalyzer: Sendable {
                 groups[kind, default: []].append(finding)
             }
             for (kind, findings) in groups where !(kind == .manifestSuggestions && skill.isCacheOnly) {
-                let severity = findings.highestSeverity ?? .info
-                let (title, explanation, suggestion) = Self.describe(kind, findings: findings)
-                items.append(HealthItem(id: "\(kind.rawValue)|\(skill.id)|\(packageID)", kind: kind, severity: severity,
-                                        title: title, explanation: explanation, suggestion: suggestion,
-                                        skillIDs: [skill.id], paths: paths, findings: findings,
-                                        reviewing: HealthItem.content(of: findings) + locations.map(\.reviewContent)))
+                let id = "\(kind.rawValue)|\(skill.id)|\(packageID)"
+                func append(_ findings: [Finding], in copies: [SkillLocation], suffix: String = "", source: String? = nil) {
+                    guard let severity = findings.highestSeverity else { return }
+                    let (title, explanation, suggestion) = Self.describe(kind, findings: findings)
+                    items.append(HealthItem(id: id + suffix, kind: kind, severity: severity,
+                                            title: title, explanation: explanation, suggestion: suggestion,
+                                            skillIDs: [skill.id], paths: copies.map(\.folder.path), findings: findings,
+                                            reviewing: HealthItem.content(of: findings) + copies.map(\.reviewContent),
+                                            trustedSource: source))
+                }
+                guard kind == .securityFindings, locations.contains(where: { $0.provenance != nil }) else {
+                    append(findings, in: locations)
+                    continue
+                }
+
+                // Keep critical reviews independent of source trust. Copies with identical bytes
+                // still have their own provenance, so trust applies only to the matching paths.
+                let critical = findings.filter { $0.severity == .critical }
+                let other = findings.filter { $0.severity < .critical }
+                append(critical, in: locations)
+                let bySource = Dictionary(grouping: locations, by: \.provenance)
+                for (source, copies) in bySource {
+                    let suffix = critical.isEmpty && bySource.count == 1 ? "" :
+                        "|source:" + String(SHA256.hash(data: Data((source ?? "").utf8)).hex.prefix(16))
+                    append(other, in: copies, suffix: suffix, source: source.flatMap { trustedSources.contains($0) ? $0 : nil })
+                }
             }
         }
         return items
@@ -227,7 +260,7 @@ struct HealthAnalyzer: Sendable {
             switch finding.category {
             case .manifest: return finding.severity >= .warning ? .invalidManifest : .manifestSuggestions
             case .package, .scripts, .promptInjection, .permissions:
-                return finding.severity >= .warning ? .securityFindings : nil
+                return .securityFindings
             case .references, .size: return nil
             }
         }
@@ -252,11 +285,14 @@ struct HealthAnalyzer: Sendable {
         case .oversizedPackage:
             return (first.title, first.explanation, first.suggestion)
         case .securityFindings:
-            let critical = findings.count { $0.severity == .critical }
-            let warnings = findings.count { $0.severity == .warning }
-            let counts = [critical > 0 ? "\(critical) critical" : nil, warnings > 0 ? "\(warnings) warning\(warnings == 1 ? "" : "s")" : nil].compactMap { $0 }.joined(separator: ", ")
-            let suggestion = count == 1 ? first.suggestion : "Review each flagged file before using this copy."
-            return ("Check this skill before using it", "Some files match patterns that need a careful read (\(counts)). First: \(first.title.lowercased()).", suggestion)
+            if count == 1 { return (first.title, first.explanation, first.suggestion) }
+            let counts = FindingSeverity.allCases.reversed().compactMap { severity -> String? in
+                let number = findings.count { $0.severity == severity }
+                return number == 0 ? nil : "\(number) \(severity.title.lowercased())"
+            }.joined(separator: ", ")
+            let title = first.severity == .info ? "Security notes" : "Check this skill before using it"
+            return (title, "Some files match patterns worth reviewing (\(counts)).",
+                    "Review each flagged file before using this copy.")
         default:
             return (first.title, first.explanation, first.suggestion)
         }
@@ -387,7 +423,7 @@ extension Library {
     /// `CancellationError` when the calling task is cancelled.
     nonisolated public func health(for catalog: Catalog, context: HealthContext = HealthContext()) async throws -> HealthReport {
         let cache = healthCache
-        let report = try await HealthAnalyzer(cache: cache).report(for: catalog, context: context)
+        let report = try await HealthAnalyzer(cache: cache, allowNotarizationLookup: allowNotarizationLookup).report(for: catalog, context: context)
         let keys = catalog.skills.flatMap(\.activeLocations).compactMap { location in
             location.fingerprint.map { HealthCache.key(fingerprint: $0, folderName: location.folder.lastPathComponent) }
         }

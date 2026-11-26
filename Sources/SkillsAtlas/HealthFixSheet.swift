@@ -6,6 +6,12 @@ import SwiftUI
 struct HealthFixRequest: Identifiable {
     let id = UUID()
     let items: [HealthItem]
+    let pins: [HealthScriptPin]
+
+    init(items: [HealthItem], pins: [HealthScriptPin] = []) {
+        self.items = items
+        self.pins = pins
+    }
 }
 
 /// Plans fixes on trial copies, shows exactly what each changes, applies the chosen ones with a
@@ -16,6 +22,7 @@ struct HealthFixSheet: View {
     let model: LibraryModel
     @State private var fixes: [HealthFix]?
     @State private var selected: Set<String> = []
+    @State private var messages: [String] = []
     @State private var working = false
     @State private var outcome: HealthFixOutcome?
     @State private var undone = false
@@ -24,17 +31,32 @@ struct HealthFixSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AtlasSpace.l) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(outcome == nil ? "Fix Problems" : undone ? "Fixes Undone" : "Problems Fixed")
+                Text(outcome == nil ? (request.pins.isEmpty ? "Fix Problems" : "Pin Script") : undone ? "Fixes Undone" : "Problems Fixed")
                     .atlasHeading()
                     .accessibilityAddTraits(.isHeader)
                 Text(subtitle).foregroundStyle(AtlasColor.muted)
+                if outcome == nil, let host = downloadHost {
+                    Text(fixes == nil
+                         ? "Atlas downloads the script from \(host) to show it to you."
+                         : "Script source · \(host)")
+                        .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                }
+            }
+            if outcome == nil {
+                ForEach(Array(messages.enumerated()), id: \.offset) { _, message in
+                    Label(message, systemImage: "exclamationmark.triangle")
+                        .font(AtlasFont.caption).foregroundStyle(AtlasColor.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             if let outcome {
                 result(outcome)
             } else if let fixes {
                 if fixes.isEmpty {
                     AtlasCard(fill: AtlasColor.inset) {
-                        Text("Atlas can’t fix \(request.items.count == 1 ? "this" : "these") automatically. The fix would need a judgement call, the copy belongs to a plugin or another source, or the change would cause a new problem. Review the skill, remove the copy, or mark the item as reviewed.")
+                        Text(request.pins.isEmpty
+                             ? "Atlas couldn’t prepare a fix. Review the skill, remove the copy, or mark the item as reviewed."
+                             : "Atlas couldn’t prepare a local script to pin. Your skill is still the same.")
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(AtlasSpace.l)
                     }
@@ -42,11 +64,13 @@ struct HealthFixSheet: View {
                     list(fixes)
                 }
             } else {
-                AtlasProgress("Trying fixes on a copy of each skill…")
+                AtlasProgress(request.pins.isEmpty ? "Trying fixes on a copy of each skill…" : "Preparing script preview…")
                     .frame(maxWidth: .infinity, minHeight: 160)
             }
             if outcome == nil {
-                Text("Atlas tries each fix on a copy first and offers it only if it clears the problem without adding a new one. It backs up each skill before changing it, so you can undo.")
+                Text(request.pins.isEmpty
+                     ? "Atlas tries each fix on a copy first and backs up each skill before changing it, so you can undo."
+                     : "Atlas checks the downloaded script and shows what it finds. Read the script before applying. Atlas backs up the skill so you can undo.")
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -64,6 +88,8 @@ struct HealthFixSheet: View {
         .task { await plan() }
     }
 
+    private var downloadHost: String? { request.pins.first?.url.host() }
+
     private var subtitle: String {
         if let outcome {
             if undone { return "Every skill is back the way it was." }
@@ -80,7 +106,7 @@ struct HealthFixSheet: View {
     private func list(_ fixes: [HealthFix]) -> some View {
         AtlasCard {
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(fixes) { fix in
                         HealthFixRow(fix: fix, isSelected: Binding(
                             get: { selected.contains(fix.id) },
@@ -174,12 +200,18 @@ struct HealthFixSheet: View {
         }
         let library = model.library
         let items = request.items
-        // Planning copies and re-checks each package, so it runs off the main thread.
-        let planned = await Task.detached(priority: .userInitiated) {
-            library.healthFixes(for: items, catalog: catalog)
-        }.value
-        fixes = planned
-        selected = Set(planned.map(\.id))
+        do {
+            let preview = try await library.previewHealthFixes(for: items, catalog: catalog, pins: request.pins)
+            guard !Task.isCancelled else { return }
+            fixes = preview.fixes
+            messages = preview.messages
+            selected = Set(preview.fixes.map(\.id))
+        } catch is CancellationError {
+        } catch {
+            guard !Task.isCancelled else { return }
+            fixes = []
+            messages = [error.localizedDescription]
+        }
     }
 
     private func apply() async {
@@ -229,6 +261,29 @@ private struct HealthFixRow: View {
                 }
             }
             .padding(.leading, selectable ? 20 : 0)
+            if !fix.pinnedScriptFindings.isEmpty {
+                VStack(alignment: .leading, spacing: AtlasSpace.s) {
+                    let critical = fix.pinnedScriptFindings.contains { $0.severity == .critical }
+                    Label(critical ? "Critical Findings in the Download" : "Findings in the Download",
+                          systemImage: critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle")
+                        .font(AtlasFont.label).foregroundStyle(critical ? .red : AtlasColor.warning)
+                    ForEach(fix.pinnedScriptFindings) { FindingRow(finding: $0, folder: nil) }
+                }
+                .padding(AtlasSpace.s)
+                .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 6))
+            }
+            ForEach(pinnedScripts, id: \.path) { script in
+                VStack(alignment: .leading, spacing: AtlasSpace.xs) {
+                    Text(verbatim: script.path).font(AtlasFont.label)
+                    Text(verbatim: script.text)
+                        .font(AtlasFont.mono)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(AtlasSpace.s)
+                        .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 6))
+                }
+            }
             if !rewrites.isEmpty {
                 DisclosureGroup(isExpanded: $showsDiff) {
                     VStack(alignment: .leading, spacing: AtlasSpace.s) {
@@ -254,6 +309,12 @@ private struct HealthFixRow: View {
             Text((fix.folder.path as NSString).abbreviatingWithTildeInPath)
                 .font(AtlasFont.mono).foregroundStyle(AtlasColor.muted)
                 .lineLimit(1).truncationMode(.middle)
+        }
+    }
+
+    private var pinnedScripts: [(path: String, text: String)] {
+        fix.operations.compactMap {
+            if case .addScript(let path, let text) = $0 { (path, text) } else { nil }
         }
     }
 

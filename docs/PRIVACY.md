@@ -25,7 +25,7 @@ such as transcripts.
   and update settings.
 - Skill folders when you save edits, install, update, restore, remove, sync or fix a copy. Removed copies go to the Trash.
   Before Health fixes a skill, Atlas copies it to `Backups/Fixes` in its Application Support folder
-  (owner-only, the last 30 kept). The list of items you marked as reviewed is kept in preferences.
+  (owner-only, the last 30 kept). Manually reviewed items and trusted sources are kept in local preferences.
 - An agent's MCP settings file, only when you choose **Connect** or **Disconnect** in Settings → MCP. Atlas
   changes one `skills-atlas` entry and keeps a backup in `Backups/MCP` in its Application Support folder.
   See [MCP](MCP.md). The server itself reads only and makes no network requests.
@@ -42,12 +42,14 @@ The **Let Agents Read Skill Files** setting and the list of agents Atlas connect
 
 | Action | Connects to | Sends |
 |---|---|---|
-| Search Skills.sh from Home, pick a topic, or choose **Show Popular Skills** | `skills.sh` | Your search text or topic. Opening Atlas or Home contacts nothing. |
+| Search Skills.sh from Home, pick a topic, or choose **Show Popular Skills** | `skills.sh` | Your search text or topic. |
 | **Review…** / install from Skills.sh | `skills.sh` | The skill's identifier |
 | Choose a collection in **Featured Collections** | `api.github.com` | The collection's repository, to list its skills |
 | Browse, review, check GitHub history, or check skills for updates (by hand, or daily once you turn on **Check Daily**) | GitHub or the Git host you choose | Repository and file requests. If you add a GitHub token, Atlas sends it only to `api.github.com`. |
 | Opening a skill whose author is a GitHub account (turn off in Settings → **Show Author Profiles From GitHub**) | `api.github.com` and `avatars.githubusercontent.com` | The author's account name, at most once a day per author. The skill list never fetches profiles; it shows avatars Atlas already has. The profile and avatar are kept in `~/Library/Caches/Skills Atlas` and reused after a relaunch. Avatars are fetched without cookies or your GitHub token; if you add a token, it goes only to `api.github.com`. |
 | **Check for Updates…**, or automatic checks once you allow them | `github.com` (release appcast and download) | A standard HTTP request; Sparkle's anonymous system profile is off |
+| **Pin Script…** in Health | The script URL’s HTTPS host | A one-time request for the script, with no Atlas credentials or cookies. Health checks and the list of available fixes never request the script. |
+| Checking a Developer ID program’s notarization in the app | Apple’s code-signing services, handled by macOS | macOS may look up a notarization ticket for the program’s signing hash. |
 | Opening a link (documentation, a GitHub profile) | Your browser | Whatever your browser sends |
 
 Skills.sh requests use an ephemeral session with no cookies, and Atlas refuses redirects away from
