@@ -9,6 +9,7 @@ struct SkillsAtlasApp: App {
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
     @State private var library: LibraryModel
     @State private var updater = AppUpdater()
+    @AppStorage(MenuBarSetting.key) private var showsMenuBarExtra = true
     @Environment(\.openWindow) private var openWindow
 
     init() {
@@ -69,11 +70,18 @@ struct SkillsAtlasApp: App {
         Settings {
             SettingsView(model: library)
         }
+
+        MenuBarExtra(isInserted: $showsMenuBarExtra) {
+            MenuBarPanel(model: library, updater: updater)
+        } label: {
+            MenuBarIcon(model: library)
+        }
+        .menuBarExtraStyle(.window)
     }
 }
 
-/// Keeps Atlas running with the library window closed, so the Quick Find shortcut, iCloud sync and
-/// update checks carry on. Clicking the Dock icon brings the window back.
+/// Keeps Atlas running with the library window closed, so the Quick Find shortcut, the menu bar
+/// item, iCloud sync and update checks carry on. Clicking the Dock icon brings the window back.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -197,6 +205,8 @@ final class LibraryModel {
     var installedSkillID: String?
     /// Set by Quick Find: the library window shows All Skills with this skill selected, then clears it.
     var revealSkillID: String?
+    /// Set by the menu bar item: the library window shows this section, then clears it.
+    var revealFilter: LibraryFilter?
     var creatingSkill = false
     var planRequest: PlanRequest?
     #if DEBUG
@@ -252,7 +262,7 @@ final class LibraryModel {
     func refreshHealth() {
         healthTask?.cancel()
         guard let catalog else { return }
-        let context = HealthContext(outdatedSkillIDs: outdatedSkillIDs)
+        let context = HealthContext(outdatedSkillIDs: outdatedSkillIDs, reviewedKeys: reviewedHealthKeys)
         let library = library
         healthTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(500))
@@ -267,6 +277,16 @@ final class LibraryModel {
     var editing: EditorRequest?
     private(set) var agentStatuses: [AgentStatus] = []
     private(set) var favourites = Set(UserDefaults.standard.stringArray(forKey: "favouriteSkills") ?? [])
+    /// Review keys of the Health items the person marked as reviewed. A key changes with the
+    /// content behind its item, so a reviewed item comes back when its skill changes.
+    private(set) var reviewedHealthKeys = Set(UserDefaults.standard.stringArray(forKey: "reviewedHealthKeys") ?? [])
+
+    func setHealthItems(_ items: [HealthItem], reviewed: Bool) {
+        let keys = items.map(\.reviewKey)
+        if reviewed { reviewedHealthKeys.formUnion(keys) } else { reviewedHealthKeys.subtract(keys) }
+        UserDefaults.standard.set(reviewedHealthKeys.sorted(), forKey: "reviewedHealthKeys")
+        refreshHealth()
+    }
 
     /// Agents worth showing by default: the ones found on this Mac, plus custom agents the person
     /// added. Most agents read the shared ~/.agents/skills folder, so "has skills" would list nearly

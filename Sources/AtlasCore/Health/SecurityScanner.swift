@@ -504,7 +504,7 @@ enum SecurityScanner {
     }
 
     /// ZWJ inside emoji sequences and ZWNJ/ZWJ between letters of scripts that need them are normal.
-    private static func isLegitimateJoiner(_ scalar: Unicode.Scalar, before: Unicode.Scalar?, after: Unicode.Scalar?) -> Bool {
+    static func isLegitimateJoiner(_ scalar: Unicode.Scalar, before: Unicode.Scalar?, after: Unicode.Scalar?) -> Bool {
         guard scalar == "\u{200D}" || scalar == "\u{200C}" else { return false }
         let neighbours = [before, after].compactMap { $0 }
         if scalar == "\u{200D}", neighbours.contains(where: { $0.properties.isEmoji && $0.value > 0xFF || $0 == "\u{FE0F}" }) { return true }

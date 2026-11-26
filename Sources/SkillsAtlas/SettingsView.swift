@@ -47,6 +47,7 @@ enum ExternalEditor {
 private struct GeneralSettings: View {
     @AppStorage(ExternalEditor.key) private var editorPath = ""
     @AppStorage(AuthorProfiles.settingKey) private var showAuthorProfiles = true
+    @AppStorage(MenuBarSetting.key) private var showsMenuBarExtra = true
     /// The Updates screen's token state, so this section and its sheet agree on whether one is saved.
     private let updates = UpdatesStore.shared
     @State private var token = ""
@@ -78,8 +79,9 @@ private struct GeneralSettings: View {
             }
             Section {
                 LaunchAtLogin.Toggle("Open at Login")
+                Toggle("Show in Menu Bar", isOn: $showsMenuBarExtra)
             } footer: {
-                Text("iCloud sync and the daily update check run only while Atlas is open.")
+                Text("The menu bar item shows health, updates and your project, and keeps Atlas a click away with the window closed. iCloud sync and the daily update check run only while Atlas is open.")
                     .foregroundStyle(AtlasColor.muted)
             }
             Section {

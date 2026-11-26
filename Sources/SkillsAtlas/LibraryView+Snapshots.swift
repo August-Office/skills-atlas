@@ -147,6 +147,57 @@ extension LibraryView {
             NSApp.terminate(nil)
             return
         }
+        if only == "healthfix" {
+            // Health with its Fix buttons, then the fix sheet for everything fixable, in a window of
+            // its own: a snapshot run can't click Fix.
+            while model.healthReport == nil { await SnapshotCapture.settle(0.2) }
+            filter = .health
+            await SnapshotCapture.settle(6)
+            SnapshotCapture.capture("healthfix-health")
+            let items = model.healthReport?.items ?? []
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 600),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.contentView = NSHostingView(rootView: HealthFixSheet(request: HealthFixRequest(items: items), model: model))
+            let hidden = NSApp.windows.filter { $0.isVisible && $0 != window }
+            hidden.forEach { $0.orderOut(nil) }
+            window.setContentSize(NSSize(width: 640, height: 600))
+            window.center()
+            window.makeKeyAndOrderFront(nil)
+            await SnapshotCapture.settle(4)
+            SnapshotCapture.capture("healthfix-sheet")
+            if let skill = model.skills.first(where: { $0.keepOneCopyPlan() != nil }) {
+                window.contentView = NSHostingView(rootView: KeepOneCopySheet(skill: skill, model: model))
+                window.setContentSize(NSSize(width: 600, height: 640))
+                await SnapshotCapture.settle(2)
+                SnapshotCapture.capture("healthfix-keep-one-copy")
+            }
+            NSApp.terminate(nil)
+            return
+        }
+        if only == "menubar" {
+            // The menu bar panel in both appearances, hosted in a window: the real one opens only
+            // from a click on the status item.
+            while model.healthReport == nil { await SnapshotCapture.settle(0.2) }
+            let hidden = NSApp.windows.filter { $0.isVisible }
+            hidden.forEach { $0.orderOut(nil) }
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                NSApp.appearance = NSAppearance(named: appearance)
+                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400),
+                                      styleMask: [.titled], backing: .buffered, defer: false)
+                window.title = "Menu Bar"
+                let host = NSHostingView(rootView: MenuBarPanel(model: model, updater: AppUpdater())
+                    .background(AtlasColor.chrome))
+                window.contentView = host
+                window.setContentSize(host.fittingSize)
+                window.center()
+                window.makeKeyAndOrderFront(nil)
+                await SnapshotCapture.settle(1.5)
+                SnapshotCapture.capture("menubar-\(appearance == .aqua ? "light" : "dark")")
+                window.orderOut(nil)
+            }
+            NSApp.terminate(nil)
+            return
+        }
         if only == "command", let command = ProcessInfo.processInfo.environment["ATLAS_SNAPSHOT_COMMAND"] {
             // Pastes a Skills CLI command into Discover. Lists the source over the network once.
             filter = .home

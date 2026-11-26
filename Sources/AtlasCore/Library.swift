@@ -66,6 +66,8 @@ public actor Library {
     private var lastICloudSync: (signature: String, report: ICloudSyncReport)?
     /// Health analyses by package, reused across runs. Per library, so one library's pruning never evicts another's.
     nonisolated let healthCache = HealthCache()
+    /// Health fix trials by package folder; see Health/HealthFixes.swift.
+    nonisolated let healthFixCache = HealthFixCache()
     /// Activity counts; see Activity/ActivityIndex.swift.
     let activityIndex: ActivityIndex
 

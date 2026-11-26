@@ -15,17 +15,44 @@ struct HealthView: View {
     @State private var minimum: FindingSeverity = .warning
     @State private var refreshes = 0
     @State private var resolvingSkill: Skill?
+    @State private var fixRequest: HealthFixRequest?
+    @State private var keepingOneCopy: Skill?
+    @State private var keepAllPlans: [KeepOneCopyPlan] = []
+    @State private var keepingAll = false
+    /// Items a trial run showed Atlas can fix, worked out after each check. Fix buttons appear
+    /// only for these, so a button never leads to "no safe fix".
+    @State private var fixableItemIDs: Set<String> = []
+    /// The library state `fixableItemIDs` was worked out for. It covers reviewed items too, so
+    /// marking an item as reviewed, or showing it again, doesn't repeat the trial runs.
+    @State private var fixableFor: FixableKey?
+    /// Keep One Copy plans, worked out once per scan rather than on every render.
+    @State private var copyPlans = CopyPlans()
     @AppStorage("showHealthChecks") private var showChecks = false
     @Environment(\.atlasReduceMotion) private var reduceMotion
 
     private struct ReportKey: Equatable {
         let catalogVersion: Int
         let outdatedSkillIDs: Set<String>
+        let reviewed: Set<String>
         let refreshes: Int
     }
 
     private var reportKey: ReportKey {
-        ReportKey(catalogVersion: model.catalogVersion, outdatedSkillIDs: model.outdatedSkillIDs, refreshes: refreshes)
+        ReportKey(catalogVersion: model.catalogVersion, outdatedSkillIDs: model.outdatedSkillIDs,
+                  reviewed: model.reviewedHealthKeys, refreshes: refreshes)
+    }
+
+    private struct FixableKey: Equatable {
+        let catalogVersion: Int
+        let refreshes: Int
+    }
+
+    private struct CopyPlans {
+        var catalogVersion: Int?
+        /// Skills whose copies Keep One Copy can sort out.
+        var skillIDs: Set<String> = []
+        /// Skills saved in several folders with identical files, for Keep One Copy of Each.
+        var identical: [KeepOneCopyPlan] = []
     }
 
     var body: some View {
@@ -39,6 +66,7 @@ struct HealthView: View {
                     verdict(report)
                     summary(report)
                     findings(report)
+                    if !report.dismissed.isEmpty { reviewedCard(report) }
                     checksCard
                 } else if error == nil {
                     AtlasProgress("Checking \(model.skills.count) skills")
@@ -55,6 +83,15 @@ struct HealthView: View {
         .task(id: reportKey) { await run() }
         .sheet(item: $resolvingSkill) { skill in
             VersionResolutionSheet(skill: skill, model: model)
+        }
+        .sheet(item: $fixRequest) { request in
+            HealthFixSheet(request: request, model: model)
+        }
+        .sheet(item: $keepingOneCopy) { skill in
+            KeepOneCopySheet(skill: skill, model: model)
+        }
+        .sheet(isPresented: $keepingAll) {
+            KeepOneCopyAllSheet(plans: keepAllPlans, model: model)
         }
     }
 
@@ -104,23 +141,57 @@ struct HealthView: View {
             if critical > 0 { ("exclamationmark.octagon.fill", .red, "\(critical) critical \(critical == 1 ? "problem needs" : "problems need") attention") }
             else if warnings > 0 { ("exclamationmark.triangle.fill", .orange, "\(warnings) \(warnings == 1 ? "warning is" : "warnings are") worth a look") }
             else { ("checkmark.circle.fill", .green, "No problems found") }
-        return AtlasCard(fill: AtlasColor.inset) {
-            HStack(spacing: AtlasSpace.m) {
-                Image(systemName: icon)
-                    .font(AtlasFont.system(.heading, weight: .medium))
-                    .foregroundStyle(colour)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(AtlasFont.section).accessibilityAddTraits(.isHeader)
-                    Text("\(report.packageCount) \(report.packageCount == 1 ? "copy" : "copies") of \(model.skills.count) skills checked")
-                        .font(AtlasFont.caption)
-                        .foregroundStyle(AtlasColor.muted)
+        // Keeping one copy means choosing a version, so it stays on its own row's button.
+        let fixable = report.items.filter {
+            $0.severity >= minimum && fixableItemIDs.contains($0.id) && copySkill(for: $0) == nil
+        }
+        let identical = copyPlans.identical
+        let heading = HStack(spacing: AtlasSpace.m) {
+            Image(systemName: icon)
+                .font(AtlasFont.system(.heading, weight: .medium))
+                .foregroundStyle(colour)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(AtlasFont.section).accessibilityAddTraits(.isHeader)
+                Text("\(report.packageCount) \(report.packageCount == 1 ? "copy" : "copies") of \(model.skills.count) skills checked")
+                    .font(AtlasFont.caption)
+                    .foregroundStyle(AtlasColor.muted)
+            }
+        }
+        let actions = HStack(spacing: AtlasSpace.s) {
+            if hidden > 0 {
+                Button("Show \(hidden) \(hidden == 1 ? "Note" : "Notes")") { select(.info) }
+                    .buttonStyle(AtlasButtonStyle())
+                    .help("List the lower-severity items too")
+            }
+            if !identical.isEmpty {
+                Button(identical.count == 1 ? "Keep One Copy…" : "Keep One Copy of \(identical.count) Skills…") {
+                    keepAllPlans = identical
+                    keepingAll = true
                 }
-                Spacer(minLength: AtlasSpace.s)
-                if hidden > 0 {
-                    Button("Show \(hidden) \(hidden == 1 ? "Note" : "Notes")") { select(.info) }
-                        .buttonStyle(AtlasButtonStyle())
-                        .help("List the lower-severity items too")
+                .buttonStyle(AtlasButtonStyle())
+                .help("These skills are saved in several folders with identical files. Keep one folder and point every agent to it.")
+            }
+            if !fixable.isEmpty {
+                Button(fixable.count == 1 ? "Fix 1 Problem…" : "Fix \(fixable.count) Problems…") {
+                    fixRequest = HealthFixRequest(items: fixable)
+                }
+                .buttonStyle(AtlasButtonStyle(prominent: true))
+                .help("Review and apply every fix Atlas can make safely to the items listed below")
+            }
+        }
+        .fixedSize()
+        return AtlasCard(fill: AtlasColor.inset) {
+            // The actions sit beside the verdict when they fit, and under it when they don't.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: AtlasSpace.m) {
+                    heading
+                    Spacer(minLength: AtlasSpace.s)
+                    actions
+                }
+                VStack(alignment: .leading, spacing: AtlasSpace.m) {
+                    heading
+                    actions
                 }
             }
             .padding(AtlasSpace.l)
@@ -214,9 +285,82 @@ struct HealthView: View {
                         if !group.isEmpty {
                             HealthKindSection(kind: kind, items: group, skills: skills, model: model,
                                               openSkill: openSkill, openUpdates: openUpdates,
-                                              resolveVersions: { resolvingSkill = $0 })
+                                              resolveVersions: { resolvingSkill = $0 },
+                                              fixable: fixableItemIDs.union(copyItemIDs(in: report)),
+                                              fix: { item in
+                                                  if let skill = copySkill(for: item) {
+                                                      keepingOneCopy = skill
+                                                  } else {
+                                                      fixRequest = HealthFixRequest(items: [item])
+                                                  }
+                                              })
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /// Items whose button is Keep One Copy rather than a trial-run fix.
+    private func copyItemIDs(in report: HealthReport) -> Set<String> {
+        Set(report.items.filter { copySkill(for: $0) != nil }.map(\.id))
+    }
+
+    /// The skill whose copies an item is about, when Keep One Copy can sort it out: identical
+    /// copies in several folders, or different versions of one skill. Read from the plans worked
+    /// out for the current scan.
+    private func copySkill(for item: HealthItem) -> Skill? {
+        guard [.duplicatePackage, .conflictingVersions].contains(item.kind), item.skillIDs.count == 1,
+              copyPlans.skillIDs.contains(item.skillIDs[0]) else { return nil }
+        return model.skills.first { $0.id == item.skillIDs[0] }
+    }
+
+    /// Works out the Keep One Copy plans once for each scan, for the skills the report lists as
+    /// having several copies.
+    private func updateCopyPlans(for report: HealthReport, catalogVersion: Int) {
+        guard copyPlans.catalogVersion != catalogVersion else { return }
+        let listed = Set((report.items + report.dismissed)
+            .filter { [.duplicatePackage, .conflictingVersions].contains($0.kind) && $0.skillIDs.count == 1 }
+            .map { $0.skillIDs[0] })
+        let ids = model.skills.filter { listed.contains($0.id) && $0.keepOneCopyPlan() != nil }.map(\.id)
+        copyPlans = CopyPlans(catalogVersion: catalogVersion, skillIDs: Set(ids),
+                              identical: KeepOneCopyAllSheet.plans(for: model.skills))
+    }
+
+    /// Trial-runs fixes for the items that might have one, off the main thread. Packages that
+    /// haven't changed since their last trial reuse its result.
+    private static func fixableItems(in items: [HealthItem], catalog: Catalog, library: Library) async -> Set<String> {
+        let candidates = items.filter { $0.mayBeFixable(in: catalog.skills) }
+        guard !candidates.isEmpty else { return [] }
+        return await Task.detached(priority: .utility) {
+            Set(library.healthFixes(for: candidates, catalog: catalog).flatMap(\.improvedItemIDs))
+        }.value
+    }
+
+    /// Items the person marked as reviewed. They return on their own when the skill changes.
+    private func reviewedCard(_ report: HealthReport) -> some View {
+        let skills = Dictionary(model.skills.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return DetailGroup(title: "Reviewed (\(report.dismissed.count))", icon: "checkmark.seal") {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("You marked these as reviewed. Each comes back if its skill changes.")
+                    .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                ForEach(report.dismissed) { item in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        SeverityBadge(severity: item.severity)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title).font(AtlasFont.rowTitle)
+                            let names = item.skillIDs.compactMap { skills[$0]?.displayName }
+                            if !names.isEmpty {
+                                Text(names.prefix(3).joined(separator: ", ")).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                            }
+                        }
+                        Spacer(minLength: AtlasSpace.s)
+                        Button("Show Again") { model.setHealthItems([item], reviewed: false) }
+                            .buttonStyle(AtlasButtonStyle())
+                            .fixedSize()
+                    }
+                    .padding(.vertical, 6)
+                    if item.id != report.dismissed.last?.id { AtlasDivider() }
                 }
             }
         }
@@ -248,15 +392,29 @@ struct HealthView: View {
         guard !Task.isCancelled, let catalog = model.catalog else { return }
         running = true
         defer { if !Task.isCancelled { running = false } }
+        let fixKey = FixableKey(catalogVersion: model.catalogVersion, refreshes: refreshes)
         do {
-            let result = try await model.library.health(for: catalog, context: HealthContext(outdatedSkillIDs: model.outdatedSkillIDs))
+            let context = HealthContext(outdatedSkillIDs: model.outdatedSkillIDs, reviewedKeys: model.reviewedHealthKeys)
+            let result = try await model.library.health(for: catalog, context: context)
             try Task.checkCancellation()
             report = result
             checkedAt = .now
             error = nil
+            updateCopyPlans(for: result, catalogVersion: fixKey.catalogVersion)
+            guard fixableFor != fixKey else { return }
+            let fixable = await Self.fixableItems(in: result.items + result.dismissed, catalog: catalog, library: model.library)
+            // The trials don't stop when this check is cancelled, so a newer check may already have
+            // replaced the report; its own trials set the buttons.
+            guard !Task.isCancelled, model.catalogVersion == fixKey.catalogVersion else { return }
+            fixableItemIDs = fixable
+            fixableFor = fixKey
         } catch is CancellationError {
         } catch {
-            if !Task.isCancelled { self.error = error.localizedDescription }
+            if !Task.isCancelled {
+                self.error = error.localizedDescription
+                fixableItemIDs = []
+                fixableFor = nil
+            }
         }
     }
 }
@@ -270,6 +428,8 @@ private struct HealthKindSection: View {
     let openSkill: (String, InspectorTab?, String?) -> Void
     let openUpdates: () -> Void
     let resolveVersions: (Skill) -> Void
+    let fixable: Set<String>
+    let fix: (HealthItem) -> Void
     @State private var showingAll = false
     private static let limit = 12
 
@@ -285,7 +445,10 @@ private struct HealthKindSection: View {
             .padding(.top, AtlasSpace.xs)
             ForEach(showingAll ? items : Array(items.prefix(Self.limit))) { item in
                 HealthItemRow(item: item, skills: item.skillIDs.compactMap { skills[$0] }, model: model,
-                              openSkill: openSkill, openUpdates: openUpdates, resolveVersions: resolveVersions)
+                              openSkill: openSkill, openUpdates: openUpdates, resolveVersions: resolveVersions,
+                              canFix: fixable.contains(item.id),
+                              // Scan problems belong to no skill, so they have no siblings.
+                              siblings: item.skillIDs.isEmpty ? [] : items.filter { $0.skillIDs == item.skillIDs }, fix: fix)
                 if item.id != items.last?.id { AtlasDivider() }
             }
             if items.count > Self.limit {
@@ -303,17 +466,24 @@ private struct HealthItemRow: View {
     let openSkill: (String, InspectorTab?, String?) -> Void
     let openUpdates: () -> Void
     let resolveVersions: (Skill) -> Void
+    let canFix: Bool
+    /// Items of the same kind for the same skill, such as one finding in each of six copies.
+    let siblings: [HealthItem]
+    let fix: (HealthItem) -> Void
     @State private var expanded: Bool
 
     init(item: HealthItem, skills: [Skill], model: LibraryModel,
          openSkill: @escaping (String, InspectorTab?, String?) -> Void, openUpdates: @escaping () -> Void,
-         resolveVersions: @escaping (Skill) -> Void) {
+         resolveVersions: @escaping (Skill) -> Void, canFix: Bool, siblings: [HealthItem], fix: @escaping (HealthItem) -> Void) {
         self.item = item
         self.skills = skills
         self.model = model
         self.openSkill = openSkill
         self.openUpdates = openUpdates
         self.resolveVersions = resolveVersions
+        self.canFix = canFix
+        self.siblings = siblings
+        self.fix = fix
         _expanded = State(initialValue: item.severity == .critical)
     }
 
@@ -336,16 +506,17 @@ private struct HealthItemRow: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if let action = recommendedAction {
+                if canFix {
+                    Button([.duplicatePackage, .conflictingVersions].contains(item.kind) ? "Keep One Copy…" : "Fix…") { fix(item) }
+                        .buttonStyle(AtlasButtonStyle(prominent: true))
+                        .fixedSize()
+                        .help("Preview the changes Atlas can make to fix this")
+                } else if let action = recommendedAction {
                     Button(action.title, action: action.perform)
                         .buttonStyle(AtlasButtonStyle())
                         .fixedSize()
-                    if let folder { RevealButton(url: folder) }
-                } else if let folder {
-                    Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
-                        .buttonStyle(AtlasButtonStyle())
-                        .fixedSize()
                 }
+                moreActions
             }
             if hasDetails {
                 Group {
@@ -380,6 +551,33 @@ private struct HealthItemRow: View {
                 }
             }
         }
+    }
+
+    /// Everything else for this item: the usual next step when Fix took its place, Finder,
+    /// removing the copy, and marking the item as reviewed when the person has judged it.
+    private var moreActions: some View {
+        Menu {
+            if canFix, let action = recommendedAction { Button(action.title, action: action.perform) }
+            if let folder {
+                Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+            }
+            if let skill = skills.first, let location = affectedLocation, location.canRemove,
+               [.securityFindings, .invalidManifest, .missingMetadata, .unsupportedConfiguration, .cacheOnly].contains(item.kind) {
+                Button("Move Copy to Trash…") { model.reviewRemoval(of: skill, location: location) }
+            }
+            Divider()
+            Button("Mark as Reviewed") { model.setHealthItems([item], reviewed: true) }
+            if siblings.count > 1 {
+                Button("Mark All \(siblings.count) for This Skill as Reviewed") { model.setHealthItems(siblings, reviewed: true) }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("More actions")
+        .accessibilityLabel("More actions for \(item.title)")
     }
 
     private var reviewsCopies: Bool {

@@ -23,7 +23,9 @@ such as transcripts.
   profiles (`/users/{name}`) when **Show Author Profiles From GitHub** is on.
 - Preferences (`com.augustoffice.SkillsAtlas`): the open project, recently viewed skills, iCloud sync
   and update settings.
-- Skill folders when you save edits, install, update, restore, remove or sync a copy. Removed copies go to the Trash.
+- Skill folders when you save edits, install, update, restore, remove, sync or fix a copy. Removed copies go to the Trash.
+  Before Health fixes a skill, Atlas copies it to `Backups/Fixes` in its Application Support folder
+  (owner-only, the last 30 kept). The list of items you marked as reviewed is kept in preferences.
 - An agent's MCP settings file, only when you choose **Connect** or **Disconnect** in Settings → MCP. Atlas
   changes one `skills-atlas` entry and keeps a backup in `Backups/MCP` in its Application Support folder.
   See [MCP](MCP.md). The server itself reads only and makes no network requests.

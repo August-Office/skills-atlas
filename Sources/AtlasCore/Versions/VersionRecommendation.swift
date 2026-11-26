@@ -2,7 +2,7 @@ import Foundation
 
 public struct SkillVersionRecommendation: Sendable {
     public enum Reason: Sendable {
-        case localEdits, agentCoverage, recentChanges, comparableCopy
+        case localEdits, newerVersion, agentCoverage, recentChanges, comparableCopy
     }
 
     public let version: SkillVersionGroup
@@ -20,10 +20,16 @@ extension Skill {
             (group: group, reach: Set(group.locations.filter(\.isVisibleToAgents).flatMap(\.agents)).count)
         }
         guard let greatestReach = choices.map(\.reach).max(),
-              let winner = choices.first(where: { $0.reach == greatestReach }) else { return nil }
+              var winner = choices.first(where: { $0.reach == greatestReach }) else { return nil }
         let tied = choices.filter { $0.reach == greatestReach }
+        // When every version declares a comparable version number, the highest one wins: the author
+        // published it to replace the others, however many agents still read an older one.
+        let newest = edited.isEmpty ? Self.highestDeclaredVersion(groups) : nil
+        if let newest, let choice = choices.first(where: { $0.group.id == newest.id }) { winner = choice }
         let reason: SkillVersionRecommendation.Reason = if !edited.isEmpty {
             .localEdits
+        } else if newest != nil {
+            .newerVersion
         } else if tied.count == 1, choices.count > 1 {
             .agentCoverage
         } else if let date = winner.group.modifiedAt, let runnerUp = tied.dropFirst().first,
@@ -49,6 +55,26 @@ extension Skill {
         }
         return SkillVersionRecommendation(version: winner.group, reason: reason, hasCompetingLocalEdits: edited.count > 1,
                                           removableCopies: removable)
+    }
+
+    /// The group with the highest `version`, when every group has a distinct one made of numbers
+    /// and dots (an optional leading `v` is fine). Nil otherwise.
+    static func highestDeclaredVersion(_ groups: [SkillVersionGroup]) -> SkillVersionGroup? {
+        guard groups.count > 1 else { return nil }
+        let parsed = groups.map { group -> (SkillVersionGroup, [Int])? in
+            guard var text = group.manifestVersion?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return nil }
+            if text.hasPrefix("v") || text.hasPrefix("V") { text.removeFirst() }
+            let parts = text.split(separator: ".", omittingEmptySubsequences: false).map { Int($0) }
+            guard !parts.isEmpty, parts.allSatisfy({ $0 != nil }) else { return nil }
+            return (group, parts.map { $0! })
+        }
+        guard parsed.allSatisfy({ $0 != nil }) else { return nil }
+        let versions = parsed.compactMap { $0 }
+        func padded(_ parts: [Int], _ count: Int) -> [Int] { parts + Array(repeating: 0, count: max(0, count - parts.count)) }
+        let width = versions.map(\.1.count).max() ?? 0
+        let sorted = versions.sorted { padded($0.1, width).lexicographicallyPrecedes(padded($1.1, width)) }
+        guard let top = sorted.last, let runnerUp = sorted.dropLast().last, padded(runnerUp.1, width) != padded(top.1, width) else { return nil }
+        return top.0
     }
 
     private func isRedundantRemovalCandidate(_ copy: SkillLocation) -> Bool {

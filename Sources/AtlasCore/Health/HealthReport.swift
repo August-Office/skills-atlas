@@ -5,9 +5,13 @@ import Foundation
 public struct HealthContext: Sendable {
     /// Skill IDs the updates subsystem knows have a newer version upstream.
     public var outdatedSkillIDs: Set<String>
+    /// `HealthItem.reviewKey` values the person marked as reviewed. A key changes when the content
+    /// behind its item does, so a skill that changes after review is checked again.
+    public var reviewedKeys: Set<String>
 
-    public init(outdatedSkillIDs: Set<String> = []) {
+    public init(outdatedSkillIDs: Set<String> = [], reviewedKeys: Set<String> = []) {
         self.outdatedSkillIDs = outdatedSkillIDs
+        self.reviewedKeys = reviewedKeys
     }
 }
 
@@ -44,6 +48,36 @@ public struct HealthItem: Identifiable, Sendable {
     public let paths: [String]
     /// File-level detail, when the item comes from package checks.
     public let findings: [Finding]
+    /// What "Mark as Reviewed" remembers: the ID plus a digest of the content the item is about,
+    /// such as its findings or the fingerprints of the copies involved. `id` stays stable so the
+    /// rest of the app can track an item; this changes whenever there is something new to review.
+    public let reviewKey: String
+
+    init(id: String, kind: HealthItemKind, severity: FindingSeverity, title: String, explanation: String, suggestion: String,
+         skillIDs: [String], paths: [String], findings: [Finding], reviewing content: [String]) {
+        self.id = id
+        self.kind = kind
+        self.severity = severity
+        self.title = title
+        self.explanation = explanation
+        self.suggestion = suggestion
+        self.skillIDs = skillIDs
+        self.paths = paths
+        self.findings = findings
+        let digest = SHA256.hash(data: Data(content.sorted().joined(separator: "\n").utf8)).hex.prefix(16)
+        reviewKey = id + "|" + digest
+    }
+
+    /// One line per finding, covering everything the person saw when they reviewed it.
+    static func content(of findings: [Finding]) -> [String] {
+        findings.map { [$0.rule.rawValue, "\($0.severity)", $0.file ?? "", $0.line.map(String.init) ?? "", $0.evidence ?? ""].joined(separator: "|") }
+    }
+}
+
+extension SkillLocation {
+    /// The copy's content for a review key. A package too large to fingerprint falls back to its
+    /// SKILL.md, so edits to the instructions still bring a reviewed item back.
+    var reviewContent: String { folder.path + "|" + (fingerprint ?? "manifest:" + manifest.digest.hex) }
 }
 
 public struct HealthReport: Sendable {
@@ -55,6 +89,8 @@ public struct HealthReport: Sendable {
     /// Distinct packages the report covers, and how many came from the cache.
     public let packageCount: Int
     public let cachedPackageCount: Int
+    /// Items the person marked as reviewed, left out of `items` and the counts.
+    public var dismissed: [HealthItem] = []
 
     public func items(of kind: HealthItemKind) -> [HealthItem] { items.filter { $0.kind == kind } }
     public var countsBySeverity: [FindingSeverity: Int] { items.reduce(into: [:]) { $0[$1.severity, default: 0] += 1 } }
@@ -140,7 +176,10 @@ struct HealthAnalyzer: Sendable {
             $0.severity != $1.severity ? $0.severity > $1.severity
                 : $0.kind != $1.kind ? $0.kind.rawValue < $1.kind.rawValue : $0.id < $1.id
         }
-        return HealthReport(items: items, locationFindings: locationFindings, packageCount: jobs.count, cachedPackageCount: cached)
+        var report = HealthReport(items: items.filter { !context.reviewedKeys.contains($0.reviewKey) }, locationFindings: locationFindings,
+                                  packageCount: jobs.count, cachedPackageCount: cached)
+        report.dismissed = items.filter { context.reviewedKeys.contains($0.reviewKey) }
+        return report
     }
 
     // MARK: Package findings
@@ -165,7 +204,8 @@ struct HealthAnalyzer: Sendable {
                 let (title, explanation, suggestion) = Self.describe(kind, findings: findings)
                 items.append(HealthItem(id: "\(kind.rawValue)|\(skill.id)|\(packageID)", kind: kind, severity: severity,
                                         title: title, explanation: explanation, suggestion: suggestion,
-                                        skillIDs: [skill.id], paths: paths, findings: findings))
+                                        skillIDs: [skill.id], paths: paths, findings: findings,
+                                        reviewing: HealthItem.content(of: findings) + locations.map(\.reviewContent)))
             }
         }
         return items
@@ -227,6 +267,8 @@ struct HealthAnalyzer: Sendable {
     private func skillItems(for skill: Skill, context: HealthContext) -> [HealthItem] {
         var items: [HealthItem] = []
         let active = skill.activeLocations
+        // Any change to a copy, or a copy added or removed, brings a reviewed item back.
+        let copies = active.map(\.reviewContent)
         if skill.hasDifferentPackages, !skill.isCacheOnly {
             // Copies that differ matter most when one agent sees more than one of them.
             var seenBy: [Agent: Set<String>] = [:]
@@ -241,13 +283,14 @@ struct HealthAnalyzer: Sendable {
             items.append(HealthItem(id: "conflictingVersions|\(skill.id)", kind: .conflictingVersions,
                                     severity: confused.isEmpty ? .info : .warning, title: "Different versions of this skill",
                                     explanation: explanation, suggestion: "Compare the copies and choose the version each agent should use.",
-                                    skillIDs: [skill.id], paths: active.map(\.folder.path), findings: []))
+                                    skillIDs: [skill.id], paths: active.map(\.folder.path), findings: [], reviewing: copies))
         }
         if skill.isCacheOnly {
             items.append(HealthItem(id: "cacheOnly|\(skill.id)", kind: .cacheOnly, severity: .info, title: "Only in a plugin cache",
                                     explanation: "This skill is only in a plugin’s cache. Cached copies may be old, or belong to a plugin you no longer have, so agents may not use it.",
                                     suggestion: "Install the original plugin or install a copy for the agent you want to use it with.",
-                                    skillIDs: [skill.id], paths: skill.locations.map(\.folder.path), findings: []))
+                                    skillIDs: [skill.id], paths: skill.locations.map(\.folder.path), findings: [],
+                                    reviewing: skill.locations.map(\.reviewContent)))
         }
         let unattributed = skill.locations.filter(\.agents.isEmpty)
         if !unattributed.isEmpty {
@@ -255,7 +298,8 @@ struct HealthAnalyzer: Sendable {
                                     title: "No agent can find this skill",
                                     explanation: "This copy is nested deeper than agents search, so no agent will load it.",
                                     suggestion: "Move the folder directly into a skills folder.",
-                                    skillIDs: [skill.id], paths: unattributed.map(\.folder.path), findings: []))
+                                    skillIDs: [skill.id], paths: unattributed.map(\.folder.path), findings: [],
+                                    reviewing: unattributed.map(\.reviewContent)))
         }
         let reserved = skill.locations.filter { location in
             location.agents.contains(.claude) && [.personal, .project].contains(location.scope)
@@ -266,13 +310,14 @@ struct HealthAnalyzer: Sendable {
                                     title: "Name can’t be uploaded to Claude",
                                     explanation: "Claude doesn’t allow “anthropic” or “claude” in skill names. Claude apps and the API reject uploads with these names, but Claude Code can still load this copy.",
                                     suggestion: "If you plan to upload this skill to Claude, rename both the folder and the name in SKILL.md.",
-                                    skillIDs: [skill.id], paths: reserved.map(\.folder.path), findings: []))
+                                    skillIDs: [skill.id], paths: reserved.map(\.folder.path), findings: [],
+                                    reviewing: reserved.map(\.reviewContent)))
         }
         if context.outdatedSkillIDs.contains(skill.id) {
             items.append(HealthItem(id: "outdated|\(skill.id)", kind: .outdated, severity: .info, title: "Update available",
                                     explanation: "A newer version of this skill is available from where you got it.",
                                     suggestion: "Review the changes and update.", skillIDs: [skill.id],
-                                    paths: active.map(\.folder.path), findings: []))
+                                    paths: active.map(\.folder.path), findings: [], reviewing: ["outdated"] + copies))
         }
         return items
     }
@@ -292,7 +337,8 @@ struct HealthAnalyzer: Sendable {
                               title: "Same skill saved in \(folders.count) folders",
                               explanation: "Each agent keeps its own copy in \(folders.count) folders. Editing one copy won’t change the others.",
                               suggestion: "Keep one copy and link the rest to it. If each agent needs its own, you can leave them.",
-                              skillIDs: skillIDs, paths: copies.map(\.location.folder.path).sorted(), findings: [])
+                              skillIDs: skillIDs, paths: copies.map(\.location.folder.path).sorted(), findings: [],
+                              reviewing: copies.map(\.location.reviewContent))
         }
     }
 
@@ -304,7 +350,8 @@ struct HealthAnalyzer: Sendable {
                               title: "\(skills.count) skills share the name “\(skills[0].manifest.name)”",
                               explanation: "These skills come from different sources but have the same name. An agent that reads more than one may use either, and you can’t tell which from the name.",
                               suggestion: "Compare the sources. Keep the skill you use, or give the skills distinct names if you need both.",
-                              skillIDs: skills.map(\.id).sorted(), paths: skills.flatMap { $0.locations.map(\.folder.path) }, findings: [])
+                              skillIDs: skills.map(\.id).sorted(), paths: skills.flatMap { $0.locations.map(\.folder.path) }, findings: [],
+                              reviewing: skills.flatMap { $0.locations.map(\.reviewContent) })
         }
     }
 
@@ -325,7 +372,8 @@ struct HealthAnalyzer: Sendable {
         }
         return HealthItem(id: "scan|\(issue.id)", kind: kind, severity: .warning, title: issue.title, explanation: issue.message,
                           suggestion: suggestion,
-                          skillIDs: [], paths: issue.path.map { [$0] } ?? [], findings: [])
+                          skillIDs: [], paths: issue.path.map { [$0] } ?? [], findings: [],
+                          reviewing: [issue.id, issue.message])
     }
 }
 

@@ -102,6 +102,12 @@ struct LibraryView: View {
                 model.revealSkillID = nil
             }
         }
+        .onChange(of: model.revealFilter, initial: true) { _, value in
+            if let value {
+                filter = value
+                model.revealFilter = nil
+            }
+        }
         .sheet(isPresented: $model.reviewingPluginCache) { PluginCacheReviewSheet(model: model) }
         .sheet(item: $model.importing) { ImportSheet(request: $0, model: model) }
         .sheet(item: $model.removing) { RemoveSkillSheet(request: $0, model: model) }

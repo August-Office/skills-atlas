@@ -235,6 +235,7 @@ struct VersionResolver: View {
     private func reasonText(_ reason: SkillVersionRecommendation.Reason) -> String {
         switch reason {
         case .localEdits: "This version contains local edits worth preserving."
+        case .newerVersion: "It has the highest version number, so it’s the newest release of this skill."
         case .agentCoverage: "More agents can find this version than any other."
         case .recentChanges: "Its SKILL.md was edited most recently among versions available to the same number of agents."
         case .comparableCopy: "Start with this version when comparing copies."
