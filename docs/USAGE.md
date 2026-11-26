@@ -55,6 +55,12 @@ Atlas edits only copies you own: personal and project folders that aren't links,
 
 Some findings need a judgement call, such as a script that downloads and runs code. For those, the **⋯** menu offers **Move Copy to Trash…** and **Mark as Reviewed**. Reviewed items move to the **Reviewed** section and stop counting toward the Health badge and the menu bar dot. A reviewed item comes back on its own if the skill changes, or choose **Show Again**.
 
+When a skill copy appears while Atlas is watching your folders and Health finds a critical security issue on it, Atlas can post a notification. Click it to open that skill on the **Security** tab. The first time Atlas needs to alert you, macOS asks for permission. Turn the feature off in **Settings → General → Notify About Risky New Skills**. Atlas does not notify you for the whole library on first launch, for copies Atlas just installed, or for the same copy again until its content changes.
+
+**Library Tools → Recent Changes** lists what Atlas changed: Health fixes, **Keep One Copy**, moves to Trash and installs. **Undo** on a row reverses the change after you relaunch Atlas, but only if nothing else changed the folders in the meantime.
+
+After you scan local agent history, **Home** and **Activity** may suggest personal skills you haven't used in 90 days, with an honest note about which history Atlas read. **Review…** opens a sheet to move selected skills to the Trash. Built-in, plugin, project and recently installed skills aren't suggested.
+
 ## Keep one copy of a skill
 
 Installing a skill for several agents often leaves a copy in each agent's folder. Edit one and the others don't change; update one and the others fall behind, which Health reports as **Different versions of this skill**.

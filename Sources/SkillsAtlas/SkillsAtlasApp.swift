@@ -22,6 +22,7 @@ struct SkillsAtlasApp: App {
         _library = State(initialValue: library)
         // The Quick Find shortcut works from any app, so it's registered at launch, not with a window.
         QuickFind.shared.register(model: library)
+        RiskySkillNotifications.configure()
     }
 
     var body: some Scene {
@@ -242,6 +243,11 @@ final class LibraryModel {
     }
     /// `activity` matched to the current skills. Kept here so views don't re-match on every render.
     private(set) var activitySummary: ActivitySummary?
+    /// Personal skills unused for 90+ days, when activity history spans at least 30 days.
+    private(set) var unusedSkillsSummary: UnusedSkillsSummary?
+    private(set) var changeLog = ChangeLog()
+    /// Install paths to skip on the next risky-new-skill pass (Atlas just installed them).
+    private var suppressRiskyLocationIDs: Set<String> = []
     /// The last scan, for whole-library analysis such as Health.
     private(set) var catalog: Catalog? { didSet { catalogVersion &+= 1 } }
     private(set) var catalogVersion = 0
@@ -270,6 +276,7 @@ final class LibraryModel {
             guard let report = try? await AtlasPerf.measure("health pass", { try await library.health(for: catalog, context: context) }),
                   !Task.isCancelled else { return }
             self?.healthReport = report
+            await self?.handleRiskyNewSkills(report: report)
         }
     }
     private(set) var activityWorking = false
@@ -348,6 +355,7 @@ final class LibraryModel {
             if let problem = await library.loadAgentSettings() { notification = problem.localizedDescription }
             await loadProjects()
             await loadSavedActivity()
+            await refreshChangeLog()
             settingsLoaded = true
             AtlasPerf.mark("reload: settings, projects, saved activity \(ContinuousClock.now - settingsStart)")
         }
@@ -639,6 +647,73 @@ final class LibraryModel {
 
     private func updateActivitySummary() {
         activitySummary = activity?.summary(for: skills)
+        if let activity, let summary = activitySummary {
+            unusedSkillsSummary = UnusedSkillSuggestions.summarize(skills: skills, summary: summary, scannedAt: activity.generatedAt)
+        } else {
+            unusedSkillsSummary = nil
+        }
+    }
+
+    func refreshChangeLog() async {
+        changeLog = (try? await library.loadChangeLog()) ?? ChangeLog()
+    }
+
+    func noteAtlasInstall(locationID: String) {
+        suppressRiskyLocationIDs.insert(locationID)
+    }
+
+    func recordHealthFixes(_ outcome: HealthFixOutcome, skills: [Skill]) async {
+        guard !outcome.applied.isEmpty else { return }
+        for applied in outcome.applied {
+            let skillID = skills.first { $0.locations.contains { $0.folder.path == applied.fix.folder.path } }?.id
+                ?? applied.fix.skillName
+            let record = ChangeRecord(
+                kind: .healthFix, skillID: skillID, skillName: applied.fix.skillName,
+                payload: .healthFix(HealthFixRecord(applied: applied))
+            )
+            try? await library.recordChange(record)
+        }
+        await refreshChangeLog()
+    }
+
+    func recordKeepOneCopy(skillID: String, skillName: String, result: KeepOneCopyResult) async {
+        guard result.isReversible else { return }
+        let payload = KeepOneCopyRecord(skillID: skillID, skillName: skillName, result: result)
+        let record = ChangeRecord(kind: .keepOneCopy, skillID: skillID, skillName: skillName, payload: .keepOneCopy(payload))
+        try? await library.recordChange(record)
+        await refreshChangeLog()
+    }
+
+    func recordInstall(folder: URL, skillName: String, fingerprint: String, skillID: String) async {
+        let payload = InstallRecord(folder: folder, skillName: skillName, fingerprint: fingerprint)
+        let record = ChangeRecord(kind: .install, skillID: skillID, skillName: skillName, payload: .install(payload))
+        try? await library.recordChange(record)
+        await refreshChangeLog()
+    }
+
+    private func handleRiskyNewSkills(report: HealthReport) async {
+        guard RiskySkillNotifications.isEnabled, let catalog else { return }
+        let current = RiskyNewSkillDetector.knownCopies(from: catalog.skills)
+        let known = (try? await library.loadKnownCopies()) ?? []
+        if known.isEmpty {
+            try? await library.saveKnownCopies(current)
+            suppressRiskyLocationIDs = []
+            return
+        }
+        let candidates = RiskyNewSkillDetector.candidates(
+            known: known,
+            skills: catalog.skills,
+            locationFindings: report.locationFindings,
+            atlasInstalledLocationIDs: suppressRiskyLocationIDs
+        )
+        suppressRiskyLocationIDs = []
+        try? await library.saveKnownCopies(current)
+        var notified = (try? await library.loadRiskyNotified()) ?? []
+        let fresh = candidates.filter { !notified.contains($0.id) }
+        guard !fresh.isEmpty else { return }
+        notified.formUnion(fresh.map(\.id))
+        try? await library.saveRiskyNotified(notified)
+        await RiskySkillNotifications.post(fresh)
     }
 
     func clearActivity() async {
@@ -683,11 +758,28 @@ final class LibraryModel {
     }
 
     func remove(_ locations: [SkillLocation]) async -> [SkillRemovalFailure] {
-        let failures = await library.moveToTrash(locations)
+        let ordered = locations.filter { $0.removalKind == .link } + locations.filter { $0.removalKind != .link }
+        var failures: [SkillRemovalFailure] = []
+        for location in ordered {
+            let skill = skills.first { $0.locations.contains { $0.id == location.id } }
+            do {
+                let (_, record) = try await library.recordedMoveToTrash(location)
+                if let skill {
+                    let change = ChangeRecord(
+                        kind: .removal, skillID: skill.id, skillName: skill.displayName,
+                        payload: .removal(record)
+                    )
+                    try? await library.recordChange(change)
+                }
+            } catch {
+                failures.append(SkillRemovalFailure(location: location, message: error.localizedDescription))
+            }
+        }
         let count = locations.count - failures.count
         if count > 0 {
             await refresh()
             removalSummary = "\(count) \(count == 1 ? "copy" : "copies") moved to Trash"
+            await refreshChangeLog()
         }
         return failures
     }

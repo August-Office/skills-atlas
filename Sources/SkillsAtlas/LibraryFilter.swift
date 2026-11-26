@@ -4,9 +4,9 @@ import Foundation
 /// What the sidebar shows: a page such as Home, or a filtered list of skills.
 /// Home includes Discover; Recently Added is a switch inside All Skills.
 enum LibraryFilter: Hashable {
-    case home, activity, updates, health, all, favourites, variants, cache, agent(Agent), project(UUID)
+    case home, activity, recentChanges, updates, health, all, favourites, variants, cache, agent(Agent), project(UUID)
 
-    var showsSkills: Bool { ![.home, .activity, .updates, .health].contains(self) }
+    var showsSkills: Bool { ![.home, .activity, .recentChanges, .updates, .health].contains(self) }
 
     var isAgent: Bool {
         if case .agent = self { true } else { false }
@@ -16,6 +16,7 @@ enum LibraryFilter: Hashable {
         switch self {
         case .home: "Home"
         case .activity: "Activity"
+        case .recentChanges: "Recent Changes"
         case .updates: "Updates"
         case .health: "Health"
         case .all: "All Skills"
@@ -31,6 +32,7 @@ enum LibraryFilter: Hashable {
         switch self {
         case .home: "house"
         case .activity: "chart.bar"
+        case .recentChanges: "clock.arrow.circlepath"
         case .updates: "arrow.down.circle"
         case .health: "stethoscope"
         case .all: "square.grid.2x2"
@@ -44,7 +46,7 @@ enum LibraryFilter: Hashable {
 
     func contains(_ skill: Skill, favourites: Set<String> = []) -> Bool {
         switch self {
-        case .home, .activity, .updates, .health: false
+        case .home, .activity, .recentChanges, .updates, .health: false
         case .all: !skill.isCacheOnly
         case .favourites: favourites.contains(skill.id)
         case .variants: skill.hasDifferentPackages && !skill.isCacheOnly

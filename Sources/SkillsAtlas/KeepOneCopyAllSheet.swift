@@ -144,7 +144,11 @@ struct KeepOneCopyAllSheet: View {
         working = true
         var done: [KeepOneCopyResult] = []
         for plan in plans where selected.contains(plan.id) {
-            done.append(await model.library.keepOneCopy(plan))
+            let outcome = await model.library.keepOneCopy(plan)
+            done.append(outcome)
+            if outcome.isReversible, outcome.failures.isEmpty {
+                await model.recordKeepOneCopy(skillID: plan.skillID, skillName: plan.skillName, result: outcome)
+            }
         }
         results = done
         working = false

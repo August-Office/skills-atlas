@@ -46,6 +46,11 @@ struct LibraryView: View {
         .font(AtlasFont.body)
         .toolbar { libraryToolbar }
         .task { await model.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: RiskySkillNotifications.openSkillNotification)) { note in
+            guard let skillID = note.userInfo?["skillID"] as? String else { return }
+            let locationID = note.userInfo?["locationID"] as? String
+            openLibrary(skillID: skillID, tab: .security, locationID: locationID)
+        }
         .task(id: model.hasLoaded) {
             // Daily skill update check, when the person turned it on. Looks once an hour; checks once a day.
             guard model.hasLoaded else { return }
@@ -182,7 +187,10 @@ struct LibraryView: View {
                           },
                           openICloud: { showICloud = true })
         case .activity:
-            ActivityView(model: model, openSkill: { openLibrary(skillID: $0) })
+            ActivityView(model: model, openSkill: { openLibrary(skillID: $0) },
+                         unusedSummary: model.unusedSkillsSummary)
+        case .recentChanges:
+            RecentChangesView(model: model)
         case .updates:
             UpdatesView(model: model, openSkill: { openLibrary(skillID: $0) })
         case .health:
@@ -555,7 +563,7 @@ struct LibraryView: View {
     private var emptyLibraryTitle: String {
         switch currentFilter {
         case .all where recentOnly: "Nothing New"
-        case .home, .activity, .updates, .health, .all: "No Skills Yet"
+        case .home, .activity, .recentChanges, .updates, .health, .all: "No Skills Yet"
         case .favourites: "No Favourites"
         case .variants: "No Different Versions"
         case .cache: "No Cached Skills"

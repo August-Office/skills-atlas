@@ -363,10 +363,26 @@ struct ImportSheet: View {
             error = failures.count == 1 ? failures.values.first : "Atlas couldn’t install this skill. See the folders above."
             return
         }
+        if let firstTarget, failures.isEmpty {
+            let fileID = URL(fileURLWithPath: firstTarget).appending(path: "SKILL.md").path
+            model.noteAtlasInstall(locationID: fileID)
+        }
         await model.reload()
-        model.installedSkillID = model.skills.first { skill in
+        let installedSkill = model.skills.first { skill in
             skill.locations.contains { $0.folder.standardizedFileURL.path == firstTarget }
-        }?.id ?? firstName
+        }
+        model.installedSkillID = installedSkill?.id ?? firstName
+        if let firstTarget, failures.isEmpty, let installedSkill,
+           let fingerprint = request.fingerprint ?? installedSkill.locations.first(where: {
+               $0.folder.standardizedFileURL.path == firstTarget
+           })?.fingerprint {
+            await model.recordInstall(
+                folder: URL(fileURLWithPath: firstTarget),
+                skillName: firstName ?? installedSkill.displayName,
+                fingerprint: fingerprint,
+                skillID: installedSkill.id
+            )
+        }
         // Keep the sheet open when some folders failed, so the reasons stay visible.
         if failures.isEmpty { dismiss() }
     }

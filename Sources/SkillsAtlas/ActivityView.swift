@@ -6,7 +6,9 @@ import SwiftUI
 struct ActivityView: View {
     let model: LibraryModel
     let openSkill: (String) -> Void
+    var unusedSummary: UnusedSkillsSummary?
     @State private var dimension = DimensionChoice.agent
+    @State private var reviewUnused = false
     @State private var showInferred = false
     /// DEBUG snapshots only: a day to show as hovered, since a capture can't move the pointer.
     @MainActor static var snapshotHoveredDay: Date?
@@ -30,6 +32,9 @@ struct ActivityView: View {
             VStack(alignment: .leading, spacing: AtlasSpace.xl) {
                 header
                 if let summary {
+                    if let unused = unusedSummary {
+                        unusedSkillsCard(unused)
+                    }
                     totals(summary)
                     UsageChart(days: Array(summary.daily().suffix(60)), summary: summary, showInferred: $showInferred)
                     HStack(alignment: .top, spacing: 16) {
@@ -70,6 +75,25 @@ struct ActivityView: View {
         }
         .background(AtlasColor.canvas)
         .foregroundStyle(AtlasColor.ink)
+        .sheet(isPresented: $reviewUnused) {
+            if let unusedSummary {
+                UnusedSkillsReviewSheet(summary: unusedSummary, model: model)
+            }
+        }
+    }
+
+    private func unusedSkillsCard(_ unused: UnusedSkillsSummary) -> some View {
+        AtlasCard(fill: AtlasColor.inset) {
+            VStack(alignment: .leading, spacing: AtlasSpace.s) {
+                Text("\(unused.count) \(unused.count == 1 ? "skill hasn’t" : "skills haven’t") been used in 90 days")
+                    .font(AtlasFont.label)
+                Text(unused.explanation).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Review…") { reviewUnused = true }
+                    .buttonStyle(AtlasButtonStyle())
+            }
+            .padding(AtlasSpace.m)
+        }
     }
 
     private var header: some View {

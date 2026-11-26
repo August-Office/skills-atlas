@@ -53,6 +53,11 @@ public struct SkillRemovalFailure: Identifiable, Sendable {
     public var id: String { location.id }
     public let location: SkillLocation
     public let message: String
+
+    public init(location: SkillLocation, message: String) {
+        self.location = location
+        self.message = message
+    }
 }
 
 public actor Library {
@@ -546,13 +551,13 @@ public actor Library {
         var removedLocally: Bool?
     }
 
-    struct Seen: Codable, Equatable {
-        let identity: FileIdentity?
-        let firstSeen: Date
-        let installation: Installation?
+    public struct Seen: Codable, Equatable, Sendable {
+        public let identity: FileIdentity?
+        public let firstSeen: Date
+        public let installation: Installation?
     }
 
-    struct Installation: Codable, Equatable {
+    public struct Installation: Codable, Equatable, Sendable {
         let date: Date
         let source: String
         /// Package fingerprint at install time. Older receipts don't have one.

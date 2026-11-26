@@ -255,8 +255,12 @@ struct KeepOneCopySheet: View {
 
     private func apply(_ plan: KeepOneCopyPlan) async {
         working = true
-        result = await model.library.keepOneCopy(plan)
+        let outcome = await model.library.keepOneCopy(plan)
+        result = outcome
         working = false
+        if outcome.isReversible, outcome.failures.isEmpty {
+            await model.recordKeepOneCopy(skillID: plan.skillID, skillName: plan.skillName, result: outcome)
+        }
         await model.reload()
     }
 
