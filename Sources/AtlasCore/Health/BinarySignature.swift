@@ -64,16 +64,32 @@ enum BinarySignature {
         return hash.finalize().hex
     }
 
+    /// Only statuses that mean a signature exists and doesn't hold count as invalid. Files Security
+    /// can't treat as code at all (object files, debug symbols) aren't evidence of tampering.
+    static func classify(_ status: OSStatus) -> Result {
+        switch status {
+        case errSecCSUnsigned:
+            return .unsigned
+        case errSecCSSignatureFailed, errSecCSSignatureInvalid, errSecCSBadResource, errSecCSResourcesInvalid,
+             errSecCSResourceRulesInvalid, errSecCSBadMainExecutable, errSecCSSignatureNotVerifiable,
+             errSecCSInfoPlistFailed, errSecCSResourceDirectoryFailed, errSecCSResourcesNotSealed,
+             errSecCSResourcesNotFound, errSecCSSignatureUntrusted:
+            return .invalid
+        default:
+            return .unavailable
+        }
+    }
+
     private static func inspect(_ file: URL, allowNotarizationLookup: Bool) -> Result {
         var staticCode: SecStaticCode?
         let created = SecStaticCodeCreateWithPath(file as CFURL, [], &staticCode)
-        guard created == errSecSuccess, let staticCode else { return created == errSecCSUnsigned ? .unsigned : .invalid }
+        guard created == errSecSuccess, let staticCode else { return classify(created) }
 
         let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate).union(.noNetworkAccess)
         var error: Unmanaged<CFError>?
         let validity = SecStaticCodeCheckValidityWithErrors(staticCode, flags, nil, &error)
         error?.release()
-        guard validity == errSecSuccess else { return validity == errSecCSUnsigned ? .unsigned : .invalid }
+        guard validity == errSecSuccess else { return classify(validity) }
 
         var signingInformation: CFDictionary?
         let infoFlags = SecCSFlags(rawValue: kSecCSSigningInformation)

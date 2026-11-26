@@ -14,12 +14,20 @@ enum RiskySkillNotifications {
 
     @MainActor private static let delegate = Delegate()
 
+    /// UserNotifications throws on its first call in a process that isn't a packaged app, which
+    /// would crash `swift run` builds, screenshot runs and the performance harness at launch.
+    nonisolated static var isAvailable: Bool {
+        Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
+    }
+
     @MainActor
     static func configure() {
+        guard isAvailable else { return }
         UNUserNotificationCenter.current().delegate = delegate
     }
 
     static func requestPermissionIfNeeded() async -> Bool {
+        guard isAvailable else { return false }
         let center = UNUserNotificationCenter.current()
         let settings = await center.notificationSettings()
         switch settings.authorizationStatus {
@@ -37,7 +45,7 @@ enum RiskySkillNotifications {
         for candidate in candidates {
             let content = UNMutableNotificationContent()
             content.title = "New skill needs a look"
-            content.body = "“\(candidate.skillName)” downloads and runs code."
+            content.body = "“\(candidate.skillName)”: \(candidate.findingTitle.prefix(1).lowercased() + candidate.findingTitle.dropFirst())."
             content.userInfo = ["skillID": candidate.skillID, "locationID": candidate.locationID]
             let request = UNNotificationRequest(
                 identifier: "risky-\(candidate.id)",

@@ -49,6 +49,7 @@ private struct GeneralSettings: View {
     @AppStorage(ExternalEditor.key) private var editorPath = ""
     @AppStorage(AuthorProfiles.settingKey) private var showAuthorProfiles = true
     @AppStorage(MenuBarSetting.key) private var showsMenuBarExtra = true
+    @AppStorage(RiskySkillNotifications.enabledKey) private var notifyRiskySkills = true
     @AppStorage(InstallSetting.oneCopyKey) private var installOneCopy = true
     /// The Updates screen's token state, so this section and its sheet agree on whether one is saved.
     private let updates = UpdatesStore.shared
@@ -93,10 +94,7 @@ private struct GeneralSettings: View {
                     .foregroundStyle(AtlasColor.muted)
             }
             Section {
-                Toggle("Notify About Risky New Skills", isOn: Binding(
-                    get: { RiskySkillNotifications.isEnabled },
-                    set: { UserDefaults.standard.set($0, forKey: RiskySkillNotifications.enabledKey) }
-                ))
+                Toggle("Notify About Risky New Skills", isOn: $notifyRiskySkills)
             } footer: {
                 Text("When a new skill copy gets a critical security finding, Atlas can notify you once. Clicking the notification opens that skill’s Security tab.")
                     .foregroundStyle(AtlasColor.muted)

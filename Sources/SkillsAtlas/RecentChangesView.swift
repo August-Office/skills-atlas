@@ -10,14 +10,14 @@ struct RecentChangesView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: AtlasSpace.xl) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Recent Changes").atlasTitle().accessibilityAddTraits(.isHeader)
+                    Text("History").atlasTitle().accessibilityAddTraits(.isHeader)
                     Text("What Atlas changed on this Mac. Undo puts folders back when nothing else changed them.")
                         .font(AtlasFont.body).foregroundStyle(AtlasColor.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if model.changeLog.entries.isEmpty {
                     ContentUnavailableView {
-                        Label("No Recent Changes", systemImage: "clock.arrow.circlepath")
+                        Label("No Changes Yet", systemImage: "clock.arrow.circlepath")
                     } description: {
                         Text("Health fixes, installs, removals and Keep One Copy appear here.")
                     }

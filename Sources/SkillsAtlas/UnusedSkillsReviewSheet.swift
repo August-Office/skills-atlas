@@ -15,10 +15,17 @@ struct UnusedSkillsReviewSheet: View {
         _selected = State(initialValue: Set(summary.suggestions.map(\.id)))
     }
 
-  private var locations: [SkillLocation] {
+    /// The chosen copies plus the links that lead to them, so a skill installed once and linked
+    /// for several agents really leaves, instead of moving into one of its links.
+    private var locations: [SkillLocation] {
         model.skills.filter { selected.contains($0.id) }.flatMap { skill in
             let ids = summary.suggestions.first { $0.id == skill.id }?.locationIDs ?? []
-            return skill.locations.filter { ids.contains($0.id) && $0.canRemove }
+            let copies = skill.locations.filter { ids.contains($0.id) && $0.canRemove }
+            let folders = Set(copies.map { $0.resolvedFolder.standardizedFileURL.path })
+            let links = skill.locations.filter {
+                $0.linked && $0.scope == .personal && $0.canRemove && folders.contains($0.resolvedFolder.standardizedFileURL.path)
+            }
+            return copies + links
         }
     }
 

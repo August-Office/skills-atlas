@@ -100,11 +100,13 @@ extension Library {
             || (try? manager.destinationOfSymbolicLink(atPath: trashed.path)) != nil
         guard stillThere else { throw AtlasError("The copy is no longer in the Trash.") }
         try manager.moveItem(at: trashed, to: folder)
-        if let saved = record.history {
-            var history = try loadHistory()
-            history.locations[record.locationID] = saved
-            try saveHistory(history)
+        var history = try loadHistory()
+        if let saved = record.history { history.locations[record.locationID] = saved }
+        // Removing an iCloud-synced copy marked it removed here; putting it back resumes syncing it.
+        if let key = history.iCloud?.first(where: { $0.value.path == folder.path && $0.value.removedLocally == true })?.key {
+            history.iCloud?[key]?.removedLocally = nil
         }
+        try saveHistory(history)
     }
 
     func undoInstall(_ record: InstallRecord) throws {
@@ -116,8 +118,32 @@ extension Library {
         if let inventory = try? PackageScanner.inventory(of: folder), inventory.fingerprint != record.fingerprint {
             throw AtlasError("This skill changed on disk since Atlas installed it, so it can’t be undone.")
         }
-        try manager.trashItem(at: folder, resultingItemURL: nil)
+        // Check every other folder first, so undo never trashes the real copy and leaves links to it.
+        let target = folder.resolvingSymlinksInPath().standardizedFileURL.path
+        var links: [URL] = []
+        var copies: [URL] = []
+        for path in record.otherPaths ?? [] {
+            let other = URL(fileURLWithPath: path, isDirectory: false)
+            var info = stat()
+            guard lstat(other.path, &info) == 0 else { continue }
+            if (info.st_mode & S_IFMT) == S_IFLNK {
+                guard other.resolvingSymlinksInPath().standardizedFileURL.path == target else {
+                    throw AtlasError("\((path as NSString).abbreviatingWithTildeInPath) now points somewhere else, so Atlas left the install alone.")
+                }
+                links.append(other)
+            } else {
+                guard (try? PackageScanner.inventory(of: other))?.fingerprint == record.fingerprint else {
+                    throw AtlasError("\((path as NSString).abbreviatingWithTildeInPath) changed since Atlas installed it, so the install can’t be undone.")
+                }
+                copies.append(other)
+            }
+        }
         var history = try loadHistory()
+        for item in links + copies {
+            try manager.trashItem(at: item, resultingItemURL: nil)
+            history.locations.removeValue(forKey: item.appending(path: "SKILL.md").path)
+        }
+        try manager.trashItem(at: URL(fileURLWithPath: folder.path, isDirectory: false), resultingItemURL: nil)
         history.locations.removeValue(forKey: record.skillFilePath)
         try saveHistory(history)
     }

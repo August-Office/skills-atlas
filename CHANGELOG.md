@@ -23,7 +23,7 @@ First public release (0.1.0). When it ships, this section becomes `## [0.1.0] - 
 
 ### Added
 
-- **Recent Changes** (`Library Tools → Recent Changes`) keeps the last 100 changes Atlas makes in `changes.json`, with **Undo** for Health fixes, **Keep One Copy**, removals to Trash and installs after relaunch.
+- **History** (`Library Tools → History`) keeps the last 100 changes Atlas makes in `changes.json`, with **Undo** for Health fixes, **Keep One Copy**, removals to Trash and installs after relaunch.
 - **Notify About Risky New Skills** (Settings → General, on by default) posts a local notification when a new personal or project copy gets a critical security finding while Atlas is running; clicking it opens the skill on Security.
 - **Unused skill suggestions** on Home and Activity after you scan at least 30 days of agent history: personal skills with no observed use in 90 days, with **Review…** to move copies to Trash.
 - Health checks compiled macOS programs’ signatures, shows their signer and notarization status, and flags tampered signatures as critical.

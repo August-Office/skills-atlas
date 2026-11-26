@@ -206,7 +206,8 @@ struct TidyUpSheet: View {
         guard plan == nil else { return }
         guard let catalog = model.catalog else { plan = TidyUpPlan(fixes: [], copies: []); return }
         let library = model.library
-        let context = HealthContext(outdatedSkillIDs: model.outdatedSkillIDs, reviewedKeys: model.reviewedHealthKeys)
+        // The same context as Home and the menu bar, so trusted sources and reviews match their counts.
+        let context = model.healthContext
         do {
             let report = try await library.health(for: catalog, context: context)
             // Trial fixes copy and re-check packages, so planning runs off the main thread.

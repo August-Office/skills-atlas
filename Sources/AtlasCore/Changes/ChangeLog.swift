@@ -62,7 +62,9 @@ public struct HealthFixRecord: Codable, Sendable, Equatable {
         skillName = applied.fix.skillName
         folderPath = applied.fix.folder.path
         target = applied.fix.target
-        fingerprint = applied.fix.fingerprint
+        // The folder as the fix left it: undo refuses only if something changed it after that.
+        fingerprint = applied.fix.target == .package
+            ? (try? PackageScanner.inventory(of: applied.fix.folder))?.fingerprint : nil
         backupPath = applied.backup?.path
     }
 }
@@ -94,11 +96,14 @@ public struct InstallRecord: Codable, Sendable, Equatable {
     public let skillName: String
     public let fingerprint: String
     public let skillFilePath: String
+    /// The install's other folders: links to `folderPath` in a one-copy install, or separate copies.
+    public var otherPaths: [String]?
 
-    public init(folder: URL, skillName: String, fingerprint: String) {
+    public init(folder: URL, skillName: String, fingerprint: String, otherFolders: [URL] = []) {
         folderPath = folder.path
         self.skillName = skillName
         self.fingerprint = fingerprint
         skillFilePath = folder.appending(path: "SKILL.md").path
+        otherPaths = otherFolders.isEmpty ? nil : otherFolders.map(\.path)
     }
 }

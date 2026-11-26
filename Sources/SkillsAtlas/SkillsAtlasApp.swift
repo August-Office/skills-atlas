@@ -691,8 +691,8 @@ final class LibraryModel {
         changeLog = (try? await library.loadChangeLog()) ?? ChangeLog()
     }
 
-    func noteAtlasInstall(locationID: String) {
-        suppressRiskyLocationIDs.insert(locationID)
+    func noteAtlasInstall(locationIDs: [String]) {
+        suppressRiskyLocationIDs.formUnion(locationIDs)
     }
 
     func recordHealthFixes(_ outcome: HealthFixOutcome, skills: [Skill]) async {
@@ -717,8 +717,8 @@ final class LibraryModel {
         await refreshChangeLog()
     }
 
-    func recordInstall(folder: URL, skillName: String, fingerprint: String, skillID: String) async {
-        let payload = InstallRecord(folder: folder, skillName: skillName, fingerprint: fingerprint)
+    func recordInstall(folder: URL, skillName: String, fingerprint: String, skillID: String, otherFolders: [URL] = []) async {
+        let payload = InstallRecord(folder: folder, skillName: skillName, fingerprint: fingerprint, otherFolders: otherFolders)
         let record = ChangeRecord(kind: .install, skillID: skillID, skillName: skillName, payload: .install(payload))
         try? await library.recordChange(record)
         await refreshChangeLog()
@@ -728,9 +728,12 @@ final class LibraryModel {
         guard RiskySkillNotifications.isEnabled, let catalog else { return }
         let current = RiskyNewSkillDetector.knownCopies(from: catalog.skills)
         let known = (try? await library.loadKnownCopies()) ?? []
+        // Suppression ends only for copies this pass saw; a pass that started before an install
+        // keeps it for the next one.
+        let seen = Set(catalog.skills.flatMap(\.locations).map(\.id))
         if known.isEmpty {
             try? await library.saveKnownCopies(current)
-            suppressRiskyLocationIDs = []
+            suppressRiskyLocationIDs.subtract(seen)
             return
         }
         let candidates = RiskyNewSkillDetector.candidates(
@@ -739,7 +742,7 @@ final class LibraryModel {
             locationFindings: report.locationFindings,
             atlasInstalledLocationIDs: suppressRiskyLocationIDs
         )
-        suppressRiskyLocationIDs = []
+        suppressRiskyLocationIDs.subtract(seen)
         try? await library.saveKnownCopies(current)
         var notified = (try? await library.loadRiskyNotified()) ?? []
         let fresh = candidates.filter { !notified.contains($0.id) }
@@ -795,7 +798,7 @@ final class LibraryModel {
         let chosen = Set(locations.map(\.id))
         // A real copy that other agents read through links isn't trashed: it moves into one of the
         // links' places. That goes through the library's hand-off; everything else is recorded so
-        // Recent Changes can undo it.
+        // History can undo it.
         let handOffs = locations.filter { !$0.linksLeftBehind(removing: chosen, among: all).isEmpty }
         let handOffIDs = Set(handOffs.map(\.id))
         let trashed = locations.filter { !handOffIDs.contains($0.id) }
@@ -818,14 +821,22 @@ final class LibraryModel {
                 failures.append(SkillRemovalFailure(location: location, message: error.localizedDescription))
             }
         }
+        var handedOff = 0
         if !handOffs.isEmpty {
             // Links already in the Trash can't take the copy.
-            failures += await library.moveToTrash(handOffs, among: all.filter { !removedIDs.contains($0.id) })
+            let handOffFailures = await library.moveToTrash(handOffs, among: all.filter { !removedIDs.contains($0.id) })
+            handedOff = handOffs.count - handOffFailures.count
+            failures += handOffFailures
         }
         let count = locations.count - failures.count
         if count > 0 {
             await refresh()
-            removalSummary = "\(count) \(count == 1 ? "copy" : "copies") moved to Trash"
+            // A handed-off copy didn't go to the Trash: agents that link to it still read it.
+            let trashed = count - handedOff
+            var parts: [String] = []
+            if trashed > 0 { parts.append("\(trashed) \(trashed == 1 ? "copy" : "copies") moved to Trash") }
+            if handedOff > 0 { parts.append("\(handedOff) kept for agents that link to \(handedOff == 1 ? "it" : "them")") }
+            removalSummary = parts.joined(separator: " · ")
             await refreshChangeLog()
         }
         return failures

@@ -18,7 +18,7 @@ such as transcripts.
 ## What Atlas writes
 
 - `~/Library/Application Support/Skills Atlas`: install history (`catalog.json`, with each install's
-  date, source and fingerprint), a **Recent Changes** log (`changes.json`, the last 100 changes Atlas made and enough data to undo them), `known-copies.json` and `risky-notified.json` (which skill copies Atlas already knew about and which risky ones it notified you about), custom agents (`agents.json`), and `github-cache`: GitHub API replies
+  date, source and fingerprint), a **History** log (`changes.json`, the last 100 changes Atlas made and enough data to undo them), `known-copies.json` and `risky-notified.json` (which skill copies Atlas already knew about and which risky ones it notified you about), custom agents (`agents.json`), and `github-cache`: GitHub API replies
   with their ETags, so repeat requests can be answered with “not modified”. That includes author
   profiles (`/users/{name}`) when **Show Author Profiles From GitHub** is on.
 - Preferences (`com.augustoffice.SkillsAtlas`): the open project, recently viewed skills, iCloud sync

@@ -16,7 +16,7 @@ enum LibraryFilter: Hashable {
         switch self {
         case .home: "Home"
         case .activity: "Activity"
-        case .recentChanges: "Recent Changes"
+        case .recentChanges: "History"
         case .updates: "Updates"
         case .health: "Health"
         case .all: "All Skills"
