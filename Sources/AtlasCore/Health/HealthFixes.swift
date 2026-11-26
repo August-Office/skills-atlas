@@ -35,10 +35,9 @@ extension HealthItem {
     /// on a trial copy, decides what is really offered.
     public func mayBeFixable(in skills: [Skill]) -> Bool {
         if kind == .brokenLink { return !paths.isEmpty }
-        guard findings.contains(where: HealthFixPlanner.mayFix) else { return false }
-        return skills.contains { skill in
-            skill.locations.contains { paths.contains($0.folder.path) && $0.canBeFixedByAtlas }
-        }
+        let locations = skills.lazy.flatMap(\.locations).filter { paths.contains($0.folder.path) && $0.canBeFixedByAtlas }
+        if findings.contains(where: HealthFixPlanner.mayFix) { return !locations.isEmpty }
+        return locations.contains { !scriptPins(in: $0).isEmpty }
     }
 }
 
@@ -75,6 +74,10 @@ extension Library {
     /// Plans fixes for `items`. Each package fix is first applied to a throwaway copy and checked
     /// again; only changes that clear a finding without adding a new warning are offered.
     nonisolated public func healthFixes(for items: [HealthItem], catalog: Catalog) -> [HealthFix] {
+        healthFixes(for: items, catalog: catalog, downloadedPins: [:])
+    }
+
+    nonisolated func healthFixes(for items: [HealthItem], catalog: Catalog, downloadedPins: [HealthScriptPin: String]) -> [HealthFix] {
         var fixes: [HealthFix] = []
         var wanted: [String: (location: SkillLocation, name: String, findings: Set<String>)] = [:]
         let skills = Dictionary(catalog.skills.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -93,16 +96,20 @@ extension Library {
                 continue
             }
             let ids = Set(item.findings.filter(HealthFixPlanner.mayFix).map(\.id))
-            guard !ids.isEmpty else { continue }
+            let pins = downloadedPins.keys.filter { $0.itemID == item.id }
+            guard !ids.isEmpty || !pins.isEmpty else { continue }
             for skill in item.skillIDs.compactMap({ skills[$0] }) {
                 for location in skill.locations where item.paths.contains(location.folder.path) && location.canBeFixedByAtlas {
-                    wanted[location.folder.path, default: (location, skill.displayName, [])].findings.formUnion(ids)
+                    let targets = ids.union(pins.filter { $0.folder == location.folder }.map(\.findingID))
+                    guard !targets.isEmpty else { continue }
+                    wanted[location.folder.path, default: (location, skill.displayName, [])].findings.formUnion(targets)
                 }
             }
         }
         for (_, entry) in wanted.sorted(by: { $0.key < $1.key }) {
+            let pins = downloadedPins.filter { $0.key.folder == entry.location.folder }
             guard var fix = Self.planPackageFix(folder: entry.location.folder, skillName: entry.name, findingIDs: entry.findings,
-                                                cache: healthFixCache) else { continue }
+                                                cache: pins.isEmpty ? healthFixCache : nil, pins: pins) else { continue }
             let touched = items.filter { item in
                 item.kind != .brokenLink && item.paths.contains(entry.location.folder.path)
                     && item.findings.contains { fix.resolvedFindingIDs.contains($0.id) }
@@ -117,44 +124,60 @@ extension Library {
     /// Plans and trial-runs the fix for one package folder. With a cache, a package whose files
     /// haven't changed since its last trial isn't copied and checked again.
     nonisolated static func planPackageFix(folder: URL, skillName: String, findingIDs: Set<String>,
-                                           cache: HealthFixCache? = nil) -> HealthFix? {
+                                           cache: HealthFixCache? = nil, pins: [HealthScriptPin: String] = [:]) -> HealthFix? {
         guard let inventory = try? PackageScanner.inventory(of: folder), let fingerprint = inventory.fingerprint,
               inventory.totalBytes <= maxFixablePackageBytes else { return nil }
         let cacheKey = HealthFixCache.key(fingerprint: fingerprint, skillName: skillName, findingIDs: findingIDs)
         if let cached = cache?.value(for: folder, key: cacheKey) { return cached.fix }
-        let fix = planUncached(folder: folder, inventory: inventory, fingerprint: fingerprint, skillName: skillName, findingIDs: findingIDs)
+        let currentPins = pins.filter { $0.key.fingerprint == fingerprint }
+        let fix = planUncached(folder: folder, inventory: inventory, fingerprint: fingerprint, skillName: skillName,
+                               findingIDs: findingIDs, pins: currentPins)
         cache?.store(fix, for: folder, key: cacheKey)
         return fix
     }
 
     private nonisolated static func planUncached(folder: URL, inventory: PackageInventory, fingerprint: String,
-                                                 skillName: String, findingIDs: Set<String>) -> HealthFix? {
+                                                 skillName: String, findingIDs: Set<String>,
+                                                 pins: [HealthScriptPin: String]) -> HealthFix? {
         let before = PackageAnalysis.analyze(folder: folder, inventory: inventory)
         var targeted = before.findings.filter { findingIDs.contains($0.id) }
 
         // Compare what the checks say before and after, by kind of finding rather than by line,
         // since removing a comment moves every line below it.
         func signature(_ finding: Finding) -> String {
-            let detail = [.unrestrictedShell, .interpreterShell, .hiddenComment].contains(finding.rule) ? finding.evidence ?? "" : finding.title
+            let keysByEvidence: Set<FindingRule> = [.unrestrictedShell, .interpreterShell, .hiddenComment, .remotePipeToShell]
+            let detail = keysByEvidence.contains(finding.rule) ? finding.evidence ?? "" : finding.title
             return "\(finding.rule.rawValue)|\(finding.file ?? "")|\(detail)"
         }
         let beforeCounts = Dictionary(grouping: before.findings, by: signature).mapValues(\.count)
 
         // A change that doesn't clear the finding it was planned for is dropped, and the rest are
         // planned again, so the list of changes only describes what the fix really does.
-        var tried: (plan: HealthFixPlanner.Plan, resolved: Set<String>)?
+        var tried: (plan: HealthFixPlanner.Plan, resolved: Set<String>, pinFindings: [Finding])?
+        let occupied = Set(inventory.entries.map { $0.path.lowercased() })
         for _ in 0..<3 {
             guard !targeted.isEmpty else { return nil }
-            let plan = HealthFixPlanner.plan(root: folder, folderName: folder.lastPathComponent, findings: targeted)
+            let plan = HealthFixPlanner.plan(root: folder, folderName: folder.lastPathComponent, findings: targeted,
+                                             pins: pins, occupiedPaths: occupied)
             guard !plan.operations.isEmpty else { return nil }
             var resolved: Set<String>
+            let pinFindings: [Finding]
             if let tried, tried.plan.operations == plan.operations {
                 // Leaving out findings that had no change of their own plans the same edits.
                 resolved = tried.resolved
+                pinFindings = tried.pinFindings
             } else {
                 guard let after = trial(plan.operations, on: folder) else { return nil }
-                let afterGroups = Dictionary(grouping: after.findings, by: signature)
-                // A fix that introduces any new warning isn't offered at all.
+                let addedPaths = Set(plan.operations.compactMap { operation -> String? in
+                    if case .addScript(let path, _) = operation { return path }
+                    return nil
+                })
+                guard addedPaths.isEmpty || (after.fingerprint != nil && addedPaths.isDisjoint(with: after.unscannedScriptPaths))
+                else { return nil }
+                pinFindings = after.findings.filter { $0.file.map(addedPaths.contains) == true }
+                // The script contents were previously remote. Show their findings in the preview,
+                // and continue to reject new problems in files that were already in the package.
+                let afterGroups = Dictionary(grouping: after.findings.filter { $0.file.map(addedPaths.contains) != true }, by: signature)
                 for (key, findings) in afterGroups
                 where findings.contains(where: { $0.severity >= .warning }) && findings.count > beforeCounts[key, default: 0] {
                     return nil
@@ -169,9 +192,10 @@ extension Library {
             guard !resolved.isEmpty else { return nil }
             if resolved.count == targeted.count {
                 return HealthFix(target: .package, skillName: skillName, folder: folder, fingerprint: fingerprint,
-                                 changes: plan.changes, operations: plan.operations, resolvedFindingIDs: resolved)
+                                 changes: plan.changes, operations: plan.operations, pinnedScriptFindings: pinFindings,
+                                 resolvedFindingIDs: resolved)
             }
-            tried = (plan, resolved)
+            tried = (plan, resolved, pinFindings)
             targeted = targeted.filter { resolved.contains($0.id) }
         }
         return nil
@@ -184,12 +208,15 @@ extension Library {
         defer { try? FileManager.default.removeItem(at: scratch) }
         let copy = scratch.appending(path: folder.lastPathComponent, directoryHint: .isDirectory)
         do {
-            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
             try FileManager.default.copyItem(at: folder, to: copy)
             for operation in operations {
                 switch operation {
                 case .rewrite(let path, _, let after):
                     try Data(after.utf8).write(to: copy.appending(path: path))
+                case .addScript(let path, let text):
+                    try createPinnedScript(path, text: text, in: copy)
                 case .trash(let path):
                     try FileManager.default.removeItem(at: copy.appending(path: path))
                 }
@@ -258,6 +285,8 @@ extension Library {
                 throw AtlasError("`\(path)` changed on disk. Choose Check Again, then fix it again.")
             }
             try Self.replaceContents(of: folder.appending(path: path), with: Data(after.utf8))
+        case .addScript(let path, let text):
+            try Self.createPinnedScript(path, text: text, in: folder)
         case .trash(let path):
             guard !path.isEmpty, !path.hasPrefix("/"), !path.split(separator: "/").contains("..") else {
                 throw AtlasError("Atlas won’t remove `\(path)`: it isn’t inside the skill.")
@@ -267,6 +296,33 @@ extension Library {
             guard lstat(item.path, &info) == 0 else { return }
             try FileManager.default.trashItem(at: item, resultingItemURL: nil)
         }
+    }
+
+    /// Publishes the script through a directory descriptor so a link cannot redirect the write.
+    /// Linking in the finished file atomically also refuses an existing destination.
+    nonisolated static func createPinnedScript(_ path: String, text: String, in folder: URL) throws {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2, parts[0] == "scripts", parts[1].wholeMatch(of: /[a-z0-9_-]+\.sh/) != nil else {
+            throw AtlasError("The pinned script must go in the skill’s scripts folder.")
+        }
+        let name = String(parts[1])
+        func systemError() -> POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let root = open(folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard root >= 0 else { throw systemError() }
+        defer { close(root) }
+        if mkdirat(root, "scripts", 0o755) != 0, errno != EEXIST { throw systemError() }
+        let directory = openat(root, "scripts", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard directory >= 0 else { throw systemError() }
+        defer { close(directory) }
+
+        let temporary = ".atlas-pin-\(UUID().uuidString)"
+        let descriptor = openat(directory, temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o644)
+        guard descriptor >= 0 else { throw systemError() }
+        defer { unlinkat(directory, temporary, 0) }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        try handle.write(contentsOf: Data(text.utf8))
+        try handle.close()
+        guard linkat(directory, temporary, directory, name, 0) == 0 else { throw systemError() }
     }
 
     /// Writes beside the file and renames over it, keeping the file's permissions.

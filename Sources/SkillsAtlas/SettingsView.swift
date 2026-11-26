@@ -11,7 +11,7 @@ struct SettingsView: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            GeneralSettings()
+            GeneralSettings(model: model)
                 .tabItem { Label("General", systemImage: "gearshape") }
                 .tag("general")
             AgentSettingsView(model: model)
@@ -45,6 +45,7 @@ enum ExternalEditor {
 }
 
 private struct GeneralSettings: View {
+    let model: LibraryModel
     @AppStorage(ExternalEditor.key) private var editorPath = ""
     @AppStorage(AuthorProfiles.settingKey) private var showAuthorProfiles = true
     @AppStorage(MenuBarSetting.key) private var showsMenuBarExtra = true
@@ -123,6 +124,24 @@ private struct GeneralSettings: View {
                 Text("GitHub")
             } footer: {
                 Text("Without a token, GitHub allows 60 requests an hour, shared by update checks, Featured Collections and author avatars. A token needs no scopes to read public repositories.")
+                    .foregroundStyle(AtlasColor.muted)
+            }
+            Section {
+                if model.trustedHealthSources.isEmpty {
+                    Text("No trusted sources").foregroundStyle(AtlasColor.muted)
+                }
+                ForEach(model.trustedHealthSources.sorted(), id: \.self) { source in
+                    HStack {
+                        Text(verbatim: source).textSelection(.enabled)
+                        Spacer()
+                        Button("Remove") { model.setHealthSource(source, trusted: false) }
+                            .accessibilityLabel("Remove trust for \(source)")
+                    }
+                }
+            } header: {
+                Text("Trusted Sources")
+            } footer: {
+                Text("Health moves warnings and notes from these sources to Reviewed. Critical findings still need your attention.")
                     .foregroundStyle(AtlasColor.muted)
             }
             Section("Privacy") {

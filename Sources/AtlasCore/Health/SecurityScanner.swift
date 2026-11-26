@@ -5,7 +5,7 @@ import Foundation
 ///
 /// Rules aim for few false positives. Patterns in scripts get full severity; the same pattern in
 /// Markdown code is one step lower, because it's an instruction the agent might run rather than
-/// code that runs; plain prose isn't checked for script patterns at all.
+/// code that runs. SKILL.md can also contain a literal download-and-run command on its own line.
 enum SecurityScanner {
     struct Pattern: Sendable {
         let rule: FindingRule
@@ -153,7 +153,8 @@ enum SecurityScanner {
     static let largePackageBytes: Int64 = 10 * 1024 * 1024
     static let manyFiles = 1_000
 
-    static func packageFindings(_ inventory: PackageInventory, contents: PackageContents) -> [Finding] {
+    static func packageFindings(_ inventory: PackageInventory, root: URL, contents: PackageContents,
+                                allowNotarizationLookup: Bool) -> [Finding] {
         var findings: [Finding] = []
         for entry in inventory.entries {
             switch entry.kind {
@@ -170,7 +171,7 @@ enum SecurityScanner {
                     explanation: "`\(entry.path)` is a device or pipe, not an ordinary file. Skills don’t need these, and Atlas won’t install packages that contain them.",
                     suggestion: "Remove the special file.", file: entry.path))
             case .file:
-                findings += fileFindings(entry, contents: contents)
+                findings += fileFindings(entry, root: root, contents: contents, allowNotarizationLookup: allowNotarizationLookup)
             case .directory:
                 break
             }
@@ -189,13 +190,21 @@ enum SecurityScanner {
         return findings
     }
 
-    private static func fileFindings(_ entry: PackageEntry, contents: PackageContents) -> [Finding] {
+    private static func fileFindings(_ entry: PackageEntry, root: URL, contents: PackageContents,
+                                     allowNotarizationLookup: Bool) -> [Finding] {
         var findings: [Finding] = []
         let ext = (entry.name as NSString).pathExtension.lowercased()
         if case .machineCode(let format) = contents.classes[entry.path] {
-            findings.append(Finding(.binaryExecutable, .warning, title: "Compiled program",
-                explanation: "`\(entry.path)` is a \(format). Compiled code can’t be read or reviewed, and an agent following the skill may run it with your permissions.",
-                suggestion: "Only keep this skill if you trust its author. Prefer skills whose scripts are readable source.", file: entry.path))
+            let signature = format.hasPrefix("Mach-O")
+                ? BinarySignature.inspect(root: root, path: entry.path, allowNotarizationLookup: allowNotarizationLookup)
+                : nil
+            let detail = signature.map { " " + $0.description } ?? ""
+            let suggestion = signature?.severity == .critical
+                ? "Keep this program out of your skills until you can replace it with a verified copy."
+                : "Only keep this skill if you trust its author. Prefer skills whose scripts are readable source."
+            findings.append(Finding(.binaryExecutable, signature?.severity ?? .warning, title: "Compiled program",
+                explanation: "`\(entry.path)` is a \(format).\(detail) An agent following the skill may run it with your permissions.",
+                suggestion: suggestion, file: entry.path, signer: signature?.signer))
         } else if compiledExtensions.contains(ext) {
             let generated = entry.path.contains("__pycache__/") && ext == "pyc"
             findings.append(Finding(.compiledArtifact, generated ? .info : .warning, title: "Compiled file",
@@ -333,6 +342,10 @@ enum SecurityScanner {
                 for pattern in scriptPatterns where pattern.regex.matches(code) {
                     record(pattern, pattern.severity.softened, line: line.number, evidence: String(code))
                 }
+            }
+            if file.path == "SKILL.md", line.code.isEmpty, ScriptPin.command(in: text) != nil,
+               let pattern = scriptPatterns.first(where: { $0.rule == .remotePipeToShell }) {
+                record(pattern, .warning, line: line.number, evidence: text)
             }
             if counts[.obfuscatedBlob, default: 0] < 1, dataURI.firstMatch(in: text) == nil, let blob = obfuscatedBlob(text) {
                 counts[.obfuscatedBlob, default: 0] += 1

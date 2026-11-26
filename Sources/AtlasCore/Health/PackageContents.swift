@@ -58,8 +58,7 @@ struct PackageContents: Sendable {
             ($0.path == "SKILL.md" ? -1 : $0.size) < ($1.path == "SKILL.md" ? -1 : $1.size)
         }
         for entry in candidates {
-            let url = root.appending(path: entry.path, directoryHint: .notDirectory)
-            guard let handle = try? FileHandle(forReadingFrom: url) else {
+            guard let (handle, size) = try? PackageFileReader.openRegularFile(root: root, path: entry.path) else {
                 classes[entry.path] = .unreadable
                 continue
             }
@@ -73,12 +72,23 @@ struct PackageContents: Sendable {
                 classes[entry.path] = .binary
                 continue
             }
-            if entry.size > maxFileBytes || entry.size > budget {
+            if size > maxFileBytes || size > budget {
                 classes[entry.path] = .tooLarge
                 skipped.append(entry.path)
                 continue
             }
-            let rest = (try? handle.readToEnd()) ?? Data()
+            let remaining = min(maxFileBytes, budget) - head.count
+            guard remaining >= 0 else {
+                classes[entry.path] = .tooLarge
+                skipped.append(entry.path)
+                continue
+            }
+            let rest = (try? handle.read(upToCount: remaining + 1)) ?? Data()
+            guard rest.count <= remaining else {
+                classes[entry.path] = .tooLarge
+                skipped.append(entry.path)
+                continue
+            }
             let data = head + rest
             budget -= data.count
             guard let text = decode(data) else {
@@ -114,8 +124,13 @@ struct PackageContents: Sendable {
         case (0xFE, 0xED, 0xFA, 0xCE), (0xFE, 0xED, 0xFA, 0xCF), (0xCE, 0xFA, 0xED, 0xFE), (0xCF, 0xFA, 0xED, 0xFE):
             return "Mach-O executable"
         case (0xCA, 0xFE, 0xBA, 0xBE), (0xBE, 0xBA, 0xFE, 0xCA):
-            // Universal Mach-O and Java class files share this magic.
-            return "Mach-O universal binary or Java class"
+            // Java shares the big-endian magic, but puts its class version where Mach-O has a slice count.
+            guard head.count >= 8 else { return nil }
+            let count = Array(head.prefix(8).dropFirst(4))
+            let slices = (bytes[0] == 0xCA ? count : count.reversed()).reduce(0) { ($0 << 8) | Int($1) }
+            return (1...32).contains(slices) ? "Mach-O universal binary" : nil
+        case (0xCA, 0xFE, 0xBA, 0xBF), (0xBF, 0xBA, 0xFE, 0xCA):
+            return "Mach-O universal binary"
         case (0x7F, 0x45, 0x4C, 0x46):
             return "ELF executable"
         case (0x00, 0x61, 0x73, 0x6D):

@@ -6,6 +6,8 @@ public enum HealthFixOperation: Hashable, Sendable {
     /// Replaces a text file in the package. `before` is what the file held when the fix was planned;
     /// the fix refuses to run if it has changed since.
     case rewrite(path: String, before: String, after: String)
+    /// Creates a pinned script at an unused path.
+    case addScript(path: String, text: String)
     /// Moves a file or folder inside the package to the Trash.
     case trash(path: String)
 }
@@ -29,6 +31,8 @@ public struct HealthFix: Identifiable, Sendable {
     /// What will change, in plain words, one line each.
     public let changes: [String]
     public let operations: [HealthFixOperation]
+    /// Findings revealed by the downloaded scripts, checked on the trial copy.
+    public internal(set) var pinnedScriptFindings: [Finding] = []
     /// IDs of the findings this fix clears, checked by running the analysis on a trial copy.
     public let resolvedFindingIDs: Set<String>
     /// Health item IDs this fix clears completely.
@@ -40,8 +44,7 @@ public struct HealthFix: Identifiable, Sendable {
 /// Plans fixes for findings that have one right answer: settings-block mistakes the specification
 /// defines, invisible characters, hidden comments and blanket command access.
 ///
-/// Nothing here is guesswork about intent. Findings that need a person to judge, such as a script
-/// that downloads and runs code, get no fix; the person can remove the copy or mark it reviewed.
+/// Remote script pins are planned here only after the preview has fetched the script text.
 enum HealthFixPlanner {
     /// Rules Atlas has a fix for. Health shows a Fix button only when an item has one of these.
     static let fixableRules: Set<FindingRule> = [
@@ -59,15 +62,49 @@ enum HealthFixPlanner {
     static let maxTextBytes = 2_000_000
 
     /// Plans changes for `findings` in the package at `root`. `folderName` is the name agents see.
-    static func plan(root: URL, folderName: String, findings: [Finding]) -> Plan {
+    static func plan(root: URL, folderName: String, findings: [Finding],
+                     pins: [HealthScriptPin: String] = [:], occupiedPaths: Set<String> = []) -> Plan {
         var plan = Plan()
         var files: [String: (before: String, after: String)] = [:]
         let byFile = Dictionary(grouping: findings.filter { $0.file != nil }) { $0.file! }
+        var occupied = occupiedPaths
+        var destinations: [URL: String] = [:]
 
         // Text files: invisible characters first (they keep line numbers), then hidden comments.
         for (path, fileFindings) in byFile.sorted(by: { $0.key < $1.key }) {
             guard let original = readText(root: root, path: path) else { continue }
             var text = original
+            let pinned = pins.keys.filter { pin in
+                pin.sourcePath == path && fileFindings.contains { $0.id == pin.findingID }
+            }.sorted { $0.line < $1.line }
+            if !pinned.isEmpty {
+                var file = TextLines(original)
+                for pin in pinned {
+                    guard file.lines.indices.contains(pin.line - 1), file.lines[pin.line - 1].content == pin.sourceLine,
+                          let command = ScriptPin.command(in: file, path: path, line: pin.line), command.url == pin.url,
+                          let body = pins[pin] else { continue }
+                    let destination: String
+                    if let existing = destinations[pin.url] {
+                        destination = existing
+                    } else {
+                        destination = ScriptPin.destination(for: pin.url, occupied: &occupied)
+                        destinations[pin.url] = destination
+                        plan.operations.append(.addScript(path: destination, text: ScriptPin.annotated(body, url: pin.url)))
+                    }
+                    let replacement: String
+                    if path == "SKILL.md" {
+                        replacement = "\(command.interpreter) \(destination)"
+                    } else {
+                        let parents = String(repeating: "../", count: path.split(separator: "/").count - 2)
+                        let sibling = destination.dropFirst("scripts/".count)
+                        replacement = "\(command.interpreter) \"$(dirname \"$0\")/\(parents)\(sibling)\""
+                    }
+                    file.lines[pin.line - 1].content.replaceSubrange(command.range, with: replacement)
+                    let change = "Save the downloaded script as `\(destination)` and use it from `\(path)`"
+                    if !plan.changes.contains(change) { plan.changes.append(change) }
+                }
+                text = file.text
+            }
             let invisible = fileFindings.filter { [.bidiControl, .invisibleTag, .zeroWidth].contains($0.rule) }
             if !invisible.isEmpty, let stripped = stripInvisible(text, lines: Set(invisible.compactMap(\.line))) {
                 text = stripped.text

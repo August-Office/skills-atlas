@@ -15,7 +15,7 @@ struct SkillsAtlasApp: App {
     init() {
         AtlasPerf.mark("app init")
         #if DEBUG
-        let library = LibraryModel(library: SnapshotFixture.makeLibrary() ?? Library())
+        let library = LibraryModel(library: SnapshotFixture.makeLibrary() ?? Library(allowNotarizationLookup: true))
         #else
         let library = LibraryModel()
         #endif
@@ -268,7 +268,7 @@ final class LibraryModel {
     func refreshHealth() {
         healthTask?.cancel()
         guard let catalog else { return }
-        let context = HealthContext(outdatedSkillIDs: outdatedSkillIDs, reviewedKeys: reviewedHealthKeys)
+        let context = healthContext
         let library = library
         healthTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(500))
@@ -287,6 +287,18 @@ final class LibraryModel {
     /// Review keys of the Health items the person marked as reviewed. A key changes with the
     /// content behind its item, so a reviewed item comes back when its skill changes.
     private(set) var reviewedHealthKeys = Set(UserDefaults.standard.stringArray(forKey: "reviewedHealthKeys") ?? [])
+
+    private(set) var trustedHealthSources = Set(UserDefaults.standard.stringArray(forKey: "trustedHealthSources") ?? [])
+
+    var healthContext: HealthContext {
+        HealthContext(outdatedSkillIDs: outdatedSkillIDs, reviewedKeys: reviewedHealthKeys, trustedSources: trustedHealthSources)
+    }
+
+    func setHealthSource(_ source: String, trusted: Bool) {
+        if trusted { trustedHealthSources.insert(source) } else { trustedHealthSources.remove(source) }
+        UserDefaults.standard.set(trustedHealthSources.sorted(), forKey: "trustedHealthSources")
+        refreshHealth()
+    }
 
     func setHealthItems(_ items: [HealthItem], reviewed: Bool) {
         let keys = items.map(\.reviewKey)
@@ -333,7 +345,7 @@ final class LibraryModel {
     private let iCloudFolder = FileManager.default.homeDirectoryForCurrentUser
         .appending(path: "Library/Mobile Documents/com~apple~CloudDocs/Skills Atlas", directoryHint: .isDirectory)
 
-    init(library: Library = Library()) {
+    init(library: Library = Library(allowNotarizationLookup: true)) {
         self.library = library
         if let path = UserDefaults.standard.string(forKey: "projectFolder"),
            FileManager.default.fileExists(atPath: path) {

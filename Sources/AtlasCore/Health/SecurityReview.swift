@@ -12,7 +12,7 @@ public struct SecurityCheck: Identifiable, Hashable, Sendable {
         SecurityCheck(id: .references, title: "Referenced files",
                       summary: "Files the instructions link to or mention under scripts/, references/ and assets/."),
         SecurityCheck(id: .package, title: "Package contents",
-                      summary: "Links, special files, hidden files, compiled programs, archives and executables outside scripts/."),
+                      summary: "Links, special files, hidden files, compiled programs and Mach-O signatures, archives and executables outside scripts/."),
         SecurityCheck(id: .scripts, title: "Script patterns",
                       summary: "Download-and-run, decode-and-run, destructive deletes, persistence, credential access, drop services, sudo, Gatekeeper changes and encoded blobs."),
         SecurityCheck(id: .promptInjection, title: "Prompt injection",
@@ -61,13 +61,16 @@ struct PackageAnalysis: Sendable {
     let findings: [Finding]
     let notes: [String]
     let fingerprint: String?
+    let unscannedScriptPaths: Set<String>
 
-    static func analyze(folder: URL, checkFolderName: Bool = true) throws -> PackageAnalysis {
+    static func analyze(folder: URL, checkFolderName: Bool = true, allowNotarizationLookup: Bool = false) throws -> PackageAnalysis {
         let inventory = try PackageScanner.inventory(of: folder)
-        return analyze(folder: folder, inventory: inventory, checkFolderName: checkFolderName)
+        return analyze(folder: folder, inventory: inventory, checkFolderName: checkFolderName,
+                       allowNotarizationLookup: allowNotarizationLookup)
     }
 
-    static func analyze(folder: URL, inventory: PackageInventory, checkFolderName: Bool = true) -> PackageAnalysis {
+    static func analyze(folder: URL, inventory: PackageInventory, checkFolderName: Bool = true,
+                        allowNotarizationLookup: Bool = false) -> PackageAnalysis {
         let root = folder.resolvingSymlinksInPath().standardizedFileURL
         let contents = PackageContents.read(root: root, inventory: inventory)
         let manifestData: Data? = inventory.entries.first { $0.path == "SKILL.md" && $0.kind == .file }.flatMap { entry in
@@ -79,7 +82,8 @@ struct PackageAnalysis: Sendable {
         let manifest = ManifestValidator.validate(manifestData, folderName: folderName, paths: paths)
         var findings = manifest.findings
         findings += SecurityScanner.permissionFindings(manifest)
-        findings += SecurityScanner.packageFindings(inventory, contents: contents)
+        findings += SecurityScanner.packageFindings(inventory, root: root, contents: contents,
+                                                   allowNotarizationLookup: allowNotarizationLookup)
         findings += SecurityScanner.textFindings(contents)
 
         var notes: [String] = []
@@ -96,7 +100,10 @@ struct PackageAnalysis: Sendable {
         if !inventory.excluded.isEmpty {
             notes.append("Atlas skipped \(inventory.excluded.count) excluded item\(inventory.excluded.count == 1 ? "" : "s") (.git, .DS_Store, __MACOSX), which it never installs.")
         }
-        return PackageAnalysis(findings: findings.normalized(), notes: notes, fingerprint: inventory.fingerprint)
+        return PackageAnalysis(findings: findings.normalized(), notes: notes, fingerprint: inventory.fingerprint,
+                               unscannedScriptPaths: Set(contents.classes.compactMap {
+                                   $0.key.hasPrefix("scripts/") && $0.value != .text ? $0.key : nil
+                               }))
     }
 
     func review(folder: URL) -> SecurityReview {
@@ -112,7 +119,8 @@ extension Library {
     /// files; it never runs scripts or acts on instructions in them. Pass `checkFolderName: false`
     /// for a staged download whose folder name isn't the skill's name yet.
     public func securityReview(folder: URL, checkFolderName: Bool = true) throws -> SecurityReview {
-        try PackageAnalysis.analyze(folder: folder, checkFolderName: checkFolderName).review(folder: folder)
+        try PackageAnalysis.analyze(folder: folder, checkFolderName: checkFolderName,
+                                    allowNotarizationLookup: allowNotarizationLookup).review(folder: folder)
     }
 }
 

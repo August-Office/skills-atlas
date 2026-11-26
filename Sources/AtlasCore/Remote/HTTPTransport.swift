@@ -13,9 +13,23 @@ public protocol HTTPTransport: Sendable {
 public enum RedirectPolicy: Sendable {
     /// Only to these hosts.
     case hosts(Set<String>)
+    /// To the original HTTPS host and port only, without embedded credentials.
+    case sameOrigin
     /// To any HTTPS host. For sources that never send credentials and whose first request can
     /// already go to any host the publisher names, such as a website's discovery index.
     case anyHTTPS
+
+    func permits(from source: URL?, to url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https" else { return false }
+        let host = url.host()?.lowercased()
+        switch self {
+        case .hosts(let hosts): return hosts.contains(host ?? "")
+        case .sameOrigin:
+            return host != nil && host == source?.host()?.lowercased()
+                && (source?.port ?? 443) == (url.port ?? 443) && url.user == nil && url.password == nil
+        case .anyHTTPS: return true
+        }
+    }
 }
 
 /// The production transport: an ephemeral `URLSession` (no cookies, no shared cache) that follows
@@ -23,11 +37,13 @@ public enum RedirectPolicy: Sendable {
 public struct URLSessionTransport: HTTPTransport {
     let session: URLSession
 
-    public init(redirects: RedirectPolicy = .hosts(URLSessionTransport.defaultHosts), timeout: TimeInterval = 20) {
+    public init(redirects: RedirectPolicy = .hosts(URLSessionTransport.defaultHosts), timeout: TimeInterval = 20,
+                resourceTimeout: TimeInterval? = nil) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = timeout
-        configuration.timeoutIntervalForResource = timeout * 4
+        configuration.timeoutIntervalForResource = resourceTimeout ?? timeout * 4
         configuration.httpCookieStorage = nil
+        if case .sameOrigin = redirects { configuration.urlCredentialStorage = nil }
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         session = URLSession(configuration: configuration, delegate: Redirects(policy: redirects), delegateQueue: nil)
@@ -67,8 +83,9 @@ public struct URLSessionTransport: HTTPTransport {
             _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
             newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
         ) {
-            guard let url = request.url, url.scheme == "https" else { return completionHandler(nil) }
-            if case .hosts(let hosts) = policy, !hosts.contains(url.host?.lowercased() ?? "") { return completionHandler(nil) }
+            guard let url = request.url, policy.permits(from: task.originalRequest?.url, to: url) else {
+                return completionHandler(nil)
+            }
             // Never carry credentials to another host.
             var next = request
             if url.host?.lowercased() != task.originalRequest?.url?.host?.lowercased() {

@@ -130,12 +130,14 @@ public struct Finding: Identifiable, Hashable, Codable, Sendable {
     /// A short, sanitised excerpt. Invisible and control characters are spelled out as `⟨U+XXXX⟩`.
     /// This is untrusted text from the skill: display it, never act on it.
     public let evidence: String?
+    /// Certificate identity reported by the static signature check.
+    public let signer: String?
 
     public var category: FindingCategory { rule.category }
 
     init(
         _ rule: FindingRule, _ severity: FindingSeverity, title: String, explanation: String, suggestion: String,
-        file: String? = nil, line: Int? = nil, evidence: String? = nil, index: Int = 0
+        file: String? = nil, line: Int? = nil, evidence: String? = nil, signer: String? = nil, index: Int = 0
     ) {
         self.rule = rule
         self.severity = severity
@@ -145,6 +147,7 @@ public struct Finding: Identifiable, Hashable, Codable, Sendable {
         self.file = file
         self.line = line
         self.evidence = evidence.map(Evidence.sanitize)
+        self.signer = signer
         var id = "\(rule.rawValue)@\(file ?? "-")"
         if let line { id += ":\(line)" }
         if index > 0 { id += "#\(index)" }
@@ -170,7 +173,7 @@ extension [Finding] {
             guard index > 0 else { return finding }
             return Finding(finding.rule, finding.severity, title: finding.title, explanation: finding.explanation,
                            suggestion: finding.suggestion, file: finding.file, line: finding.line,
-                           evidence: finding.evidence, index: index)
+                           evidence: finding.evidence, signer: finding.signer, index: index)
         }
         return unique.sorted(by: Finding.ordered)
     }
