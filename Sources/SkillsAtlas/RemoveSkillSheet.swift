@@ -10,6 +10,8 @@ struct RemoveSkillSheet: View {
     @State private var selected: Set<String>
     @State private var failures: [SkillRemovalFailure] = []
     @State private var removing = false
+    /// For a synced copy: also take it out of iCloud and off the other Macs.
+    @State private var everyMac = false
     /// Set when the copies went to the Trash while their agents are running, so the sheet stays to say so.
     @State private var finished: (agents: Set<Agent>, running: [RunningAgent])?
 
@@ -99,7 +101,19 @@ struct RemoveSkillSheet: View {
             .disabled(removing)
 
             VStack(alignment: .leading, spacing: AtlasSpace.xs) {
-                if chosenCopies.contains(where: \.isICloudCopy) {
+                if chosenCopies.contains(where: \.isICloudManaged) {
+                    Picker("Synced copies", selection: $everyMac) {
+                        Text("Remove from this Mac only").tag(false)
+                        Text("Remove from every Mac").tag(true)
+                    }
+                    .pickerStyle(.radioGroup)
+                    .labelsHidden()
+                    .disabled(removing)
+                    Text(everyMac
+                         ? "Atlas removes it from iCloud, and your other Macs move their copy to the Trash on their next sync. A Mac whose copy has changes keeps it."
+                         : "Your other Macs keep it. Bring it back here from iCloud Sync → Removed from This Mac.")
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if chosenCopies.contains(where: \.isICloudCopy) {
                     Label("Shared copies stay in iCloud and on your other Macs.", systemImage: "icloud")
                 }
                 let stranded = strandedLinks
@@ -204,6 +218,11 @@ struct RemoveSkillSheet: View {
 
     private func remove(_ targets: [SkillLocation]) async {
         let agents = Set(targets.flatMap(\.agents))
+        if everyMac {
+            // Take it out of iCloud first, so this Mac's removal isn't recorded as "removed here only".
+            failures = await model.removeFromICloudEverywhere(targets)
+            guard failures.isEmpty else { removing = false; return }
+        }
         failures = await model.remove(targets)
         let succeeded = Set(targets.map(\.id)).subtracting(failures.map(\.id))
         copies.removeAll { succeeded.contains($0.id) }

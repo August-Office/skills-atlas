@@ -63,6 +63,7 @@ struct HealthView: View {
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle")
                 }
+                if !model.iCloudConflicts.isEmpty { iCloudConflictCallout }
                 if let report {
                     verdict(report)
                     summary(report)
@@ -94,6 +95,35 @@ struct HealthView: View {
         .sheet(isPresented: $keepingAll) {
             KeepOneCopyAllSheet(plans: keepAllPlans, model: model)
         }
+    }
+
+    /// Skills that changed here and on another Mac. They aren't Health findings (nothing is wrong
+    /// with either copy), but sync is held for them until someone chooses, so they're listed first.
+    private var iCloudConflictCallout: some View {
+        let count = model.iCloudConflicts.count
+        return HStack(spacing: AtlasSpace.m) {
+            Image(systemName: "exclamationmark.icloud")
+                .font(AtlasFont.system(.heading, weight: .medium))
+                .foregroundStyle(AtlasColor.warning)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(count == 1 ? "1 skill changed here and on another Mac" : "\(count) skills changed here and on another Mac")
+                    .font(AtlasFont.section)
+                Text("Atlas kept both copies and stopped syncing \(count == 1 ? "it" : "them") until you choose one.")
+                    .font(AtlasFont.caption)
+                    .foregroundStyle(AtlasColor.muted)
+            }
+            Spacer(minLength: AtlasSpace.s)
+            Button("Resolve…") { model.resolvingICloudConflicts = true }
+                .buttonStyle(AtlasButtonStyle(prominent: true))
+                .fixedSize()
+                .disabled(model.presentsSheet)
+                .help("Compare this Mac’s copy with iCloud’s and keep one")
+        }
+        .padding(AtlasSpace.l)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .atlasCallout()
+        .accessibilityElement(children: .contain)
     }
 
     private var header: some View {

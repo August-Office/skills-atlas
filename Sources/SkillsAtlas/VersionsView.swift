@@ -326,6 +326,7 @@ struct SkillVersionsView: View {
         case .keepBoth: "Kept Local Changes"
         case .rollback: "Before Restore"
         case .manual: "Manual Backup"
+        case .iCloud: "Before iCloud Change"
         }
     }
 }

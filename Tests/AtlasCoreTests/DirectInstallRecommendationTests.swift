@@ -97,7 +97,7 @@ struct DirectInstallRecommendationTests {
         let source = try first.makeSkill(at: "source/example")
         _ = try await first.library.install(folder: source, agent: .codex, project: nil)
         let original = try #require(await first.library.scan().skills.first?.locations.first)
-        try await first.library.addToICloud(original, agent: .codex, folder: cloud)
+        try await first.library.addToICloud(original, folder: cloud)
         _ = try await second.library.syncICloud(folder: cloud)
 
         let sharedDirect = await first.library.scan(iCloudEnabled: true).skills.flatMap(\.locations)

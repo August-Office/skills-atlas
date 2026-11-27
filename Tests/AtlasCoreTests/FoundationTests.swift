@@ -360,6 +360,38 @@ struct FileWatcherTests {
         timeout.cancel()
         #expect(change == [canonicalPath(root.path)])
     }
+
+    /// The iCloud folder is watched the same way. iCloud delivers a skill from another Mac by
+    /// renaming its placeholder into place or replacing the file; both have to wake sync.
+    @Test func streamReportsICloudStyleArrivals() async throws {
+        let fixture = try TestHome()
+        defer { fixture.cleanUp() }
+        let cloud = fixture.home.appending(path: "Library/Mobile Documents/com~apple~CloudDocs/Skills Atlas/Skills")
+        try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: true)
+        let placeholder = cloud.appending(path: ".pdf.atlasskill.icloud")
+        let file = cloud.appending(path: "pdf.atlasskill")
+        try Data().write(to: placeholder)
+
+        func nextChange(after action: () throws -> Void) async throws -> Set<String> {
+            let stream = FileWatcher.changes(in: [cloud.deletingLastPathComponent()], latency: 0.1)
+            let received = Task {
+                for await change in stream { return change }
+                return Set<String>()
+            }
+            try await Task.sleep(for: .milliseconds(300))
+            try action()
+            let timeout = Task {
+                try await Task.sleep(for: .seconds(5))
+                received.cancel()
+            }
+            defer { timeout.cancel() }
+            return await received.value
+        }
+
+        let expected: Set = [canonicalPath(cloud.deletingLastPathComponent().path)]
+        #expect(try await nextChange { try FileManager.default.moveItem(at: placeholder, to: file) } == expected)
+        #expect(try await nextChange { try Data("changed".utf8).write(to: file, options: .atomic) } == expected)
+    }
 }
 
 struct CacheIdentityTests {

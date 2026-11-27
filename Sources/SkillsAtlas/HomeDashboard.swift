@@ -378,12 +378,22 @@ struct HomeDashboard: View {
     /// What Atlas suggests doing next, in one place. Hidden when there's nothing to do.
     @ViewBuilder
     private var attention: some View {
+        let conflicts = model.iCloudConflicts
         let tidy = model.tidyUpPlan.flatMap { $0.isEmpty ? nil : $0 }
         let unused = model.unusedSkillsSummary
-        if tidy != nil || unused != nil {
+        if !conflicts.isEmpty || tidy != nil || unused != nil {
             DetailGroup(title: "Suggested", icon: "sparkles") {
                 VStack(alignment: .leading, spacing: 0) {
+                    // Most urgent first: a conflict holds back sync for that skill until it's settled.
                     let rows: [AnyView] = [
+                        conflicts.isEmpty ? nil : AnyView(
+                            attentionRow(title: conflicts.count == 1 ? "1 skill changed here and on another Mac"
+                                                                      : "\(conflicts.count) skills changed here and on another Mac",
+                                         detail: "Atlas kept both copies and stopped syncing \(conflicts.count == 1 ? "it" : "them") until you choose one.",
+                                         action: "Resolve…", help: "Compare this Mac’s copy with iCloud’s and keep one") {
+                                model.resolvingICloudConflicts = true
+                            }
+                            .disabled(model.presentsSheet)),
                         tidy.map { tidy in AnyView(
                             attentionRow(title: "Your library could be tidier", detail: tidy.summary,
                                          action: "Tidy Up…", help: "Review the fixes and identical copies Atlas can sort out, then apply them together") {
@@ -519,7 +529,7 @@ struct HomeDashboard: View {
     }
 
     private var iCloudNeedsReview: Bool {
-        model.iCloudError != nil || model.iCloudReport?.issues.isEmpty == false
+        model.iCloudError != nil || model.iCloudReport?.issues.isEmpty == false || !model.iCloudConflicts.isEmpty
     }
 
     private var iCloudStatus: String {
