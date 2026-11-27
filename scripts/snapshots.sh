@@ -4,6 +4,7 @@
 #
 #   scripts/snapshots.sh                 Build, render, compare.
 #   scripts/snapshots.sh --record        Render and replace the baselines.
+#   scripts/snapshots.sh --record home   Replace only the baselines these modes render.
 #   scripts/snapshots.sh --skip-build    Reuse the debug build already in .build.
 #   scripts/snapshots.sh home health     Only these modes.
 #
@@ -25,7 +26,7 @@ for argument in "$@"; do
     case "$argument" in
         --record) record=1 ;;
         --skip-build) build=0 ;;
-        -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
         -*) echo "Unknown option $argument" >&2; exit 64 ;;
         *) requested+=("$argument") ;;
     esac
@@ -115,7 +116,12 @@ for ignored in home-search-results quickfind-light-empty-w1 quickfind-dark-empty
 done
 
 if [[ $record == 1 ]]; then
-    "$differ" record "$raw" "$baselines"
+    # Recording a subset must not touch the baselines of modes it didn't render.
+    if [[ ${#requested[@]} -gt 0 ]]; then
+        "$differ" record "$raw" "$baselines" --keep-others
+    else
+        "$differ" record "$raw" "$baselines"
+    fi
     exit 0
 fi
 

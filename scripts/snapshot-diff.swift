@@ -1,7 +1,7 @@
 // Compares rendered screenshots with committed baselines, or records new baselines.
 // Built and run by scripts/snapshots.sh:
 //
-//   snapshot-diff record  <rendered-dir> <baseline-dir>
+//   snapshot-diff record  <rendered-dir> <baseline-dir> [--keep-others]
 //   snapshot-diff compare <rendered-dir> <baseline-dir> <diff-dir>
 //
 // Baselines are stored at half of 1x. A rendered image is scaled down by the display's backing scale
@@ -96,7 +96,11 @@ let scale = backingScale() * shrink
 switch arguments[1] {
 case "record":
     try? FileManager.default.createDirectory(at: baselines, withIntermediateDirectories: true)
-    for name in pngs(in: baselines) { try? FileManager.default.removeItem(at: baselines.appending(path: name)) }
+    // A full run replaces the whole set, so baselines for screens that no longer exist go away.
+    // A subset run (--keep-others) replaces only what it rendered and leaves other modes' baselines.
+    if !arguments.dropFirst(4).contains("--keep-others") {
+        for name in pngs(in: baselines) { try? FileManager.default.removeItem(at: baselines.appending(path: name)) }
+    }
     let names = pngs(in: rendered)
     for name in names {
         guard let image = load(rendered.appending(path: name)) else { fail("Can't read \(name)") }
