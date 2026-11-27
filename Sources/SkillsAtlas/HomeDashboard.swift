@@ -9,7 +9,7 @@ import SwiftUI
  *   90ms   title and skill count fade in, rise 8 pt
  *  170ms   search field fades in, rises 8 pt
  *  250ms   suggestions fade in
- *  330ms   recent skills fade in
+ *  330ms   the rest of the page fades in (results, library, discovery)
  *
  * Later visits show everything at once: Home is opened often, and
  * replaying the sequence every time would only slow people down.
@@ -72,26 +72,29 @@ struct HomeDashboard: View {
         ScrollView {
             VStack(spacing: 0) {
                 hero
+                // Ordered so related things sit together and what the search produces sits under it:
+                // 1. Skills.sh results (or Popular), right below the field that asked for them.
+                // 2. Things that need attention: Tidy Up and unused skills.
+                // 3. Your library: recent skills, then how they've been used.
+                // 4. Discovery: Featured Collections, then Install From a Source, which they open into.
                 VStack(alignment: .leading, spacing: AtlasSpace.xl) {
+                    DirectoryView(search: search, model: model, openLibrarySkill: openSkill)
+                        .id(Section.directory)
                     if let tidy = model.tidyUpPlan, !tidy.isEmpty {
                         tidyUp(tidy)
-                    }
-                    if model.hasLoaded && !skills.isEmpty {
-                        recents
                     }
                     if let unused = model.unusedSkillsSummary {
                         unusedSkillsCard(unused)
                     }
-                    FeaturedCollectionsSection(model: model) { sourcesScrolls += 1 }
-                        .id(Section.featured)
-                    DirectoryView(search: search, model: model, openLibrarySkill: openSkill)
-                        .id(Section.directory)
                     if model.hasLoaded && !skills.isEmpty {
+                        recents
                         DisclosureGroup("Skill Activity", isExpanded: $showActivity) {
                             usage.padding(.top, AtlasSpace.m)
                         }
                         .font(AtlasFont.label)
                     }
+                    FeaturedCollectionsSection(model: model) { sourcesScrolls += 1 }
+                        .id(Section.featured)
                     DiscoverSourcesSection(model: model, openLibrarySkill: openSkill)
                         .id(Section.sources)
                 }
