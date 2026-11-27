@@ -90,10 +90,17 @@ struct RunningAgentsTests {
     }
 
     @Test func parsesProcArgs() {
-        var bytes = withUnsafeBytes(of: Int32(3)) { Array($0) }
-        bytes += Array("/opt/homebrew/bin/node".utf8) + [0, 0, 0]
-        bytes += Array("node".utf8) + [0] + Array("cli.js".utf8) + [0] + Array("--x".utf8) + [0]
-        bytes += Array("PATH=/usr/bin".utf8) + [0]
+        // argc, the executable path padded with NULs, then each argument and the environment.
+        // Built one typed field at a time: a single chain of `+` on untyped literals is too much
+        // for the type checker on CI's compiler.
+        func field(_ text: String, padding: Int = 1) -> [UInt8] {
+            Array(text.utf8) + [UInt8](repeating: 0, count: padding)
+        }
+        var bytes: [UInt8] = withUnsafeBytes(of: Int32(3)) { Array($0) }
+        bytes += field("/opt/homebrew/bin/node", padding: 3)
+        for argument in ["node", "cli.js", "--x", "PATH=/usr/bin"] {
+            bytes += field(argument)
+        }
         #expect(SystemProcesses.parseProcArgs(bytes) == ["node", "cli.js", "--x"])
         #expect(SystemProcesses.parseProcArgs([1, 0]).isEmpty)
     }
