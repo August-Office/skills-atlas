@@ -4,25 +4,72 @@ import KeyboardShortcuts
 import LaunchAtLogin
 import SwiftUI
 
+/* ─────────────────────────────────────────────────────────
+ * SETTINGS
+ *
+ *   General             how Atlas starts, opens files and installs
+ *   Agents              which agents Atlas reads, and your own folders
+ *   GitHub              the optional token behind update checks
+ *   Privacy & Security  what Atlas fetches, warns about and trusts
+ *   MCP                 connecting agents to Atlas
+ *
+ * Each control says what it does in one line under its name. The
+ * longer story lives in its help tag, one hover away, so the window
+ * reads as a list of choices rather than a manual.
+ * ───────────────────────────────────────────────────────── */
 struct SettingsView: View {
     let model: LibraryModel
-    /// The last tab shown, so Settings reopens where the person left it.
-    @AppStorage("settingsTab") private var tab = "general"
+    /// The last tab shown, so Settings reopens where the person left it. Other screens set it too
+    /// (the menu bar's Connect Agents opens "mcp").
+    @AppStorage(SettingsTab.key) private var tab = SettingsTab.general.rawValue
 
     var body: some View {
         TabView(selection: $tab) {
-            GeneralSettings(model: model)
-                .tabItem { Label("General", systemImage: "gearshape") }
-                .tag("general")
-            AgentSettingsView(model: model)
-                .tabItem { Label("Agents", systemImage: "person.2") }
-                .tag("agents")
-            MCPSettingsView(model: model)
-                .tabItem { Label("MCP", systemImage: "point.3.connected.trianglepath.dotted") }
-                .tag("mcp")
+            ForEach(SettingsTab.allCases, id: \.self) { item in
+                content(item)
+                    .tabItem { Label(item.title, systemImage: item.icon) }
+                    .tag(item.rawValue)
+            }
         }
         .frame(width: 640, height: 520)
         .font(AtlasFont.body)
+    }
+
+    @ViewBuilder
+    private func content(_ tab: SettingsTab) -> some View {
+        switch tab {
+        case .general: GeneralSettings()
+        case .agents: AgentSettingsView(model: model)
+        case .github: GitHubSettings()
+        case .privacy: PrivacySettings(model: model)
+        case .mcp: MCPSettingsView(model: model)
+        }
+    }
+}
+
+enum SettingsTab: String, CaseIterable {
+    case general, agents, github, privacy, mcp
+
+    static let key = "settingsTab"
+
+    var title: String {
+        switch self {
+        case .general: "General"
+        case .agents: "Agents"
+        case .github: "GitHub"
+        case .privacy: "Privacy & Security"
+        case .mcp: "MCP"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .general: "gearshape"
+        case .agents: "person.2"
+        case .github: "key"
+        case .privacy: "hand.raised"
+        case .mcp: "point.3.connected.trianglepath.dotted"
+        }
     }
 }
 
@@ -44,118 +91,149 @@ enum ExternalEditor {
     }
 }
 
+/// A setting's name with one plain line under it, the way System Settings describes a choice.
+private struct SettingLabel: View {
+    let title: String
+    let detail: String
+    init(_ title: String, _ detail: String) {
+        self.title = title
+        self.detail = detail
+    }
+
+    var body: some View {
+        Text(title)
+        Text(detail)
+    }
+}
+
+private extension View {
+    /// Grouped-form footers right-align once they wrap; settings read better from the leading edge.
+    func settingFooter() -> some View {
+        multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // Lines up with the section headers above.
+            .padding(.horizontal, 10)
+    }
+}
+
+// MARK: General
+
 private struct GeneralSettings: View {
-    let model: LibraryModel
     @AppStorage(ExternalEditor.key) private var editorPath = ""
-    @AppStorage(AuthorProfiles.settingKey) private var showAuthorProfiles = true
     @AppStorage(MenuBarSetting.key) private var showsMenuBarExtra = true
-    @AppStorage(RiskySkillNotifications.enabledKey) private var notifyRiskySkills = true
     @AppStorage(InstallSetting.oneCopyKey) private var installOneCopy = true
-    /// The Updates screen's token state, so this section and its sheet agree on whether one is saved.
+
+    var body: some View {
+        Form {
+            Section("Startup") {
+                LaunchAtLogin.Toggle {
+                    SettingLabel("Open at Login", "Atlas starts quietly when you log in.")
+                }
+                Toggle(isOn: $showsMenuBarExtra) {
+                    SettingLabel("Show in Menu Bar", "Health and updates at a glance, even with the window closed.")
+                }
+                .help("iCloud sync and the daily update check run only while Atlas is open, so the menu bar item keeps them going.")
+            }
+
+            Section("Opening Skills") {
+                LabeledContent {
+                    HStack {
+                        if !editorPath.isEmpty {
+                            Button("Use Default") { editorPath = "" }
+                        }
+                        Button(editorPath.isEmpty ? "Choose…" : "Change…", action: chooseEditor)
+                    }
+                } label: {
+                    SettingLabel("External Editor", editorPath.isEmpty
+                                 ? "Your Mac’s default app for Markdown."
+                                 : FileManager.default.displayName(atPath: editorPath))
+                }
+                .help("To edit SKILL.md inside Atlas instead, open the skill’s instructions and choose Edit.")
+                LabeledContent {
+                    KeyboardShortcuts.Recorder(for: .quickFind)
+                } label: {
+                    SettingLabel("Quick Find", "Search your library from any app.")
+                }
+                .help("Return shows the chosen skill in Atlas.")
+            }
+
+            Section("Installing") {
+                Toggle(isOn: $installOneCopy) {
+                    SettingLabel("One Copy for All Agents",
+                                 "Other agents’ folders link to it, so one update reaches every agent.")
+                }
+                .help("""
+                    The copy goes in ~/.agents/skills when you choose an agent that reads it, otherwise in the \
+                    first agent’s folder. Turn this off to give each folder its own copy. Installs into a \
+                    project always get copies.
+                    """)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func chooseEditor() {
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowedContentTypes = [.application]
+        panel.prompt = "Choose Editor"
+        if panel.runModal() == .OK, let url = panel.url { editorPath = url.path }
+    }
+}
+
+// MARK: GitHub
+
+private struct GitHubSettings: View {
+    /// The Updates screen's token state, so this tab and its sheet agree on whether one is saved.
     private let updates = UpdatesStore.shared
     @State private var token = ""
     @State private var tokenError: String?
     private static let tokenPage = URL(string: "https://github.com/settings/personal-access-tokens/new")!
 
+    private var canSave: Bool { !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
     var body: some View {
         Form {
             Section {
-                LabeledContent("External Editor") {
-                    HStack {
-                        Text(editorPath.isEmpty ? "Default App" : FileManager.default.displayName(atPath: editorPath))
+                LabeledContent {
+                    if updates.hasToken {
+                        Button("Remove", role: .destructive, action: removeToken)
+                    }
+                } label: {
+                    Label {
+                        SettingLabel(updates.hasToken ? "Token Saved" : "No Token",
+                                     updates.hasToken
+                                     ? "Kept in your Keychain. Atlas never shows it again."
+                                     : "Atlas works without one, within GitHub’s limit of 60 requests an hour.")
+                    } icon: {
+                        Image(systemName: updates.hasToken ? "checkmark.seal" : "key")
                             .foregroundStyle(AtlasColor.muted)
-                        Button("Choose…", action: chooseEditor)
-                        if !editorPath.isEmpty { Button("Use Default") { editorPath = "" } }
                     }
                 }
+            } header: {
+                Text("Access Token")
             } footer: {
-                Text("To edit SKILL.md in Atlas, open the skill’s instructions and choose Edit.")
+                Text("A token raises the limit for update checks, Featured Collections and avatars.")
                     .foregroundStyle(AtlasColor.muted)
+                    .settingFooter()
             }
-            Section {
-                LabeledContent("Quick Find") {
-                    KeyboardShortcuts.Recorder(for: .quickFind)
-                }
-            } footer: {
-                Text("Opens a search of your library from any app. Return shows the skill in Atlas.")
-                    .foregroundStyle(AtlasColor.muted)
-            }
-            Section {
-                Toggle("Install One Copy for All Agents", isOn: $installOneCopy)
-            } footer: {
-                Text("When a skill goes to several agents’ folders, Atlas installs one copy and links the other folders to it, so an update changes it for every agent. The copy goes in ~/.agents/skills when you choose an agent that reads it, otherwise in the first agent’s folder. Turn this off to give each folder its own copy. Installs into a project always get copies.")
-                    .foregroundStyle(AtlasColor.muted)
-            }
-            Section {
-                LaunchAtLogin.Toggle("Open at Login")
-                Toggle("Show in Menu Bar", isOn: $showsMenuBarExtra)
-            } footer: {
-                Text("The menu bar item shows health, updates and your project, and keeps Atlas a click away with the window closed. iCloud sync and the daily update check run only while Atlas is open.")
-                    .foregroundStyle(AtlasColor.muted)
-            }
-            Section {
-                Toggle("Notify About Risky New Skills", isOn: $notifyRiskySkills)
-            } footer: {
-                Text("When a new skill copy gets a critical security finding, Atlas can notify you once. Clicking the notification opens that skill’s Security tab.")
-                    .foregroundStyle(AtlasColor.muted)
-            }
-            Section {
-                Toggle("Show Author Profiles From GitHub", isOn: $showAuthorProfiles)
-            } footer: {
-                Text("Loads the avatar, name and bio of a skill’s author from GitHub when you open the skill. Each author is fetched at most once a day and kept in Atlas’s caches folder, so the list can show avatars without going online.")
-                    .foregroundStyle(AtlasColor.muted)
-            }
-            Section {
-                LabeledContent("Status") {
-                    Text(updates.hasToken ? "Saved in Keychain" : "None saved")
-                        .foregroundStyle(AtlasColor.muted)
-                }
-                SecureField(updates.hasToken ? "Replace Token" : "Paste Token", text: $token)
+
+            Section(updates.hasToken ? "Replace Token" : "Add a Token") {
+                SecureField("Token", text: $token, prompt: Text("github_pat_…"))
                     .onSubmit(saveToken)
                 HStack {
-                    Button("Save Token", action: saveToken)
-                        .disabled(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    if updates.hasToken {
-                        Button("Remove Token", role: .destructive, action: removeToken)
-                    }
+                    Link("Create a Token on GitHub", destination: Self.tokenPage)
+                        .help("A token needs no scopes to read public repositories.")
                     Spacer()
-                    Link("Create a Token", destination: Self.tokenPage)
+                    Button("Save", action: saveToken)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(!canSave)
                 }
                 if let tokenError {
                     Label(tokenError, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(AtlasColor.muted)
+                        .foregroundStyle(AtlasColor.warning)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-            } header: {
-                Text("GitHub")
-            } footer: {
-                Text("Without a token, GitHub allows 60 requests an hour, shared by update checks, Featured Collections and author avatars. A token needs no scopes to read public repositories.")
-                    .foregroundStyle(AtlasColor.muted)
-            }
-            Section {
-                if model.trustedHealthSources.isEmpty {
-                    Text("No trusted sources").foregroundStyle(AtlasColor.muted)
-                }
-                ForEach(model.trustedHealthSources.sorted(), id: \.self) { source in
-                    HStack {
-                        Text(verbatim: source).textSelection(.enabled)
-                        Spacer()
-                        Button("Remove") { model.setHealthSource(source, trusted: false) }
-                            .accessibilityLabel("Remove trust for \(source)")
-                    }
-                }
-            } header: {
-                Text("Trusted Sources")
-            } footer: {
-                Text("Health moves warnings and notes from these sources to Reviewed. Critical findings still need your attention.")
-                    .foregroundStyle(AtlasColor.muted)
-            }
-            Section("Privacy") {
-                Text("""
-                    Your library stays on this Mac unless you choose to sync personal skills through iCloud. \
-                    Atlas reads agent history when you ask for a scan. No account is required, and Atlas sends no analytics.
-                    """)
-                .foregroundStyle(AtlasColor.muted)
-                .fixedSize(horizontal: false, vertical: true)
             }
         }
         .formStyle(.grouped)
@@ -166,7 +244,7 @@ private struct GeneralSettings: View {
 
     /// Uses the same Keychain store as the Updates screen. The token is cleared after a save and never shown.
     private func saveToken() {
-        guard !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard canSave else { return }
         do {
             try RemoteAccess.token.save(token)
             token = ""
@@ -186,22 +264,76 @@ private struct GeneralSettings: View {
         }
         updates.refreshTokenState()
     }
+}
 
-    private func chooseEditor() {
-        let panel = NSOpenPanel()
-        panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.allowedContentTypes = [.application]
-        panel.prompt = "Choose Editor"
-        if panel.runModal() == .OK, let url = panel.url { editorPath = url.path }
+// MARK: Privacy & Security
+
+private struct PrivacySettings: View {
+    let model: LibraryModel
+    @AppStorage(AuthorProfiles.settingKey) private var showAuthorProfiles = true
+    @AppStorage(RiskySkillNotifications.enabledKey) private var notifyRiskySkills = true
+
+    var body: some View {
+        Form {
+            Section {
+                Label {
+                    Text("""
+                        Your library stays on this Mac unless you sync personal skills through iCloud. Atlas \
+                        reads agent history only when you ask for a scan. No account, no analytics.
+                        """)
+                    .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "lock").foregroundStyle(AtlasColor.muted)
+                }
+            }
+
+            Section("Security") {
+                Toggle(isOn: $notifyRiskySkills) {
+                    SettingLabel("Notify About Risky New Skills",
+                                 "One alert when a new skill has a critical finding.")
+                }
+                .help("Clicking the notification opens that skill’s Security tab.")
+            }
+
+            Section {
+                if model.trustedHealthSources.isEmpty {
+                    Text("None yet. Trust a source from a finding in Health.")
+                        .foregroundStyle(AtlasColor.muted)
+                }
+                ForEach(model.trustedHealthSources.sorted(), id: \.self) { source in
+                    LabeledContent {
+                        Button("Remove") { model.setHealthSource(source, trusted: false) }
+                            .accessibilityLabel("Stop trusting \(source)")
+                    } label: {
+                        Text(verbatim: source).textSelection(.enabled)
+                    }
+                }
+            } header: {
+                Text("Trusted Sources")
+            } footer: {
+                Text("Warnings from these sources move to Reviewed. Critical findings always need your attention.")
+                    .foregroundStyle(AtlasColor.muted)
+                    .settingFooter()
+            }
+
+            Section("Online") {
+                Toggle(isOn: $showAuthorProfiles) {
+                    SettingLabel("Show Author Profiles From GitHub",
+                                 "Avatar, name and bio of a skill’s author.")
+                }
+                .help("Each author is fetched at most once a day and cached, so lists show avatars without going online.")
+            }
+        }
+        .formStyle(.grouped)
     }
 }
+
+// MARK: Agents
 
 private struct AgentSettingsView: View {
     let model: LibraryModel
     @State private var settings = AgentSettings()
     @State private var error: String?
-    @State private var newAgentName = ""
-    @State private var newAgentFolder = ""
     @State private var pendingFolder: PendingFolder?
     /// Set when `agents.json` can't be read. Editing stays off so Atlas never replaces the file.
     @State private var damaged = false
@@ -225,7 +357,7 @@ private struct AgentSettingsView: View {
         Form {
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(AtlasColor.muted)
+                    .foregroundStyle(AtlasColor.warning)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -234,58 +366,43 @@ private struct AgentSettingsView: View {
                     AgentStatusRow(status: status)
                 }
             } header: {
-                Text("Agents")
+                Text("Agents on This Mac")
             } footer: {
-                Text("Atlas calls an agent Configured when it finds the app, its settings folder or its command and the agent has a skills folder. Installed means found, with no skills folder yet. Supported agents are ones Atlas reads but didn’t find here. Which skills an agent loads depends on its own settings and whether it trusts the project.")
+                Text("Configured agents have a skills folder. Installed agents don’t have one yet. Supported agents aren’t on this Mac.")
                     .foregroundStyle(AtlasColor.muted)
+                    .settingFooter()
+                    .help("Atlas looks for each agent’s app, settings folder or command. Which skills an agent loads also depends on its own settings and whether it trusts the project.")
             }
 
-            Section("Custom Skill Folders") {
-                if settings.customDirectories.isEmpty {
-                    Text("Add a folder, such as a shared Dropbox or Git checkout, and choose which agent reads it or call it a custom agent.")
+            Section {
+                if settings.customDirectories.isEmpty && settings.customAgents.isEmpty {
+                    Text("Keep skills somewhere else, like a Dropbox folder or a Git checkout? Add the folder and choose which agent reads it.")
                         .foregroundStyle(AtlasColor.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach(settings.customDirectories) { directory in
                     customDirectoryRow(directory)
                 }
-                Button("Add Folder…", action: addFolder)
-            }
-            .disabled(damaged || !loaded)
-
-            Section("Custom Agents") {
                 ForEach(settings.customAgents) { agent in
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text(agent.name)
-                            Text(agent.globalDirectories.joined(separator: ", "))
-                                .font(AtlasFont.mono).foregroundStyle(AtlasColor.muted)
-                        }
-                        Spacer()
+                    LabeledContent {
                         Button("Remove") {
                             settings.removeCustomAgent(agent.id)
                             save()
                         }
+                        .accessibilityLabel("Remove \(agent.name)")
+                    } label: {
+                        Text(agent.name)
+                        Text(agent.globalDirectories.map { ($0 as NSString).abbreviatingWithTildeInPath }.joined(separator: ", "))
+                            .font(AtlasFont.mono)
                     }
                 }
                 HStack {
-                    TextField("Name", text: $newAgentName)
-                    TextField("Skills folder, such as ~/.myagent/skills", text: $newAgentFolder)
-                    Button("Add") {
-                        var updated = settings
-                        do {
-                            try updated.addCustomAgent(named: newAgentName, folder: newAgentFolder)
-                        } catch {
-                            self.error = error.localizedDescription
-                            return
-                        }
-                        settings = updated
-                        newAgentName = ""
-                        newAgentFolder = ""
-                        save()
-                    }
-                    .disabled(newAgentName.trimmingCharacters(in: .whitespaces).isEmpty
-                              || !(newAgentFolder.hasPrefix("/") || newAgentFolder.hasPrefix("~/")))
+                    Spacer()
+                    Button("Add Folder…", action: addFolder)
+                        .help("Choose a folder, then the agent that reads it, or name a new custom agent")
                 }
+            } header: {
+                Text("Your Folders")
             }
             .disabled(damaged || !loaded)
         }

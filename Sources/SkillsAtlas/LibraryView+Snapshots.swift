@@ -116,10 +116,25 @@ extension LibraryView {
             return
         }
         if only == "settings" {
-            // Opens the Settings scene the way the app menu does, then captures its window.
-            NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-            await SnapshotCapture.settle(1.5)
-            SnapshotCapture.capture("settings")
+            // Each Settings tab, hosted in one window like the MCP mode: a snapshot run can't always
+            // open the Settings scene. The tab follows its stored preference, so changing that
+            // switches tabs in place.
+            NSApp.windows.filter(\.isVisible).forEach { $0.orderOut(nil) }
+            let tabs = SettingsTab.allCases.filter { $0 != .mcp }
+            UserDefaults.standard.set(tabs[0].rawValue, forKey: SettingsTab.key)
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 520),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.contentView = NSHostingView(rootView: SettingsView(model: model))
+            window.center()
+            window.makeKeyAndOrderFront(nil)
+            await SnapshotCapture.settle(2)
+            for tab in tabs {
+                window.title = tab.title
+                UserDefaults.standard.set(tab.rawValue, forKey: SettingsTab.key)
+                await SnapshotCapture.settle(1)
+                SnapshotCapture.capture("settings-\(tab.rawValue)")
+            }
+            window.orderOut(nil)
             NSApp.terminate(nil)
             return
         }
