@@ -115,6 +115,41 @@ struct MatchCopiesTests {
     }
 }
 
+extension MatchCopiesTests {
+    /// Keeping one version replaces a copy that syncs through iCloud, and the next sync carries it to the other Macs.
+    @Test func replacesAnICloudCopyAndSyncsIt() async throws {
+        let first = try LibraryTests.Fixture()
+        defer { first.cleanUp() }
+        let second = try LibraryTests.Fixture()
+        defer { second.cleanUp() }
+        let cloud = first.home.appending(path: "iCloud Library")
+        let synced = try first.makeSkill(at: ".claude/skills/alpha", name: "alpha",
+                                         contents: "---\nname: alpha\ndescription: Old\n---\nOld body\n")
+        try await first.library.prepareICloudFolder(cloud)
+        try await second.library.prepareICloudFolder(cloud)
+        _ = try await first.library.addAllToICloud(first.library.scan(iCloudEnabled: true).skills)
+        _ = try await second.library.syncICloud()
+        let newer = try first.makeSkill(at: ".agents/skills/alpha", name: "alpha",
+                                        contents: "---\nname: alpha\ndescription: New\n---\nNew body\n")
+
+        let skill = try #require(await first.library.scan(iCloudEnabled: true).skills.first { $0.id == "alpha" })
+        let cloudCopy = try #require(skill.locations.first { $0.folder.path == synced.path })
+        #expect(cloudCopy.isICloudManaged)
+        #expect(Skill.matchSkip(cloudCopy) == nil)
+        #expect(Skill.matchSkip(cloudCopy, movingFolders: true) != nil)
+        let source = try #require(skill.locations.first { $0.folder.path == newer.path })
+        let report = try await first.library.matchCopies(of: skill, to: source)
+        #expect(report.failed.isEmpty)
+        #expect(report.replaced.map(\.folder.path) == [synced.path])
+
+        let pushed = try await first.library.syncICloud()
+        #expect(pushed.issues.isEmpty)
+        _ = try await second.library.syncICloud()
+        let other = try #require(await second.library.scan(iCloudEnabled: true).skills.first { $0.id == "alpha" }?.locations.first)
+        #expect(other.manifest.description == "New")
+    }
+}
+
 /// Installs a skill from a fake GitHub repository, then exercises updates, backups and rollback.
 struct UpdateTests {
     let github = FakeGitHub([

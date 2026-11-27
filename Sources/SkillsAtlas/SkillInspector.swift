@@ -103,10 +103,10 @@ struct SkillInspector: View {
             Button("Cancel", role: .cancel) {}
         } message: { action in
             switch action {
-            case .add(_, let agent):
-                Text("Atlas will share this folder, including its supporting files, with \(agent.name) on your other Macs.")
+            case .add:
+                Text("Atlas shares this folder, including its supporting files, with your other Macs. Each one installs it for the same agents.")
             case .stop:
-                Text("Atlas removes the shared copy from iCloud Drive. Each Mac keeps its installed copy.")
+                Text("Atlas removes this skill from iCloud Drive. Each Mac keeps the copy it has.")
             case .restore:
                 EmptyView()
             }
@@ -347,16 +347,16 @@ struct SkillInspector: View {
                     LocationRow(
                         location: row,
                         installation: installationDetails[row.id],
-                        cloudAgents: model.iCloudEnabled && !model.iCloudWorking &&
-                            row.scope == .personal && !row.linked && !row.isICloudManaged && row.manifest.warning == nil
-                            ? row.agents : [],
-                        canStopSyncing: row.isICloudManaged && !model.iCloudWorking,
+                        canAddToICloud: model.iCloudEnabled &&
+                            row.scope == .personal && !row.linked && !row.isICloudCopy && row.manifest.warning == nil,
+                        canStopSyncing: row.isICloudManaged,
+                        iCloudState: row.isICloudManaged ? model.iCloudStates[row.manifest.name] : nil,
                         open: {
                             locationID = row.id
                             tab = .instructions
                         },
                         trash: { model.reviewRemoval(of: skill, location: row) },
-                        addToICloud: { cloudAction = .add(row, $0) },
+                        addToICloud: { cloudAction = .add(row) },
                         stopSyncing: { cloudAction = .stop(row) },
                         openDirectorySkill: openDirectorySkill,
                         reviewInstall: { model.reviewImport(folder: row.folder) },
@@ -471,11 +471,12 @@ struct SkillInspector: View {
 private struct LocationRow: View {
     let location: SkillLocation
     let installation: SkillInstallationDetails?
-    let cloudAgents: [Agent]
+    let canAddToICloud: Bool
     let canStopSyncing: Bool
+    var iCloudState: ICloudSkillState?
     let open: () -> Void
     let trash: () -> Void
-    let addToICloud: (Agent) -> Void
+    let addToICloud: () -> Void
     let stopSyncing: () -> Void
     let openDirectorySkill: (DirectorySkill) -> Void
     let reviewInstall: () -> Void
@@ -485,7 +486,7 @@ private struct LocationRow: View {
 
     private var scopeLabel: String {
         let scope = if location.isICloudManaged {
-            "\(location.scope.rawValue) · iCloud Sync"
+            "\(location.scope.rawValue) · iCloud \(iCloudState?.title ?? "Sync")"
         } else if location.linked {
             "\(location.scope.rawValue) · Linked folder"
         } else {
@@ -524,20 +525,8 @@ private struct LocationRow: View {
                     }
                     if canStopSyncing {
                         Button("Stop Syncing…", action: stopSyncing)
-                    } else if cloudAgents.count == 1, let agent = cloudAgents.first {
-                        Button("Add to iCloud…") { addToICloud(agent) }
-                    } else if !cloudAgents.isEmpty {
-                        Menu("Add to iCloud") {
-                            ForEach(cloudAgents) { agent in
-                                Button { addToICloud(agent) } label: {
-                                    Label {
-                                        Text("\(agent.name)…")
-                                    } icon: {
-                                        AgentLogo.menuImage(for: agent)
-                                    }
-                                }
-                            }
-                        }
+                    } else if canAddToICloud {
+                        Button("Add to iCloud…", action: addToICloud)
                     }
                     if location.canRemove {
                         Divider()

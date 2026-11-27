@@ -10,6 +10,8 @@ struct RemoveSkillSheet: View {
     @State private var selected: Set<String>
     @State private var failures: [SkillRemovalFailure] = []
     @State private var removing = false
+    /// For a synced copy: also take it out of iCloud and off the other Macs.
+    @State private var everyMac = false
     /// Set when the copies went to the Trash while their agents are running, so the sheet stays to say so.
     @State private var finished: (agents: Set<Agent>, running: [RunningAgent])?
 
@@ -99,7 +101,9 @@ struct RemoveSkillSheet: View {
             .disabled(removing)
 
             VStack(alignment: .leading, spacing: AtlasSpace.xs) {
-                if chosenCopies.contains(where: \.isICloudCopy) {
+                if chosenCopies.contains(where: \.isICloudManaged) {
+                    ICloudRemovalChoice(everyMac: $everyMac, count: 1).disabled(removing)
+                } else if chosenCopies.contains(where: \.isICloudCopy) {
                     Label("Shared copies stay in iCloud and on your other Macs.", systemImage: "icloud")
                 }
                 let stranded = strandedLinks
@@ -204,7 +208,7 @@ struct RemoveSkillSheet: View {
 
     private func remove(_ targets: [SkillLocation]) async {
         let agents = Set(targets.flatMap(\.agents))
-        failures = await model.remove(targets)
+        failures = await model.remove(targets, everyMac: everyMac)
         let succeeded = Set(targets.map(\.id)).subtracting(failures.map(\.id))
         copies.removeAll { succeeded.contains($0.id) }
         selected.subtract(succeeded)
@@ -212,5 +216,27 @@ struct RemoveSkillSheet: View {
         let running = await model.runningAgents(affecting: agents)
         removing = false
         if running.isEmpty { dismiss() } else { finished = (agents, running) }
+    }
+}
+
+/// For removing synced copies: from this Mac only, or from every Mac. Both Remove sheets use it.
+struct ICloudRemovalChoice: View {
+    @Binding var everyMac: Bool
+    /// How many of the chosen copies sync, for the wording.
+    let count: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AtlasSpace.xs) {
+            Picker(count == 1 ? "Synced copy" : "Synced copies", selection: $everyMac) {
+                Text("Remove from this Mac only").tag(false)
+                Text("Remove from every Mac").tag(true)
+            }
+            .pickerStyle(.radioGroup)
+            .labelsHidden()
+            Text(everyMac
+                 ? "Atlas removes \(count == 1 ? "it" : "them") from iCloud, and your other Macs move their copies to the Trash on their next sync. A Mac where a skill changed keeps it."
+                 : "Your other Macs keep \(count == 1 ? "it" : "them"). Bring \(count == 1 ? "it" : "them") back here from iCloud Sync → Removed from This Mac.")
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }

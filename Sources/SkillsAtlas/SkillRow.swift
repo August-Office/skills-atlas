@@ -7,6 +7,7 @@ private struct SkillRow: View {
     /// The agent set most skills in the list share. A row shows its agents only when they differ,
     /// so the strip marks the exceptions instead of repeating "+14" on every row.
     let usualAgents: [Agent]
+    var iCloudState: ICloudSkillState?
     @AppStorage(AuthorProfiles.settingKey) private var showProfiles = true
 
     private var agents: [Agent] {
@@ -32,6 +33,13 @@ private struct SkillRow: View {
                             .foregroundStyle(AtlasColor.muted)
                             .accessibilityLabel("Multiple instruction versions")
                             .help("Copies of this skill have different instructions")
+                    }
+                    if let iCloudState, iCloudState != .removedHere {
+                        Image(systemName: iCloudState.icon)
+                            .font(AtlasFont.metadata)
+                            .foregroundStyle(iCloudState.needsAttention ? AtlasColor.warning : AtlasColor.muted)
+                            .accessibilityLabel("iCloud: \(iCloudState.title)")
+                            .help("iCloud: \(iCloudState.title)")
                     }
                     Spacer(minLength: 4)
                     if agents != usualAgents {
@@ -92,9 +100,10 @@ struct HighlightedSkillRow: View {
     let skill: Skill
     let highlighted: Bool
     var usualAgents: [Agent] = []
+    var iCloudState: ICloudSkillState?
 
     var body: some View {
-        SkillRow(skill: skill, usualAgents: usualAgents)
+        SkillRow(skill: skill, usualAgents: usualAgents, iCloudState: iCloudState)
             // Matches the list's own rounded selection, reaching past the row insets.
             .background {
                 if highlighted { SkillRowSelection.shape.fill(AtlasColor.selected).padding(SkillRowSelection.outset) }
@@ -114,7 +123,8 @@ struct SkillListRow: View {
         let highlighted = several ? model.multiSelection.contains(skill.id) : model.selectedSkillID == skill.id
         // The highlight is a row input: the table doesn't redraw row backgrounds when selection is
         // set from code (⌘A from the sidebar), only when the row changes.
-        HighlightedSkillRow(skill: skill, highlighted: several && highlighted, usualAgents: usualAgents)
+        HighlightedSkillRow(skill: skill, highlighted: several && highlighted, usualAgents: usualAgents,
+                            iCloudState: model.iCloudState(for: skill))
             // A rounded pill inset from the edges, like the sidebar, instead of a full-width slab.
             .listRowBackground(
                 ZStack {

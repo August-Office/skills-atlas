@@ -3,8 +3,7 @@
 # Tests/Snapshots. Exits non-zero when a screen changed more than the tolerance allows.
 #
 #   scripts/snapshots.sh                 Build, render, compare.
-#   scripts/snapshots.sh --record        Render and replace the baselines.
-#   scripts/snapshots.sh --record home   Replace only the baselines these modes render.
+#   scripts/snapshots.sh --record        Render and replace the baselines (only the named modes' when given).
 #   scripts/snapshots.sh --skip-build    Reuse the debug build already in .build.
 #   scripts/snapshots.sh home health     Only these modes.
 #
@@ -26,14 +25,14 @@ for argument in "$@"; do
     case "$argument" in
         --record) record=1 ;;
         --skip-build) build=0 ;;
-        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
         -*) echo "Unknown option $argument" >&2; exit 64 ;;
         *) requested+=("$argument") ;;
     esac
 done
 
 # Modes that draw both appearances themselves, and modes that draw one and run twice.
-both=(home quickfind highlight health activity)
+both=(home quickfind highlight health activity icloud)
 single=(narrow sidebar settings)
 if [[ ${#requested[@]} -gt 0 ]]; then
     modes=("${requested[@]}")
@@ -63,11 +62,14 @@ fi
 # A copy of the fixture with one modification time, so dates in the UI don't follow the checkout.
 # Setting an older modification time also pulls the creation time back on APFS. The copy lives at
 # a fixed path because the inspector shows folder paths, and a checkout path would differ per machine.
+# Each run gets a fresh copy, since some modes (icloud) change skill folders.
 fixture="/private/tmp/skills-atlas-fixture"
-rm -rf "$fixture"
-mkdir -p "$fixture"
-cp -R Tests/Fixtures/SnapshotLibrary/. "$fixture/"
-find "$fixture" -exec touch -t 202606010900 {} +
+fresh_fixture() {
+    rm -rf "$fixture"
+    mkdir -p "$fixture"
+    cp -R Tests/Fixtures/SnapshotLibrary/. "$fixture/"
+    find "$fixture" -exec touch -t 202606010900 {} +
+}
 
 in_set() {
     local wanted="$1"
@@ -80,6 +82,7 @@ in_set() {
 render() {
     local mode="$1" appearance="$2" folder="$3"
     mkdir -p "$folder"
+    fresh_fixture
     # The debug binary keeps preferences under its executable name. A mode that flips a setting
     # (the sidebar run opens Library Tools) would otherwise leak into the next run.
     defaults delete SkillsAtlas >/dev/null 2>&1 || true
@@ -123,12 +126,10 @@ for ignored in home-search-results quickfind-light-empty-w1 quickfind-dark-empty
 done
 
 if [[ $record == 1 ]]; then
-    # Recording a subset must not touch the baselines of modes it didn't render.
-    if [[ ${#requested[@]} -gt 0 ]]; then
-        "$differ" record "$raw" "$baselines" --keep-others
-    else
-        "$differ" record "$raw" "$baselines"
-    fi
+    # Recording some modes replaces only their baselines. A full run starts the folder afresh, so
+    # baselines for screens that no longer render go away.
+    [[ ${#requested[@]} -eq 0 ]] && rm -f "$baselines"/*.png
+    "$differ" record "$raw" "$baselines"
     exit 0
 fi
 

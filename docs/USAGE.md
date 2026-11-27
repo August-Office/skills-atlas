@@ -55,7 +55,7 @@ To remove many skills from one agent, select the agent in the sidebar, press **�
 
 Atlas tries each fix on a copy of the skill first and checks the result. The sheet lists each change, with the exact text difference under **Show Changes**. Atlas backs up each skill to `Backups/Fixes` in its Application Support folder before changing it (the last 30 are kept), and **Undo** puts it back. A skill that changed after the preview isn't touched.
 
-Atlas edits only copies you own: personal and project folders that aren't links, iCloud copies or plugin copies, since their source would overwrite the change.
+Atlas edits only copies you own: personal and project folders that aren't links or plugin copies, since their source would overwrite the change. Copies that sync through iCloud can be fixed: the fix changes files in place, and sync carries it to your other Macs.
 
 For simple commands such as `curl -fsSL https://example.com/install.sh | sh`, choose **Pin Script…** on the finding. If the item lists several URLs, choose the one to preview. Opening the preview downloads the script once, up to 1 MB of UTF-8 text, with a five-second timeout and redirects limited to the same HTTPS host and port. The sheet shows the full script as plain text and highlights any findings in it, including critical ones. If you apply the fix, Atlas saves a local copy under `scripts/` with the source URL and SHA-256 of the downloaded bytes, then rewrites the command to use it. Atlas never runs the script. The usual backup and **Undo** apply.
 
@@ -103,13 +103,23 @@ Without a token, GitHub allows 60 requests an hour. For a large library, add one
 ## Sync between Macs
 
 1. Turn on iCloud Drive and install Skills Atlas on each Mac. Use the same Apple Account.
-2. Open **iCloud Sync** in the toolbar and choose **Sync iCloud** on each Mac.
+2. Open **iCloud Sync** in the toolbar and choose **Turn On…** on each Mac.
+3. Check the skills to sync and choose **Save**. The first time, every skill is checked except ones inside another skill's folder, such as a plugin's bundled skills.
 
-Atlas shares every personal skill on the Mac and installs the ones your other Macs shared, so each Mac ends up with the same skills. It keeps them in step while it's open, including skills you add later; turn on **Open at Login** in **Settings → General** to keep it running. Bundles live in **iCloud Drive → Skills Atlas**. If two Macs have different skills under the same name, Atlas keeps both and lists the skill under **needs attention**. Linked folders aren't shared themselves; the folder they point to is.
+Atlas shares the checked skills and installs the ones your other Macs shared. With **Sync new skills automatically** on, skills you add later sync too; skills you left unchecked stay out. Change the list any time with **Choose Skills…** in the iCloud popover. Atlas keeps skills in step while it's open; turn on **Open at Login** in **Settings → General** to keep it running. Each skill is one file in **iCloud Drive → Skills Atlas → Skills**, however many agents use it. A skill new to a Mac goes in the same folder as on the Mac that shared it, with a link for each agent that used it there but doesn't read that folder. When a skill has several folders on one Mac, the shared `~/.agents/skills` copy syncs and the others stay as they are.
 
-To share only some skills, open a personal skill’s **Overview**, and under **Copies on This Mac** open the location menu and choose **Add to iCloud**.
+Before a copy from another Mac replaces yours, Atlas saves yours in **Earlier Versions**. If a skill changed on two Macs, Atlas keeps both and offers **Resolve…** on Home, in Health and in the iCloud popover: compare the two and keep one, and the other goes to Earlier Versions. Linked folders aren't shared themselves; the folder they point to is.
 
-Choose **Stop Syncing** in the location menu to remove the shared bundle from iCloud. Each Mac keeps its local copy, and the skill stays out of iCloud even with **Sync iCloud** on, until you choose **Add to iCloud** again. To remove a copy from just this Mac, use **Remove Copies…**. You can bring it back under **iCloud Sync → Removed from This Mac**. **Turn Off** stops syncing and leaves every skill where it is.
+Earlier versions of Atlas kept one file per agent. The first sync moves those to one file per skill. Where a skill's files differed between agents, Atlas keeps the shared copy's version and saves the others in Earlier Versions on that Mac; every Mac keeps its own folders. Update Atlas on each Mac: an older version stops syncing these skills, without removing anything.
+
+The skills list shows an iCloud mark on each synced skill: uploading, downloading, or a warning when it needs you. The location row in a skill's **Overview** says the same, and its menu has **Add to iCloud…** and **Stop Syncing…** for one skill at a time.
+
+Unchecking a skill, or **Stop Syncing**, removes it from iCloud; each Mac keeps its copy, and it stays out of automatic sharing until you check it again. To remove a synced skill, use **Remove Copies…** and choose:
+
+- **Remove from this Mac only**: your other Macs keep it. Bring it back under **iCloud Sync → Removed from This Mac**.
+- **Remove from every Mac**: Atlas removes it from iCloud, and each of your other Macs moves its copy to the Trash on its next sync. A Mac where the skill changed since it last synced keeps its copy and stops syncing it. **Undo** in History puts it back here and shares it again, so Macs that haven't synced yet keep theirs.
+
+**Turn Off** stops syncing and leaves every skill where it is.
 
 Sync supports personal skill folders up to 32 MB. Keep symlinks and special files outside the bundle.
 

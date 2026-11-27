@@ -94,11 +94,12 @@ struct DirectInstallRecommendationTests {
         defer { second.cleanUp() }
         let cloud = first.home.appending(path: "iCloud Library")
         try await first.library.prepareICloudFolder(cloud)
+        try await second.library.prepareICloudFolder(cloud)
         let source = try first.makeSkill(at: "source/example")
         _ = try await first.library.install(folder: source, agent: .codex, project: nil)
         let original = try #require(await first.library.scan().skills.first?.locations.first)
-        try await first.library.addToICloud(original, agent: .codex, folder: cloud)
-        _ = try await second.library.syncICloud(folder: cloud)
+        try await first.library.addToICloud(original)
+        _ = try await second.library.syncICloud()
 
         let sharedDirect = await first.library.scan(iCloudEnabled: true).skills.flatMap(\.locations)
         let restored = try #require(await second.library.scan(iCloudEnabled: true).skills.first?.locations.first)

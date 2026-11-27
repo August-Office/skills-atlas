@@ -17,7 +17,8 @@ public struct SkillInstallationDetails: Sendable {
 extension SkillLocation {
     public var canReinstallInPlace: Bool {
         (scope == .personal || scope == .project) && removalKind == .folder && !linked
-            && !isICloudCopy && !isICloudManaged && !hasUncomparedContents
+            // A synced copy came from iCloud; reinstalling would record it as a direct install.
+            && !isICloudCopy && !hasUncomparedContents
             && fingerprint != nil && manifest.warning == nil && isInstallableSkillName(manifest.name)
     }
 }

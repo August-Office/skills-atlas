@@ -78,6 +78,8 @@ public struct RemovalRecord: Codable, Sendable, Equatable {
     public let removalKind: SkillRemovalKind
     public let history: Library.Seen?
     public let fingerprint: String?
+    /// The skill's name in iCloud when it was removed from every Mac too. Undo shares it again.
+    public var removedFromEveryMac: String?
 
     public init(location: SkillLocation, trashed: URL, history: Library.Seen?) {
         locationID = location.id

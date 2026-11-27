@@ -51,6 +51,17 @@ First public release (0.1.0). When it ships, this section becomes `## [0.1.0] - 
 - **Home** merges the old Discover page: one search box searches Skills.sh or your library, with topic shortcuts, **Featured Collections** of open-source skill repositories, and a Popular list that loads only when you ask.
 - **Quick Find** (⌥⌘K) searches your library from any app. Change the shortcut and turn on **Open at Login** in Settings.
 - **Sync iCloud** shares every personal skill and installs what your other Macs shared, so each Mac has the same skills. Stop Syncing keeps a skill out until you add it again.
+- iCloud sync keeps this Mac's copy in Earlier Versions before a copy from another Mac replaces it.
+- When a skill changed on this Mac and on another Mac, **Resolve…** (on Home, in Health and in the iCloud popover) compares the two copies and keeps one; the other is saved in Earlier Versions.
+- iCloud keeps one file per skill instead of one per agent, so a skill can no longer sync as several copies that drift apart. A skill new to a Mac goes in the folder it had on the sending Mac, with links for the other agents that used it. Files from earlier builds move over on the first sync; differing versions are saved in Earlier Versions.
+- **Choose Skills…** lists every personal skill with a checkbox, and **Sync new skills automatically** decides whether skills added later sync. Skills inside another skill's folder are left out by default. Turning sync on opens the list instead of sharing everything at once.
+- The skills list and a skill's Overview show each synced skill's state: synced, uploading, downloading, or needing attention. The iCloud popover is a short summary, with problems and removed skills folded away.
+- Removing a synced skill asks whether to remove it from this Mac only or from every Mac. Other Macs move their copy to the Trash, except a Mac where it changed, which keeps it.
+- iCloud sync starts within a second or two of a change, in iCloud Drive or in a synced folder, instead of on a 30-second timer. While files are uploading or downloading Atlas checks every 15 seconds; otherwise a check every 5 minutes catches anything missed.
+- When two Macs write the same skill to iCloud at the same moment, Atlas keeps the newer copy and saves the other to Earlier Versions, instead of asking you to resolve it in Finder.
+- **Remove from every Mac** is also offered when removing several skills at once, and **Undo** in History shares the skill again.
+- Health fixes and script pinning work on copies that sync through iCloud; the change syncs to your other Macs.
+- A synced skill deleted outside Atlas, such as in Finder, stays deleted: it's listed under **Removed from This Mac** with **Restore**, instead of downloading again on the next sync.
 - Author avatars and GitHub profiles for skills from GitHub, cached on disk for a day. Turn them off in Settings.
 - Syntax colouring for scripts in the Files tab and in diffs. Invisible characters that can disguise code, such as right-to-left overrides, show as visible markers.
 - `atlas` command-line help for every command, `atlas --version`, and shell completions (`--generate-completion-script zsh|bash|fish`).

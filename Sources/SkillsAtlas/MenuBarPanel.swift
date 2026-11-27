@@ -260,11 +260,12 @@ struct MenuBarPanel: View {
 
     private var iCloudDetail: (text: String, attention: Bool) {
         if model.iCloudError != nil { return ("Couldn’t sync", true) }
-        if model.iCloudWorking { return ("Syncing…", false) }
+        if model.iCloudSyncing { return ("Syncing…", false) }
         guard let report = model.iCloudReport else { return ("Waiting to sync", false) }
         if report.downloading > 0 { return ("Downloading \(report.downloading)", false) }
+        if !report.conflicts.isEmpty { return ("\(report.conflicts.count) to resolve", true) }
         if !report.issues.isEmpty { return ("\(report.issues.count) \(report.issues.count == 1 ? "issue" : "issues")", true) }
-        return ("\(report.count) \(report.count == 1 ? "skill" : "skills") synced", false)
+        return ("\(report.count) \(report.count == 1 ? "skill" : "skills") synced", model.iCloudNeedsAttention)
     }
 
     private var activeProject: ProjectStatus? {

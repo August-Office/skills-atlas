@@ -60,12 +60,9 @@ struct LibraryView: View {
             }
         }
         .task(id: model.iCloudEnabled) {
+            // Watches the iCloud folder and keeps a fallback timer while sync is on; see LibraryModel.
             guard model.iCloudEnabled else { return }
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(30)) }
-                catch { return }
-                await model.syncICloud()
-            }
+            await model.keepICloudInStep()
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await model.syncICloud() } }
@@ -123,6 +120,8 @@ struct LibraryView: View {
         .sheet(isPresented: $model.showingCollections, onDismiss: model.runAfterSheet) { CollectionsView(model: model) }
         .sheet(isPresented: $model.showingMatrix) { AvailabilityMatrixView(model: model) }
         .sheet(isPresented: $model.tidyingUp) { TidyUpSheet(model: model) }
+        .sheet(isPresented: $model.resolvingICloudConflicts) { ICloudConflictSheet(model: model) }
+        .sheet(isPresented: $model.choosingICloudSkills) { ICloudSkillsSheet(model: model) }
         .sheet(item: $model.portabilitySheet, onDismiss: model.runAfterSheet) { PortabilitySheetView(sheet: $0, model: model) }
         .alert("Rename Project", isPresented: Binding(get: { renamingProject != nil }, set: { if !$0 { renamingProject = nil } })) {
             TextField("Name", text: $projectName)
@@ -186,7 +185,8 @@ struct LibraryView: View {
                               openLibrary()
                               search = query
                           },
-                          openICloud: { showICloud = true })
+                          openICloud: { showICloud = true },
+                          openTool: { filter = $0 })
         case .activity:
             ActivityView(model: model, openSkill: { openLibrary(skillID: $0) },
                          unusedSummary: model.unusedSkillsSummary)
@@ -319,7 +319,7 @@ struct LibraryView: View {
     }
 
     private var iCloudIcon: String {
-        if model.iCloudError != nil || model.iCloudReport?.issues.isEmpty == false {
+        if model.iCloudNeedsAttention {
             return "exclamationmark.icloud"
         }
         return model.iCloudEnabled ? "checkmark.icloud" : "icloud"
