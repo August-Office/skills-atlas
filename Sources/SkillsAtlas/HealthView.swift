@@ -79,6 +79,7 @@ struct HealthView: View {
             .frame(maxWidth: AtlasSpace.pageWidth, alignment: .leading)
             .padding(AtlasSpace.page)
             .frame(maxWidth: .infinity)
+            .atlasPageEnd()
         }
         .background(AtlasColor.canvas)
         .foregroundStyle(AtlasColor.ink)

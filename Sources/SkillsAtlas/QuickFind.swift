@@ -378,8 +378,10 @@ private struct QuickFindView: View {
         }
         .font(AtlasFont.caption)
         .foregroundStyle(AtlasColor.muted)
-        .padding(.horizontal, AtlasSpace.l)
-        .frame(height: 34)
+        // 20 pt in, the same as the results' leading edge, and tall enough that the labels clear
+        // the card's 34 pt corner curve instead of sitting inside it.
+        .padding(.horizontal, AtlasSpace.l + AtlasSpace.xs)
+        .frame(height: 40)
         .background(AtlasColor.inset)
     }
 

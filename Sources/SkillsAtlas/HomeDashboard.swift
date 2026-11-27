@@ -105,6 +105,7 @@ struct HomeDashboard: View {
             .frame(maxWidth: AtlasSpace.pageWidth)
             .padding(AtlasSpace.page)
             .frame(maxWidth: .infinity)
+            .atlasPageEnd()
         }
         .background(AtlasColor.canvas)
         // Results and the source field sit below the fold: bring them up when they're asked for.
@@ -161,7 +162,7 @@ struct HomeDashboard: View {
 
     /// Points the orb's light at the pointer anywhere on Home; turns it back to rest when it leaves.
     private func pointerMoved(_ phase: HoverPhase) {
-        guard !reduceMotion, isEmptyLibrary else { return }
+        guard !reduceMotion else { return }
         switch phase {
         case .active(let location):
             guard let centre = orb.centre else { return }
@@ -201,24 +202,34 @@ struct HomeDashboard: View {
 
     // MARK: Header
 
-    /// The page's title and one line about the library. No card and no buttons: the sidebar and
-    /// toolbar already hold the ways in.
+    /// The orb beside the page's title and one line about the library. No card and no buttons:
+    /// the sidebar and toolbar already hold the ways in.
     private var header: some View {
-        VStack(alignment: .leading, spacing: AtlasSpace.xs) {
-            Text("Your Skill Library")
-                .atlasTitle()
-                .accessibilityAddTraits(.isHeader)
-            if model.hasLoaded {
-                Text(librarySummary)
-                    .font(AtlasFont.body)
-                    .foregroundStyle(AtlasColor.muted)
-                    .contentTransition(.numericText())
-                    .lineLimit(1)
-            } else {
-                AtlasProgress("Looking for skills on this Mac")
+        HStack(alignment: .center, spacing: AtlasSpace.xl) {
+            // One bitmap pixel to one point, so the dither stays crisp. The aura's empty margin is
+            // pulled in, so the orb sits close to the title.
+            HomeOrb(state: orb, space: Self.space, scale: 1)
+                .padding(-Self.orbBleed)
+            VStack(alignment: .leading, spacing: AtlasSpace.xs) {
+                Text("Your Skill Library")
+                    .atlasTitle()
+                    .accessibilityAddTraits(.isHeader)
+                if model.hasLoaded {
+                    Text(librarySummary)
+                        .font(AtlasFont.body)
+                        .foregroundStyle(AtlasColor.muted)
+                        .contentTransition(.numericText())
+                        .lineLimit(1)
+                } else {
+                    AtlasProgress("Looking for skills on this Mac")
+                }
             }
+            Spacer(minLength: 0)
         }
     }
+
+    /// The aura's empty margin round the orb's bitmap, in points at scale 1.
+    private static let orbBleed: CGFloat = 20
 
     /// "8 skills · 3 agents · 1 project", leaving out what's zero.
     private var librarySummary: String {

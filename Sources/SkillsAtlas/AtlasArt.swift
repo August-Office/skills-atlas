@@ -142,9 +142,10 @@ struct AtlasOrb: View, Animatable {
         image(render(direction: direction, glow: glow, pulse: pulse, lean: lean), ink: ink(dark: dark), dark: dark)
     }
 
-    nonisolated static func image(_ cells: [UInt8], ink: (UInt8, UInt8, UInt8, UInt8), dark: Bool) -> CGImage {
+    nonisolated static func image(_ cells: [UInt8], width: Int = grid, height: Int = grid,
+                                  ink: (UInt8, UInt8, UInt8, UInt8), dark: Bool) -> CGImage {
         let aura = dark ? darkAura : lightAura
-        var bytes = [UInt8](repeating: 0, count: grid * grid * 4)
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
         for index in cells.indices where cells[index] != 0 {
             let offset = index * 4
             if cells[index] == 1 {
@@ -163,7 +164,7 @@ struct AtlasOrb: View, Animatable {
             }
         }
         let provider = CGDataProvider(data: Data(bytes) as CFData)!
-        return CGImage(width: grid, height: grid, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: grid * 4,
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
                        space: CGColorSpace(name: CGColorSpace.sRGB)!,
                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
@@ -239,6 +240,127 @@ struct AtlasOrb: View, Animatable {
             }
         }
         return cells
+    }
+}
+
+// MARK: - Horizon
+
+extension AtlasOrb {
+    /// The landing page's footer horizon: the orb drawn large, only the top of it rising over the
+    /// bottom edge in the middle, lit from above. `columns` × `rows` cells, one cell per bitmap pixel.
+    /// Same proportions as the website's (radius 300 and centre 230 below the edge, in a band 120
+    /// tall), scaled to `rows`.
+    nonisolated static func horizonCells(columns: Int, rows: Int) -> [UInt8] {
+        let scale = Double(rows) / Horizon.siteHeight
+        let r0 = Horizon.siteRadius * scale
+        let cx = Double(columns) / 2
+        let cy = Double(rows) + Horizon.siteSink * scale
+        let lx = 0.0, ly = -1.0                                 // lit from straight above
+        let glow = Horizon.glow
+        let halo = Look.restHalo + (Look.nearHalo - Look.restHalo) * glow
+        let haloGain = 0.75 * (1 + Look.nearBoost * glow)
+
+        var cells = [UInt8](repeating: 0, count: columns * rows)
+        for row in 0..<rows {
+            for column in 0..<columns {
+                // Distances in cells, not radii: the rim and aura keep the small orb's proportions.
+                let px = Double(column) + 0.5 - cx, py = Double(row) + 0.5 - cy
+                let distance = (px * px + py * py).squareRoot()
+                let r = distance / r0
+                let t = (px * lx + py * ly) / r0
+                var light: Double
+                if r <= 1 {
+                    let edge = r0 - distance                    // cells inside the rim
+                    let body = smooth(Look.cap - Look.soft / 2, Look.cap + Look.soft / 2, t) * (0.5 + 0.3 * smooth(0, 0.9, t))
+                    let side = 0.45 + 0.55 * smooth(-0.9, 0.6, t)
+                    light = min(1, body + exp(-edge / 3.2) * side)
+                } else {
+                    light = exp(-(distance - r0) / halo) * (0.3 + 0.7 * smooth(-1, 0.7, t)) * haloGain
+                }
+                if r <= 1 || light >= 0.05, light > bayer[(row % 8) * 8 + column % 8] {
+                    if r <= 1 {
+                        cells[row * columns + column] = 1
+                    } else {
+                        let outside = distance - r0
+                        cells[row * columns + column] = UInt8(2 + (Look.bands.firstIndex { outside < $0 } ?? Look.bands.count))
+                    }
+                }
+            }
+        }
+        return cells
+    }
+
+    /// The website's horizon, in its cells: `H = { radius: 300, h: 120, sink: 230 }`, glow 0.6.
+    fileprivate enum Horizon {
+        static let siteRadius = 300.0
+        static let siteHeight = 120.0
+        static let siteSink = 230.0
+        static let glow = 0.6
+    }
+}
+
+/// The horizon that ends every full-width page: the same orb as on Home and the website, rising over
+/// the bottom edge. Drawn once per width and appearance, and held still.
+struct AtlasHorizon: View {
+    /// 100 cells: the website's 120-cell band, in proportion, at 2 pt a cell.
+    static let height: CGFloat = 200
+    /// Points per cell: 2 pt is 4 Retina pixels, so the dither stays crisp.
+    static let cell: CGFloat = 2
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        GeometryReader { proxy in
+            let columns = max(8, Int(proxy.size.width / Self.cell))
+            Image(decorative: Self.image(columns: columns, dark: colorScheme == .dark), scale: 1)
+                .resizable()
+                .interpolation(.none)
+                .frame(width: CGFloat(columns) * Self.cell, height: Self.height)
+                .frame(maxWidth: .infinity)
+        }
+        .frame(height: Self.height)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private struct Key: Hashable { let columns: Int, dark: Bool }
+    @MainActor private static var cache: [Key: CGImage] = [:]
+
+    @MainActor private static func image(columns: Int, dark: Bool) -> CGImage {
+        let key = Key(columns: columns, dark: dark)
+        if let cached = cache[key] { return cached }
+        let rows = Int(height / cell)
+        let image = AtlasOrb.image(AtlasOrb.horizonCells(columns: columns, rows: rows), width: columns, height: rows,
+                                   ink: AtlasOrb.ink(dark: dark), dark: dark)
+        // A live resize makes a new width every frame; keep the cache small.
+        if cache.count >= 24 { cache.removeAll(keepingCapacity: true) }
+        cache[key] = image
+        return image
+    }
+}
+
+extension View {
+    /// Ends a full-width page with the horizon, the way the website's footer does: it scrolls with
+    /// the page and appears at the bottom. On a page shorter than the window it sits on the window's
+    /// bottom edge rather than halfway up.
+    func atlasPageEnd() -> some View { modifier(PageEnd()) }
+}
+
+private struct PageEnd: ViewModifier {
+    /// The scroll view's visible height, so a short page can still reach the bottom edge.
+    @State private var viewport: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        VStack(spacing: 0) {
+            content
+            Spacer(minLength: 0)
+            AtlasHorizon()
+        }
+        .frame(minHeight: viewport, alignment: .top)
+        .background {
+            Color.clear
+                .containerRelativeFrame(.vertical)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport = $0 }
+        }
     }
 }
 
