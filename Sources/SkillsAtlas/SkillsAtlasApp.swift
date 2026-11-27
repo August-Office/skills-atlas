@@ -72,7 +72,11 @@ struct SkillsAtlasApp: App {
             SettingsView(model: library)
         }
 
-        MenuBarExtra(isInserted: $showsMenuBarExtra) {
+        // Left out of snapshot runs: they happen on a desktop someone is using, and a click on the
+        // orb opens its panel, which then lands in the captures. The menubar mode draws the panel
+        // in its own window, so no run needs the real item.
+        MenuBarExtra(isInserted: Binding(get: { showsMenuBarExtra && !FixtureMode.isActive },
+                                         set: { showsMenuBarExtra = $0 })) {
             MenuBarPanel(model: library, updater: updater)
         } label: {
             MenuBarIcon(model: library)

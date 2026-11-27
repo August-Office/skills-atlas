@@ -67,6 +67,37 @@ enum SnapshotCapture {
         }
     }
 
+    /// Photographs a window as the window server shows it, which keeps materials and vibrancy.
+    /// The window server can show a window differently from its frame: Mission Control draws it as
+    /// a small thumbnail somewhere else on screen, and a run shares the desktop with whoever is
+    /// using the Mac. So the image must match the window's size (for a sheet, its parent's), or it's
+    /// taken again every 0.4 seconds for up to 10 seconds, long enough for a Mission Control visit
+    /// to end. Returns false when no matching image could be taken.
+    private static func screenCapture(_ window: NSWindow, to url: URL) -> Bool {
+        let scale = window.backingScaleFactor
+        // screencapture photographs a sheet together with the window it's attached to.
+        let frame = (window.sheetParent ?? window).frame
+        let expected = (width: Int(frame.width * scale), height: Int(frame.height * scale))
+        var last = "not taken"
+        for attempt in 0..<25 {
+            if attempt > 0 { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4)) }
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            process.arguments = ["-x", "-o", "-l", "\(window.windowNumber)", url.path]
+            guard (try? process.run()) != nil else { return false }
+            process.waitUntilExit()
+            guard process.terminationStatus == 0,
+                  let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { continue }
+            // A pixel either way is rounding, not a thumbnail.
+            if abs(image.width - expected.width) <= 1 && abs(image.height - expected.height) <= 1 { return true }
+            last = "\(image.width)x\(image.height), expected \(expected.width)x\(expected.height)"
+        }
+        FileHandle.standardError.write(Data("snapshot: \(url.lastPathComponent) was \(last)\n".utf8))
+        try? FileManager.default.removeItem(at: url)
+        return false
+    }
+
     static func capture(_ name: String) {
         guard let folder else { return }
         waitForStableFrames()
@@ -75,13 +106,8 @@ enum SnapshotCapture {
         for (index, window) in windows.enumerated() {
             let suffix = window.sheetParent != nil ? "-sheet" : (index == 0 ? "" : "-w\(index)")
             let url = folder.appending(path: "\(name)\(suffix).png")
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-            process.arguments = ["-x", "-o", "-l", "\(window.windowNumber)", url.path]
-            if (try? process.run()) != nil {
-                process.waitUntilExit()
-                if process.terminationStatus == 0 { continue }
-            }
+            if screenCapture(window, to: url) { continue }
+            FileHandle.standardError.write(Data("snapshot: \(name)\(suffix) didn't match its window on screen; drawing the view instead\n".utf8))
             guard let view = window.contentView?.superview ?? window.contentView,
                   let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
             view.cacheDisplay(in: view.bounds, to: rep)

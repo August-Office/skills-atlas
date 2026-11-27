@@ -34,7 +34,7 @@ done
 
 # Modes that draw both appearances themselves, and modes that draw one and run twice.
 both=(home quickfind highlight health activity)
-single=(narrow sidebar)
+single=(narrow sidebar settings)
 if [[ ${#requested[@]} -gt 0 ]]; then
     modes=("${requested[@]}")
 else
@@ -107,6 +107,13 @@ for mode in "${modes[@]}"; do
     fi
 done
 rm -rf "$out"/part "$out"/part-*
+
+# A capture that didn't match its window on screen (Mission Control or another app's overlay
+# was in the way, since a run shares the desktop) falls back to drawing the view, which differs
+# a little from a screen capture. Say so, so a failure below isn't mistaken for a UI change.
+if grep -h "^snapshot:" "$out"/*.log 2>/dev/null; then
+    echo "Some windows were covered or shrunk on screen during the run. Leave the Mac alone and run again." >&2
+fi
 
 # Frames that depend on something the fixture can't pin down. The Skills.sh search lands in a
 # network error whose scroll position varies, and Quick Find's empty list selects whichever row is
