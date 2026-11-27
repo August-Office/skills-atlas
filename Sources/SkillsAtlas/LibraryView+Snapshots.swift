@@ -421,6 +421,11 @@ extension LibraryView {
             NSApp.terminate(nil)
             return
         }
+        if only == "icloud" {
+            await runICloudSnapshots()
+            NSApp.terminate(nil)
+            return
+        }
         if only == "bulk" {
             // Shows the selection panel and the review sheet. Never presses Move to Trash.
             filter = .agent(.codex)
@@ -682,6 +687,66 @@ extension LibraryView {
             directorySearch.submit()
             await shot("p11-discover", wait: 5)
             directorySearch.query = ""
+        }
+    }
+}
+
+extension LibraryView {
+    /// iCloud sync against a stand-in iCloud Drive in the fixture's home: four skills shared, one
+    /// changed here and on "another Mac" (a conflict), one removed from this Mac. Captures the
+    /// skills list with sync marks, Home, the popover, Choose Skills, the conflict sheet and the
+    /// remove choice, in both appearances. The script gives this mode its own copy of the fixture.
+    func runICloudSnapshots() async {
+        while !model.hasLoaded { await SnapshotCapture.settle(0.2) }
+        try? FileManager.default.createDirectory(at: model.iCloudFolder.deletingLastPathComponent(), withIntermediateDirectories: true)
+        await model.enableICloud()
+        let shared = Array(await model.iCloudChoices().filter { !$0.isNested }.prefix(4))
+        _ = await model.applyICloudChoices(add: shared.map(\.location), stop: [], exclude: [], syncNewSkills: true)
+        if let first = shared.first {
+            try? await model.library.debugChangeICloudCopy(of: first.name, notes: "Edited on the MacBook Air.\n", hoursAgo: 5)
+            try? "Edited on this Mac.\n".write(to: first.location.folder.appending(path: "notes.md"), atomically: true, encoding: .utf8)
+        }
+        if shared.count == 4, let last = shared.last { try? FileManager.default.removeItem(at: last.location.folder) }
+        await model.syncICloud(reloadCatalog: true)
+        for _ in 0..<50 where model.iCloudConflicts.isEmpty { await SnapshotCapture.settle(0.2) }
+
+        let synced = shared.dropFirst().first.flatMap { choice in model.skills.first { $0.manifest.name == choice.name } }
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            NSApp.appearance = NSAppearance(named: appearance)
+            let mode = appearance == .aqua ? "light" : "dark"
+            SnapshotCapture.prepareWindow(width: 1240, height: 800)
+            filter = .all
+            model.selectedSkillID = synced?.id
+            await SnapshotCapture.settle(1.5)
+            SnapshotCapture.capture("icloud-library-\(mode)")
+            filter = .home
+            await SnapshotCapture.settle(1.5)
+            SnapshotCapture.capture("icloud-home-\(mode)")
+        }
+
+        // The popover opens from a click on the toolbar, and attached sheets don't capture the same
+        // way every run, so each is hosted in a window of its own size.
+        NSApp.windows.filter(\.isVisible).forEach { $0.orderOut(nil) }
+        func host(_ view: some View, _ name: String, size: NSSize? = nil, wait: Double = 1.2) async {
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                NSApp.appearance = NSAppearance(named: appearance)
+                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 400),
+                                      styleMask: [.titled], backing: .buffered, defer: false)
+                let hosting = NSHostingView(rootView: view)
+                window.contentView = hosting
+                window.setContentSize(size ?? hosting.fittingSize)
+                window.center()
+                window.makeKeyAndOrderFront(nil)
+                await SnapshotCapture.settle(wait)
+                SnapshotCapture.capture("\(name)-\(appearance == .aqua ? "light" : "dark")")
+                window.orderOut(nil)
+            }
+        }
+        await host(ICloudSyncPopover(model: model), "icloud-popover")
+        await host(ICloudSkillsSheet(model: model), "icloud-choose", size: NSSize(width: 600, height: 640), wait: 2)
+        await host(ICloudConflictSheet(model: model), "icloud-conflict", size: NSSize(width: 820, height: 620), wait: 2.5)
+        if let skill = synced, let location = skill.locations.first(where: \.isICloudManaged) {
+            await host(RemoveSkillSheet(request: RemovalRequest(skill: skill, location: location), model: model), "icloud-remove")
         }
     }
 }

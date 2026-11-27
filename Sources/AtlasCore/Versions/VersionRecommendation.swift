@@ -79,7 +79,7 @@ extension Skill {
 
     private func isRedundantRemovalCandidate(_ copy: SkillLocation) -> Bool {
         guard copy.isVisibleToAgents, copy.scope == .personal, copy.removalKind == .folder, !copy.linked,
-              !copy.hasLocalModifications, !copy.hasUncomparedContents, !copy.isICloudCopy, !copy.isICloudManaged else { return false }
+              !copy.hasLocalModifications, !copy.hasUncomparedContents, !copy.keepsFolderForICloud else { return false }
         let folder = copy.folder.standardizedFileURL.path
         let prefix = folder + "/"
         return !locations.contains { other in

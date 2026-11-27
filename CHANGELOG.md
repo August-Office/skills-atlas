@@ -58,6 +58,9 @@ First public release (0.1.0). When it ships, this section becomes `## [0.1.0] - 
 - The skills list and a skill's Overview show each synced skill's state: synced, uploading, downloading, or needing attention. The iCloud popover is a short summary, with problems and removed skills folded away.
 - Removing a synced skill asks whether to remove it from this Mac only or from every Mac. Other Macs move their copy to the Trash, except a Mac where it changed, which keeps it.
 - iCloud sync starts within a second or two of a change, in iCloud Drive or in a synced folder, instead of on a 30-second timer. While files are uploading or downloading Atlas checks every 15 seconds; otherwise a check every 5 minutes catches anything missed.
+- When two Macs write the same skill to iCloud at the same moment, Atlas keeps the newer copy and saves the other to Earlier Versions, instead of asking you to resolve it in Finder.
+- **Remove from every Mac** is also offered when removing several skills at once, and **Undo** in History shares the skill again.
+- Health fixes and script pinning work on copies that sync through iCloud; the change syncs to your other Macs.
 - A synced skill deleted outside Atlas, such as in Finder, stays deleted: it's listed under **Removed from This Mac** with **Restore**, instead of downloading again on the next sync.
 - Author avatars and GitHub profiles for skills from GitHub, cached on disk for a day. Turn them off in Settings.
 - Syntax colouring for scripts in the Files tab and in diffs. Invisible characters that can disguise code, such as right-to-left overrides, show as visible markers.

@@ -205,8 +205,13 @@ extension Library {
     }
 
     func receipt(for location: SkillLocation, history: History?) -> InstallReceipt? {
-        guard let seen = history?.locations[location.id], let installation = seen.installation,
-              seen.identity == FileIdentity(location.folder.resolvingSymlinksInPath()) else { return nil }
+        receipt(forFolder: location.folder, history: history)
+    }
+
+    /// The Atlas receipt for the skill folder at `folder`, when it's still the folder Atlas recorded.
+    func receipt(forFolder folder: URL, history: History?) -> InstallReceipt? {
+        guard let seen = history?.locations[folder.appending(path: "SKILL.md").path], let installation = seen.installation,
+              seen.identity == FileIdentity(folder.resolvingSymlinksInPath()) else { return nil }
         return InstallReceipt(installation)
     }
 
@@ -218,12 +223,19 @@ extension Library {
     /// Backs up a copy on request.
     @discardableResult
     public func backUp(_ location: SkillLocation, pinned: Bool = false, policy: BackupPolicy = .standard) throws -> BackupVersion {
-        let folder = try replaceableFolder(location)
+        try backUp(folder: replaceableFolder(location), name: location.manifest.name, reason: .manual, pinned: pinned, policy: policy)
+    }
+
+    /// Saves the skill folder at `folder` to Earlier Versions under `name`, with its install record
+    /// and declared version, then prunes older backups.
+    @discardableResult
+    func backUp(folder: URL, name: String, reason: BackupVersion.Reason, pinned: Bool = false,
+                policy: BackupPolicy = .standard) throws -> BackupVersion {
         let inventory = try PackageScanner.inventory(of: folder)
         guard let fingerprint = inventory.fingerprint else { throw AtlasError("Atlas can’t fingerprint this copy, so it can’t back it up.") }
-        let backup = try backups.save(folder, name: location.manifest.name, fingerprint: fingerprint, reason: .manual,
-                                      pinned: pinned, receipt: receipt(for: location), version: location.manifest.version,
-                                      lock: cliLockSnapshot(for: folder))
+        let backup = try backups.save(folder, name: name, fingerprint: fingerprint, reason: reason, pinned: pinned,
+                                      receipt: receipt(forFolder: folder, history: try? loadHistory()),
+                                      version: (try? inspect(folder: folder))?.version, lock: cliLockSnapshot(for: folder))
         backups.prune(policy, keeping: [backup.id])
         return backup
     }

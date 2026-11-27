@@ -24,6 +24,10 @@ struct ICloudSkillsSheet: View {
     private var toStop: [ICloudSyncChoice] { choices.filter { !checked.contains($0.name) && $0.isSynced } }
 
     var body: some View {
+        // Filtered once per render: the rows, the divider check and Check All all read it.
+        let visible = self.visible
+        let lastID = visible.last?.id
+        let allChecked = visible.allSatisfy { checked.contains($0.name) }
         VStack(alignment: .leading, spacing: AtlasSpace.l) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Choose Skills to Sync").atlasHeading().accessibilityAddTraits(.isHeader)
@@ -47,9 +51,9 @@ struct ICloudSkillsSheet: View {
 
             HStack(spacing: AtlasSpace.s) {
                 AtlasSearchField(prompt: "Filter skills", accessibilityTitle: "Filter skills", text: $query, focus: $searchFocused)
-                Button(visible.allSatisfy { checked.contains($0.name) } ? "Uncheck All" : "Check All") {
+                Button(allChecked ? "Uncheck All" : "Check All") {
                     let names = Set(visible.map(\.name))
-                    if visible.allSatisfy({ checked.contains($0.name) }) { checked.subtract(names) } else { checked.formUnion(names) }
+                    if allChecked { checked.subtract(names) } else { checked.formUnion(names) }
                 }
                 .buttonStyle(AtlasButtonStyle())
                 .fixedSize()
@@ -68,7 +72,7 @@ struct ICloudSkillsSheet: View {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(visible) { choice in
                                 row(choice)
-                                if choice.id != visible.last?.id { AtlasDivider().padding(.horizontal, AtlasSpace.m) }
+                                if choice.id != lastID { AtlasDivider().padding(.horizontal, AtlasSpace.m) }
                             }
                         }
                     }
@@ -145,15 +149,14 @@ struct ICloudSkillsSheet: View {
     }
 
     private func status(_ choice: ICloudSyncChoice) -> String {
-        if choice.isSynced { return (model.iCloudReport?.states[choice.name] ?? .synced).title }
+        if choice.isSynced { return (model.iCloudStates[choice.name] ?? .synced).title }
         if choice.isNested { return "Inside another skill folder" }
         if choice.isStopped { return "Left out" }
         return "Not synced"
     }
 
     private func statusAttention(_ choice: ICloudSyncChoice) -> Bool {
-        guard choice.isSynced else { return false }
-        return [.conflict, .needsAttention].contains(model.iCloudReport?.states[choice.name])
+        choice.isSynced && model.iCloudStates[choice.name]?.needsAttention == true
     }
 
     private var changeSummary: String {

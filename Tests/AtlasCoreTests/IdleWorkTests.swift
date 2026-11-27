@@ -14,13 +14,13 @@ struct IdleWorkTests {
         _ = try first.makeSkill(at: ".agents/skills/alpha", name: "alpha")
         try await first.library.prepareICloudFolder(cloud)
         try await second.library.prepareICloudFolder(cloud)
-        _ = try await first.library.addAllToICloud(first.library.scan(iCloudEnabled: true).skills, folder: cloud)
+        _ = try await first.library.addAllToICloud(first.library.scan(iCloudEnabled: true).skills)
 
-        let pulled = try await second.library.syncICloud(folder: cloud)
+        let pulled = try await second.library.syncICloud()
         #expect(pulled.libraryChanged)
         // The first clean pass after a change may still record receipts; the one after is a no-op.
-        _ = try await second.library.syncICloud(folder: cloud)
-        let idle = try await second.library.syncICloud(folder: cloud)
+        _ = try await second.library.syncICloud()
+        let idle = try await second.library.syncICloud()
         #expect(!idle.libraryChanged)
         #expect(idle.count == pulled.count && idle.issues.isEmpty && idle.downloading == 0)
     }
@@ -34,15 +34,15 @@ struct IdleWorkTests {
         let skill = try first.makeSkill(at: ".agents/skills/alpha", name: "alpha")
         try await first.library.prepareICloudFolder(cloud)
         try await second.library.prepareICloudFolder(cloud)
-        _ = try await first.library.addAllToICloud(first.library.scan(iCloudEnabled: true).skills, folder: cloud)
-        _ = try await second.library.syncICloud(folder: cloud)
-        _ = try await first.library.syncICloud(folder: cloud)
-        _ = try await first.library.syncICloud(folder: cloud)
+        _ = try await first.library.addAllToICloud(first.library.scan(iCloudEnabled: true).skills)
+        _ = try await second.library.syncICloud()
+        _ = try await first.library.syncICloud()
+        _ = try await first.library.syncICloud()
 
         // An edit on this Mac has to reach iCloud even though the last pass was idle.
         try first.write("---\nname: alpha\ndescription: Edited here\n---\nNew body\n", to: skill.appending(path: "SKILL.md"))
-        _ = try await first.library.syncICloud(folder: cloud)
-        _ = try await second.library.syncICloud(folder: cloud)
+        _ = try await first.library.syncICloud()
+        _ = try await second.library.syncICloud()
         let copy = try #require(await second.library.scan(iCloudEnabled: true).skills.first { $0.id == "alpha" }?.locations.first)
         #expect(copy.manifest.description == "Edited here")
     }
@@ -57,13 +57,13 @@ struct IdleWorkTests {
         _ = try second.makeSkill(at: ".claude/skills/beta", name: "beta")
         try await first.library.prepareICloudFolder(cloud)
         try await second.library.prepareICloudFolder(cloud)
-        _ = try await first.library.addAllToICloud(first.library.scan(iCloudEnabled: true).skills, folder: cloud)
-        _ = try await first.library.syncICloud(folder: cloud)
-        _ = try await first.library.syncICloud(folder: cloud)
+        _ = try await first.library.addAllToICloud(first.library.scan(iCloudEnabled: true).skills)
+        _ = try await first.library.syncICloud()
+        _ = try await first.library.syncICloud()
 
         // Another Mac shares a skill; the idle first Mac must pick it up on its next pass.
-        _ = try await second.library.addAllToICloud(second.library.scan(iCloudEnabled: true).skills, folder: cloud)
-        let report = try await first.library.syncICloud(folder: cloud)
+        _ = try await second.library.addAllToICloud(second.library.scan(iCloudEnabled: true).skills)
+        let report = try await first.library.syncICloud()
         #expect(report.libraryChanged)
         let names = Set(await first.library.scan(iCloudEnabled: true).skills.map(\.manifest.name))
         #expect(names.contains("beta"))

@@ -39,8 +39,12 @@ arguments of your own running processes to tell whether an agent is open. After 
 Atlas reads them again to remind you which affected agents to restart. Neither is stored or sent.
 **Switch to…** in that reminder only brings the app forward; Atlas never quits or signals another app.
 The **Let Agents Read Skill Files** setting and the list of agents Atlas connected are kept in preferences.
-- **iCloud Drive → Skills Atlas**, only after you turn on iCloud sync. Apple syncs that folder between
-  your Macs under your Apple Account; Atlas has no server of its own.
+- **iCloud Drive → Skills Atlas**, only after you turn on iCloud sync, and only for the skills you choose. Apple
+  syncs that folder between your Macs under your Apple Account; Atlas has no server of its own. Each synced skill
+  is one file holding the skill's files and, so your other Macs can install it the same way and say where a change
+  came from: its folder path relative to your home folder, the agents that use it, the name of the Mac that last
+  changed it (as set in **System Settings → General → Sharing**) and when. A skill removed from every Mac leaves a
+  small marker with the Mac's name and the time, deleted after 30 days.
 
 ## When Atlas uses the network
 

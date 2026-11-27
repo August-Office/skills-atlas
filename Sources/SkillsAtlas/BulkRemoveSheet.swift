@@ -50,6 +50,8 @@ struct BulkRemoveSheet: View {
     @State private var failures: [SkillRemovalFailure] = []
     @State private var removing = false
     @State private var removed = Set<String>()
+    /// For synced copies: also take them out of iCloud and off the other Macs.
+    @State private var everyMac = false
 
     init(request: BulkRemovalRequest, model: LibraryModel) {
         self.request = request
@@ -113,7 +115,13 @@ struct BulkRemoveSheet: View {
                 }
             }
 
-            if chosen.contains(where: \.location.isICloudCopy) {
+            let synced = chosen.filter(\.location.isICloudManaged).count
+            if synced > 0 {
+                ICloudRemovalChoice(everyMac: $everyMac, count: synced)
+                    .font(AtlasFont.caption)
+                    .foregroundStyle(AtlasColor.muted)
+                    .disabled(removing)
+            } else if chosen.contains(where: \.location.isICloudCopy) {
                 Label("Shared copies stay in iCloud and on your other Macs.", systemImage: "icloud")
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
@@ -218,7 +226,7 @@ struct BulkRemoveSheet: View {
     }
 
     private func remove(_ targets: [SkillLocation]) async {
-        failures = await model.remove(targets)
+        failures = await model.remove(targets, everyMac: everyMac)
         removed.formUnion(Set(targets.map(\.id)).subtracting(failures.map(\.id)))
         removing = false
         if failures.isEmpty { dismiss() }

@@ -41,14 +41,11 @@ enum CloudSkillFile {
         return isInstallableSkillName(name) ? name : nil
     }
 
-    /// How sync receipts name a current-format skill. First-format receipts use the bare file name,
-    /// which never contains a slash.
-    static func receiptKey(for name: String) -> String { folderName + "/" + filename(for: name) }
+    /// Sync receipts are keyed by skill name. First-format receipts live apart, in
+    /// `History.iCloudFirstFormat`, keyed by their file name.
+    static func receiptKey(for name: String) -> String { name }
 
-    static func name(ofReceiptKey key: String) -> String? {
-        guard key.hasPrefix(folderName + "/") else { return nil }
-        return name(of: String(key.dropFirst(folderName.count + 1)))
-    }
+    static func name(ofReceiptKey key: String) -> String? { isInstallableSkillName(key) ? key : nil }
 }
 
 /// What a current-format file says about the skill besides its files. Sync reads it to place a new
@@ -77,6 +74,9 @@ struct CloudSkill {
     /// Present in current-format files.
     let info: CloudSkillInfo?
     private let entries: [Entry]
+    /// The files alone in the first format's encoding: what the digest covers, kept so writing a
+    /// file doesn't encode every file a second time.
+    private let content: Data
 
     private struct Entry: Codable {
         let path: String
@@ -132,34 +132,61 @@ struct CloudSkill {
 
     init(data: Data) throws {
         guard data.count <= Self.maxEncodedBytes else { throw Self.tooLarge }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let archive = try decoder.decode(Archive.self, from: data)
+        let archive = try Self.decoder().decode(Archive.self, from: data)
         guard [1, 2].contains(archive.version) else { throw AtlasError("This skill needs a newer version of Skills Atlas.") }
         try self.init(entries: archive.entries, info: archive.version == 2 ? archive.info : nil)
     }
 
     /// The same files with different metadata.
     func with(_ info: CloudSkillInfo?) -> CloudSkill {
-        CloudSkill(digest: digest, info: info, entries: entries)
+        CloudSkill(digest: digest, info: info, entries: entries, content: content)
     }
 
-    private init(digest: String, info: CloudSkillInfo?, entries: [Entry]) {
+    private init(digest: String, info: CloudSkillInfo?, entries: [Entry], content: Data) {
         self.digest = digest
         self.info = info
         self.entries = entries
+        self.content = content
     }
 
-    private static func encoder() -> JSONEncoder {
+    /// The JSON settings every file in the iCloud folder uses.
+    static func encoder() -> JSONEncoder {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         encoder.dateEncodingStrategy = .iso8601
         return encoder
     }
 
+    static func decoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }
+
+    /// Writes the files into a fresh temporary folder for `body`, then removes it.
+    func withStagedCopy<T>(_ body: (URL) throws -> T) throws -> T {
+        let staging = FileManager.default.temporaryDirectory
+            .appending(path: "atlas-icloud-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: staging) }
+        try write(to: staging)
+        return try body(staging)
+    }
+
     /// The file to write: the current format when there's metadata, the first format otherwise.
     func encoded() throws -> Data {
-        let data = try Self.encoder().encode(Archive(version: info == nil ? 1 : 2, entries: entries, info: info))
+        guard let info else { return content }
+        // With sorted keys, the current format is the first one with `"info":…` before the version.
+        // Splicing it in saves encoding every file again; anything unexpected encodes in full.
+        let tail = Data(#","version":1}"#.utf8)
+        var data: Data
+        if content.count > tail.count, content.suffix(tail.count) == tail {
+            data = content.prefix(content.count - tail.count)
+            data.append(Data(#","info":"#.utf8))
+            data.append(try Self.encoder().encode(info))
+            data.append(Data(#","version":2}"#.utf8))
+        } else {
+            data = try Self.encoder().encode(Archive(version: 2, entries: entries, info: info))
+        }
         guard data.count <= Self.maxEncodedBytes else { throw Self.tooLarge }
         return data
     }
@@ -197,12 +224,7 @@ struct CloudSkill {
         digest = SHA256.hash(data: content).description
         self.entries = sorted
         self.info = info
-    }
-
-    func manifest(for key: CloudSkillKey) throws -> SkillManifest {
-        let manifest = try manifest(named: key.name)
-        try checkNameNotReserved(key.name, for: key.agent)
-        return manifest
+        self.content = content
     }
 
     /// The skill's manifest, checked against the name the file is stored under.
@@ -265,21 +287,52 @@ struct CloudSkillStore {
     /// The skill in `filename`, or nil while it's still downloading (the download is started).
     func read(filename: String) throws -> CloudSkill? {
         let url = folder.appending(path: filename)
-        let values = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
-        if values?.ubiquitousItemDownloadingStatus == .notDownloaded
-            || values?.ubiquitousItemDownloadingStatus == .downloaded
-            || exists(placeholder(for: url)) {
-            try FileManager.default.startDownloadingUbiquitousItem(at: url)
-            return nil
+        guard try isDownloaded(url) else { return nil }
+        return try coordinate(reading: url) { try readSnapshot(at: $0) }
+    }
+
+    /// True when `url` is here in full. Otherwise starts its download.
+    private func isDownloaded(_ url: URL) throws -> Bool {
+        let status = (try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]))?.ubiquitousItemDownloadingStatus
+        guard status == .notDownloaded || status == .downloaded || exists(placeholder(for: url)) else { return true }
+        try FileManager.default.startDownloadingUbiquitousItem(at: url)
+        return false
+    }
+
+    /// True when iCloud kept several versions because two Macs wrote the file at once.
+    func hasUnresolvedConflicts(filename: String) -> Bool {
+        let values = try? folder.appending(path: filename).resourceValues(forKeys: [.ubiquitousItemHasUnresolvedConflictsKey])
+        return values?.ubiquitousItemHasUnresolvedConflicts == true
+    }
+
+    /// One version of a file iCloud flagged: the current one (`version` nil) or a conflicting one.
+    struct FileVersion {
+        let skill: CloudSkill
+        let modified: Date?
+        let version: NSFileVersion?
+    }
+
+    /// The current version of `filename` and every unresolved conflicting version. Versions that
+    /// can't be read as a skill are left out.
+    func conflictingVersions(filename: String) throws -> [FileVersion] {
+        try coordinate(reading: folder.appending(path: filename)) { url in
+            let current = FileVersion(skill: try CloudSkill(data: Data(contentsOf: url)),
+                                      modified: NSFileVersion.currentVersionOfItem(at: url)?.modificationDate, version: nil)
+            let others = (NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? []).compactMap { other -> FileVersion? in
+                guard let data = try? Data(contentsOf: other.url), let skill = try? CloudSkill(data: data) else { return nil }
+                return FileVersion(skill: skill, modified: other.modificationDate, version: other)
+            }
+            return [current] + others
         }
-        var error: NSError?
-        var result: Result<CloudSkill, Error>?
-        NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &error) { coordinated in
-            result = Result { try readSnapshot(at: coordinated) }
+    }
+
+    /// Makes `chosen` the file's contents and marks every conflicting version resolved.
+    func keep(_ chosen: FileVersion, filename: String) throws {
+        try coordinate(writing: folder.appending(path: filename), options: .forReplacing) { url in
+            if let version = chosen.version { try version.replaceItem(at: url, options: []) }
+            for other in NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? [] { other.isResolved = true }
+            try NSFileVersion.removeOtherVersionsOfItem(at: url)
         }
-        if let error { throw error }
-        guard let result else { throw AtlasError("Couldn’t read the iCloud copy.") }
-        return try result.get()
     }
 
     /// True while a file written here hasn't finished reaching iCloud.
@@ -296,40 +349,78 @@ struct CloudSkillStore {
     /// Writes `package`. With `expectedDigest`, only over a file that still holds those files;
     /// without, only where no file exists yet.
     func write(_ package: CloudSkill, filename: String, replacing expectedDigest: String?) throws {
-        let url = folder.appending(path: filename)
         let data = try package.encoded()
-        var error: NSError?
-        var result: Result<Void, Error>?
-        NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &error) { coordinated in
-            result = Result {
-                if let expectedDigest {
-                    guard try readSnapshot(at: coordinated).digest == expectedDigest else {
-                        throw AtlasError("The iCloud copy changed. Try syncing again.")
-                    }
-                } else if exists(coordinated) || exists(placeholder(for: coordinated)) {
-                    throw AtlasError("An iCloud copy of this skill already exists.")
+        try coordinate(writing: folder.appending(path: filename), options: .forReplacing) { url in
+            if let expectedDigest {
+                guard try readSnapshot(at: url).digest == expectedDigest else {
+                    throw AtlasError("The iCloud copy changed. Try syncing again.")
                 }
-                try data.write(to: coordinated, options: .atomic)
+            } else if exists(url) || exists(placeholder(for: url)) {
+                throw AtlasError("An iCloud copy of this skill already exists.")
             }
+            try data.write(to: url, options: .atomic)
         }
-        if let error { throw error }
-        guard let result else { throw AtlasError("Couldn’t write the iCloud copy.") }
-        try result.get()
     }
 
     func remove(_ key: CloudSkillKey) throws { try remove(filename: key.filename) }
 
+    /// Removes `filename`, or its placeholder when it hasn't downloaded. Nothing there is fine.
     func remove(filename: String) throws {
-        guard try filenames().contains(filename) else { return }
         let url = folder.appending(path: filename)
-        var error: NSError?
-        var result: Result<Void, Error>?
-        NSFileCoordinator().coordinate(writingItemAt: url, options: .forDeleting, error: &error) { coordinated in
-            result = Result { try FileManager.default.removeItem(at: coordinated) }
+        let target = exists(url) ? url : placeholder(for: url)
+        guard exists(target) else { return }
+        try coordinate(writing: target, options: .forDeleting) { try FileManager.default.removeItem(at: $0) }
+    }
+
+    // MARK: Removal markers
+
+    private static func removalFilename(_ name: String) -> String { name + CloudRemoval.suffix }
+
+    func writeRemoval(_ marker: CloudRemoval, for name: String) throws {
+        let data = try CloudSkill.encoder().encode(marker)
+        try coordinate(writing: folder.appending(path: Self.removalFilename(name)), options: .forReplacing) {
+            try data.write(to: $0, options: .atomic)
         }
+    }
+
+    /// The marker for `name`, or nil while it's downloading or when it can't be read.
+    func readRemoval(for name: String) -> CloudRemoval? {
+        let url = folder.appending(path: Self.removalFilename(name))
+        guard (try? isDownloaded(url)) == true else { return nil }
+        return try? coordinate(reading: url) { url in
+            guard let data = readSmallFile(url, limit: 64 * 1024) else { return nil }
+            return try? CloudSkill.decoder().decode(CloudRemoval.self, from: data)
+        }
+    }
+
+    func removeRemoval(for name: String) throws { try remove(filename: Self.removalFilename(name)) }
+
+    // MARK: Coordination
+
+    /// Runs `body` with coordinated read access to `url`, so iCloud doesn't change the file underneath.
+    private func coordinate<T>(reading url: URL, _ body: (URL) throws -> T) throws -> T {
+        var error: NSError?
+        var result: Result<T, Error>?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &error) { url in
+            result = Result { try body(url) }
+        }
+        return try Self.outcome(result, error)
+    }
+
+    /// Runs `body` with coordinated write access to `url`.
+    private func coordinate<T>(writing url: URL, options: NSFileCoordinator.WritingOptions, _ body: (URL) throws -> T) throws -> T {
+        var error: NSError?
+        var result: Result<T, Error>?
+        NSFileCoordinator().coordinate(writingItemAt: url, options: options, error: &error) { url in
+            result = Result { try body(url) }
+        }
+        return try Self.outcome(result, error)
+    }
+
+    private static func outcome<T>(_ result: Result<T, Error>?, _ error: NSError?) throws -> T {
         if let error { throw error }
-        guard let result else { throw AtlasError("Couldn’t remove the iCloud copy.") }
-        try result.get()
+        guard let result else { throw AtlasError("Couldn’t reach the iCloud copy.") }
+        return try result.get()
     }
 
     private func readSnapshot(at url: URL) throws -> CloudSkill {
@@ -337,7 +428,7 @@ struct CloudSkillStore {
             .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .ubiquitousItemHasUnresolvedConflictsKey
         ])
         guard values.ubiquitousItemHasUnresolvedConflicts != true else {
-            throw AtlasError("Resolve the conflicting iCloud versions in Finder before syncing.")
+            throw AtlasError("Two Macs changed this skill in iCloud at the same moment. Atlas will keep the newer copy on the next sync.")
         }
         guard values.isRegularFile == true, values.isSymbolicLink != true,
               let size = values.fileSize, size <= CloudSkill.maxEncodedBytes

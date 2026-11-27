@@ -350,7 +350,7 @@ struct SkillInspector: View {
                         canAddToICloud: model.iCloudEnabled &&
                             row.scope == .personal && !row.linked && !row.isICloudCopy && row.manifest.warning == nil,
                         canStopSyncing: row.isICloudManaged,
-                        iCloudState: row.isICloudManaged ? model.iCloudReport?.states[row.manifest.name] : nil,
+                        iCloudState: row.isICloudManaged ? model.iCloudStates[row.manifest.name] : nil,
                         open: {
                             locationID = row.id
                             tab = .instructions

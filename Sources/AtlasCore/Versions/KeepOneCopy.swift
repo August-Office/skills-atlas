@@ -162,10 +162,9 @@ extension Skill {
     /// The personal folder of `version` to keep: the shared folder first, as the `skills` CLI does;
     /// then the copy the most agents read.
     private static func keeper(in version: SkillVersionGroup) -> SkillLocation? {
-        version.locations.filter { $0.scope == .personal && !$0.linked && Skill.matchSkip($0, movingFolders: true) == nil }.max { first, second in
-            let firstShared = isSharedFolder(first.folder), secondShared = isSharedFolder(second.folder)
-            return firstShared != secondShared ? !firstShared : first.agents.count < second.agents.count
-        }
+        Library.preferredLocation(version.locations.filter {
+            $0.scope == .personal && !$0.linked && Skill.matchSkip($0, movingFolders: true) == nil
+        })
     }
 
     static func isSharedFolder(_ folder: URL) -> Bool {

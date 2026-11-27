@@ -46,18 +46,30 @@ extension Library {
         (try? loadHistory())?.locations[location.id]
     }
 
-    public func recordedMoveToTrash(_ location: SkillLocation) throws -> (URL?, RemovalRecord) {
+    /// Moves a copy to the Trash and returns the record Undo needs. With `everyMac`, a synced copy
+    /// first leaves iCloud with a marker that has the other Macs remove theirs; if the Trash then
+    /// refuses the folder, it's shared again, so a copy that stays here keeps syncing.
+    public func recordedMoveToTrash(_ location: SkillLocation, everyMac: Bool = false) throws -> (URL?, RemovalRecord) {
         let seen = removalHistory(for: location)
-        let trash = try moveToTrash(location)
-        let record = RemovalRecord(
+        let synced = everyMac && location.isICloudManaged ? try removeFromICloudEverywhere(location) : nil
+        let trash: URL?
+        do {
+            trash = try moveToTrash(location)
+        } catch {
+            if let synced { try? undoRemovalFromICloud(location.folder, name: synced) }
+            throw error
+        }
+        var record = RemovalRecord(
             location: location,
             trashed: trash ?? URL(fileURLWithPath: location.folder.path),
             history: seen
         )
+        record.removedFromEveryMac = synced
         return (trash, record)
     }
 
-    public func undoChange(_ entry: ChangeRecord) throws {
+    /// Undoes `entry`. A removal from every Mac is shared to iCloud again only while `iCloudEnabled`.
+    public func undoChange(_ entry: ChangeRecord, iCloudEnabled: Bool = false) throws {
         guard !entry.isUndone else { throw AtlasError("This change was already undone.") }
         switch entry.payload {
         case .healthFix(let record): try undoHealthFixRecord(record)
@@ -66,7 +78,7 @@ extension Library {
             if let failure = failures.first {
                 throw AtlasError(failure.message)
             }
-        case .removal(let record): try undoRemoval(record)
+        case .removal(let record): try undoRemoval(record, iCloudEnabled: iCloudEnabled)
         case .install(let record): try undoInstall(record)
         }
         try markChangeUndone(entry.id)
@@ -89,7 +101,7 @@ extension Library {
         try undoHealthFix(AppliedHealthFix(fix: fix, backup: backup))
     }
 
-    func undoRemoval(_ record: RemovalRecord) throws {
+    func undoRemoval(_ record: RemovalRecord, iCloudEnabled: Bool = false) throws {
         let folder = URL(fileURLWithPath: record.folderPath, isDirectory: true)
         let trashed = URL(fileURLWithPath: record.trashedPath)
         let manager = FileManager.default
@@ -107,6 +119,11 @@ extension Library {
             history.iCloud?[key]?.removedLocally = nil
         }
         try saveHistory(history)
+        // Removed from every Mac: share it again, which also withdraws the removal marker. The
+        // folder is back either way; if iCloud can't take it now, Choose Skills can share it later.
+        if let name = record.removedFromEveryMac, iCloudEnabled {
+            try? undoRemovalFromICloud(folder, name: name)
+        }
     }
 
     func undoInstall(_ record: InstallRecord) throws {

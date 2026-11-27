@@ -50,7 +50,7 @@ struct RecentChangesView: View {
         workingID = entry.id
         error = nil
         do {
-            try await model.library.undoChange(entry)
+            try await model.library.undoChange(entry, iCloudEnabled: model.iCloudEnabled)
             await model.refreshChangeLog()
             await model.reload()
         } catch {

@@ -14,7 +14,7 @@ struct ICloudSyncPopover: View {
         VStack(alignment: .leading, spacing: AtlasSpace.m) {
             HStack(spacing: AtlasSpace.s) {
                 Image(systemName: headerIcon)
-                    .foregroundStyle(needsAttention ? AtlasColor.warning : AtlasColor.ink)
+                    .foregroundStyle(model.iCloudNeedsAttention ? AtlasColor.warning : AtlasColor.ink)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("iCloud Sync").font(AtlasFont.section).accessibilityAddTraits(.isHeader)
@@ -75,13 +75,9 @@ struct ICloudSyncPopover: View {
 
     private var problems: [String] { (model.iCloudReport?.issues ?? []) + model.iCloudSkipped }
 
-    private var needsAttention: Bool {
-        model.iCloudError != nil || !problems.isEmpty || !model.iCloudConflicts.isEmpty
-    }
-
     private var headerIcon: String {
         guard model.iCloudEnabled else { return "icloud.slash" }
-        if needsAttention { return "exclamationmark.icloud" }
+        if model.iCloudNeedsAttention { return "exclamationmark.icloud" }
         return model.iCloudSyncing ? "arrow.triangle.2.circlepath.icloud" : "checkmark.icloud"
     }
 
@@ -91,36 +87,39 @@ struct ICloudSyncPopover: View {
         if model.iCloudError != nil { return "Couldn’t sync" }
         guard let report = model.iCloudReport else { return "Checking iCloud Drive…" }
         let count = "\(report.count) \(report.count == 1 ? "skill" : "skills") synced"
-        let states = report.states.values
-        let uploading = states.filter { $0 == .uploading }.count
+        let uploading = model.iCloudStates.values.filter { $0 == .uploading }.count
         let moving = [
             uploading > 0 ? "\(uploading) uploading" : nil,
             report.downloading > 0 ? "\(report.downloading) downloading" : nil,
         ].compactMap { $0 }
         if !moving.isEmpty { return ([count] + moving).joined(separator: " · ") }
         if model.iCloudSyncing { return count + " · Syncing…" }
-        return count + (needsAttention ? "" : " · Up to date")
+        return count + (model.iCloudNeedsAttention ? "" : " · Up to date")
     }
 
     @ViewBuilder
     private func details(_ report: ICloudSyncReport) -> some View {
         if !report.conflicts.isEmpty {
-            actionRow(
-                title: report.conflicts.count == 1 ? "1 skill changed here and on another Mac"
-                                                   : "\(report.conflicts.count) skills changed here and on another Mac",
-                detail: "Atlas kept both. Choose which to keep.", action: "Resolve…"
-            ) {
+            AtlasActionRow(title: ICloudConflict.headline(count: report.conflicts.count),
+                           detail: ICloudConflict.explanation(count: report.conflicts.count),
+                           action: "Resolve…", help: ICloudConflict.resolveHelp) {
                 dismiss()
                 model.resolvingICloudConflicts = true
             }
             .disabled(model.presentsSheet)
         }
-        if !model.iCloudRemovedElsewhere.isEmpty {
-            actionRow(
-                title: "Removed on another Mac",
-                detail: "\(model.iCloudRemovedElsewhere.joined(separator: ", ")) \(model.iCloudRemovedElsewhere.count == 1 ? "is" : "are") in the Trash on this Mac too.",
-                action: "OK", perform: model.dismissICloudRemovedElsewhere
-            )
+        ForEach(model.iCloudNotices) { notice in
+            let names = notice.names.formatted(.list(type: .and))
+            switch notice.kind {
+            case .removedElsewhere:
+                AtlasActionRow(title: "Removed on another Mac",
+                               detail: "\(names) \(notice.names.count == 1 ? "is" : "are") in the Trash on this Mac too.",
+                               action: "OK") { model.dismissICloudNotice(notice) }
+            case .settledConflict:
+                AtlasActionRow(title: "Changed on two Macs at once",
+                               detail: "Atlas kept the newer copy of \(names). The other is in Earlier Versions.",
+                               action: "OK") { model.dismissICloudNotice(notice) }
+            }
         }
         if !problems.isEmpty {
             DisclosureGroup(isExpanded: $showProblems) {
@@ -142,7 +141,7 @@ struct ICloudSyncPopover: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(copy.name).lineLimit(1)
-                            Text((copy.path as NSString).abbreviatingWithTildeInPath)
+                            Text(abbreviatedPath(copy.path))
                                 .font(AtlasFont.caption)
                                 .foregroundStyle(AtlasColor.muted)
                                 .lineLimit(1)
@@ -159,22 +158,6 @@ struct ICloudSyncPopover: View {
                     .font(AtlasFont.label)
             }
             .help("Skills removed here that still sync between your other Macs. Restore puts one back.")
-        }
-    }
-
-    private func actionRow(title: String, detail: String, action: String, perform: @escaping () -> Void) -> some View {
-        HStack(alignment: .center, spacing: AtlasSpace.m) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(AtlasFont.label)
-                Text(detail)
-                    .font(AtlasFont.caption)
-                    .foregroundStyle(AtlasColor.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: AtlasSpace.s)
-            Button(action, action: perform)
-                .buttonStyle(AtlasButtonStyle())
-                .fixedSize()
         }
     }
 
