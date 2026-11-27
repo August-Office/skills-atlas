@@ -319,7 +319,7 @@ struct LibraryView: View {
     }
 
     private var iCloudIcon: String {
-        if model.iCloudError != nil || model.iCloudReport?.issues.isEmpty == false || !model.iCloudConflicts.isEmpty {
+        if model.iCloudNeedsAttention {
             return "exclamationmark.icloud"
         }
         return model.iCloudEnabled ? "checkmark.icloud" : "icloud"

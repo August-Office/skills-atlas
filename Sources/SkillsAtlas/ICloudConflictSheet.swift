@@ -72,7 +72,7 @@ struct ICloudConflictSheet: View {
                             HStack {
                                 Text(conflict.name).font(AtlasFont.rowTitle).lineLimit(1)
                                 Spacer(minLength: AtlasSpace.s)
-                                Text((conflict.path as NSString).abbreviatingWithTildeInPath)
+                                Text(abbreviatedPath(conflict.path))
                                     .font(AtlasFont.caption)
                                     .foregroundStyle(AtlasColor.muted)
                                     .lineLimit(1)
@@ -119,7 +119,7 @@ struct ICloudConflictSheet: View {
 
     /// "~/.agents/skills/pdf · iCloud copy changed on MacBook Air, yesterday".
     private func origin(_ conflict: ICloudConflict) -> String {
-        let path = (conflict.path as NSString).abbreviatingWithTildeInPath
+        let path = abbreviatedPath(conflict.path)
         let when = conflict.changedAt.map { AtlasClock.relative($0) }
         let change = switch (conflict.changedBy, when) {
         case let (mac?, when?): "iCloud copy changed on \(mac), \(when)"
@@ -152,4 +152,17 @@ struct ICloudConflictSheet: View {
             if model.iCloudConflicts.isEmpty { dismiss() }
         }
     }
+}
+
+extension ICloudConflict {
+    /// The wording everywhere that offers Resolve…: Home, Health and the iCloud popover.
+    static func headline(count: Int) -> String {
+        count == 1 ? "1 skill changed here and on another Mac" : "\(count) skills changed here and on another Mac"
+    }
+
+    static func explanation(count: Int) -> String {
+        "Atlas kept both copies and stopped syncing \(count == 1 ? "it" : "them") until you choose one."
+    }
+
+    static let resolveHelp = "Compare this Mac’s copy with iCloud’s and keep one"
 }

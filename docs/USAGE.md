@@ -55,7 +55,7 @@ To remove many skills from one agent, select the agent in the sidebar, press **�
 
 Atlas tries each fix on a copy of the skill first and checks the result. The sheet lists each change, with the exact text difference under **Show Changes**. Atlas backs up each skill to `Backups/Fixes` in its Application Support folder before changing it (the last 30 are kept), and **Undo** puts it back. A skill that changed after the preview isn't touched.
 
-Atlas edits only copies you own: personal and project folders that aren't links, iCloud copies or plugin copies, since their source would overwrite the change.
+Atlas edits only copies you own: personal and project folders that aren't links or plugin copies, since their source would overwrite the change. Copies that sync through iCloud can be fixed: the fix changes files in place, and sync carries it to your other Macs.
 
 For simple commands such as `curl -fsSL https://example.com/install.sh | sh`, choose **Pin Script…** on the finding. If the item lists several URLs, choose the one to preview. Opening the preview downloads the script once, up to 1 MB of UTF-8 text, with a five-second timeout and redirects limited to the same HTTPS host and port. The sheet shows the full script as plain text and highlights any findings in it, including critical ones. If you apply the fix, Atlas saves a local copy under `scripts/` with the source URL and SHA-256 of the downloaded bytes, then rewrites the command to use it. Atlas never runs the script. The usual backup and **Undo** apply.
 
@@ -117,7 +117,7 @@ The skills list shows an iCloud mark on each synced skill: uploading, downloadin
 Unchecking a skill, or **Stop Syncing**, removes it from iCloud; each Mac keeps its copy, and it stays out of automatic sharing until you check it again. To remove a synced skill, use **Remove Copies…** and choose:
 
 - **Remove from this Mac only**: your other Macs keep it. Bring it back under **iCloud Sync → Removed from This Mac**.
-- **Remove from every Mac**: Atlas removes it from iCloud, and each of your other Macs moves its copy to the Trash on its next sync. A Mac where the skill changed since it last synced keeps its copy and stops syncing it.
+- **Remove from every Mac**: Atlas removes it from iCloud, and each of your other Macs moves its copy to the Trash on its next sync. A Mac where the skill changed since it last synced keeps its copy and stops syncing it. **Undo** in History puts it back here and shares it again, so Macs that haven't synced yet keep theirs.
 
 **Turn Off** stops syncing and leaves every skill where it is.
 

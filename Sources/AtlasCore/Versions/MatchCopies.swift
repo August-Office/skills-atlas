@@ -61,7 +61,7 @@ extension Skill {
         default: return .managed(location.scope)
         }
         if location.linked { return .link }
-        if movingFolders, location.isICloudManaged || location.isICloudCopy { return .iCloud }
+        if movingFolders, location.keepsFolderForICloud { return .iCloud }
         if location.fingerprint == nil { return .unreadable }
         if location.hasUncomparedContents { return .unrestorable }
         return nil

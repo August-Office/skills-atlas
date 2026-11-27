@@ -127,8 +127,8 @@ extension MatchCopiesTests {
                                          contents: "---\nname: alpha\ndescription: Old\n---\nOld body\n")
         try await first.library.prepareICloudFolder(cloud)
         try await second.library.prepareICloudFolder(cloud)
-        _ = try await first.library.addAllToICloud(first.library.scan(iCloudEnabled: true).skills, folder: cloud)
-        _ = try await second.library.syncICloud(folder: cloud)
+        _ = try await first.library.addAllToICloud(first.library.scan(iCloudEnabled: true).skills)
+        _ = try await second.library.syncICloud()
         let newer = try first.makeSkill(at: ".agents/skills/alpha", name: "alpha",
                                         contents: "---\nname: alpha\ndescription: New\n---\nNew body\n")
 
@@ -142,9 +142,9 @@ extension MatchCopiesTests {
         #expect(report.failed.isEmpty)
         #expect(report.replaced.map(\.folder.path) == [synced.path])
 
-        let pushed = try await first.library.syncICloud(folder: cloud)
+        let pushed = try await first.library.syncICloud()
         #expect(pushed.issues.isEmpty)
-        _ = try await second.library.syncICloud(folder: cloud)
+        _ = try await second.library.syncICloud()
         let other = try #require(await second.library.scan(iCloudEnabled: true).skills.first { $0.id == "alpha" }?.locations.first)
         #expect(other.manifest.description == "New")
     }

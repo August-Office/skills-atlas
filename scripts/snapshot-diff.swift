@@ -95,8 +95,8 @@ let scale = backingScale() * shrink
 
 switch arguments[1] {
 case "record":
+    // Writes over the baselines it rendered and leaves the rest; a full re-record clears the folder first.
     try? FileManager.default.createDirectory(at: baselines, withIntermediateDirectories: true)
-    for name in pngs(in: baselines) { try? FileManager.default.removeItem(at: baselines.appending(path: name)) }
     let names = pngs(in: rendered)
     for name in names {
         guard let image = load(rendered.appending(path: name)) else { fail("Can't read \(name)") }

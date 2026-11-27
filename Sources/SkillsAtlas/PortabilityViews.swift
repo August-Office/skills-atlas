@@ -257,7 +257,11 @@ struct SkillCopyPicker: View {
 }
 
 func abbreviatedPath(_ url: URL) -> String {
-    (url.path as NSString).abbreviatingWithTildeInPath
+    abbreviatedPath(url.path)
+}
+
+func abbreviatedPath(_ path: String) -> String {
+    (path as NSString).abbreviatingWithTildeInPath
 }
 
 func shortFingerprint(_ fingerprint: String?) -> String {

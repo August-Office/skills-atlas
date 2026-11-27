@@ -23,10 +23,11 @@ public struct HealthFixOutcome: Sendable {
 
 extension SkillLocation {
     /// Whether Health may edit this copy. Atlas fixes folders the person owns outright: personal and
-    /// project copies that aren't links, plugin copies or iCloud-managed. Anything else would be
-    /// overwritten by its source, or would change a folder shared with other copies.
+    /// project copies that aren't links or plugin copies. Anything else would be overwritten by its
+    /// source, or would change a folder shared with other copies. A copy that syncs through iCloud
+    /// is fine: fixes edit files in place, and sync carries the edit to the other Macs.
     public var canBeFixedByAtlas: Bool {
-        [.personal, .project].contains(scope) && !linked && !isICloudManaged && !isICloudCopy
+        [.personal, .project].contains(scope) && !linked
     }
 }
 

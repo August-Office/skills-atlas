@@ -49,6 +49,13 @@ public actor Library {
     /// The last iCloud sync that finished cleanly, with what its folders looked like afterwards.
     /// While they look the same, the next sync has nothing to do; see `syncICloud(folder:)`.
     var lastICloudSync: (signature: String, report: ICloudSyncReport)?
+    /// Per synced skill, what it looked like after it last synced cleanly. A pass skips the ones
+    /// that still look the same; see `syncICloud()`.
+    var iCloudSkillSignatures: [String: String] = [:]
+    /// iCloud Drive's Skills Atlas folder in this library's home. Fixture runs read their own home's.
+    nonisolated public let defaultICloudFolder: URL
+    /// The iCloud folder sync uses: the default, unless `prepareICloudFolder(_:)` was given another.
+    var iCloudFolder: URL
     /// Health analyses by package, reused across runs. Per library, so one library's pruning never evicts another's.
     nonisolated let healthCache = HealthCache()
     /// The app may ask macOS for a notarization ticket. CLI runs use local validation only.
@@ -67,6 +74,8 @@ public actor Library {
         allowNotarizationLookup: Bool = false
     ) {
         discovery = Discovery(home: home, environment: environment, registry: registry, applications: applications)
+        defaultICloudFolder = home.appending(path: "Library/Mobile Documents/com~apple~CloudDocs/Skills Atlas", directoryHint: .isDirectory)
+        iCloudFolder = defaultICloudFolder
         self.stateDirectory = stateDirectory
         self.allowNotarizationLookup = allowNotarizationLookup
         historyFile = stateDirectory.appending(path: "catalog.json")
@@ -98,7 +107,8 @@ public actor Library {
         var walked: [String: Result<PackageInventory, any Error>] = [:]
         var historyChanged = false
         let now = AtlasClock.now
-        let cloudPaths = Set((history.iCloud ?? [:]).values.filter { $0.removedLocally != true }.map(\.path))
+        let receipts = Array((history.iCloud ?? [:]).values) + Array((history.iCloudFirstFormat ?? [:]).values)
+        let cloudPaths = Set(receipts.filter { $0.removedLocally != true }.map(\.path))
         let directoryOrigins = discovery.directoryOrigins(project: project)
 
         let localScopes: Set<SkillScope> = [.personal, .project]
@@ -509,7 +519,9 @@ public actor Library {
 
     func loadHistory() throws -> History {
         guard exists(historyFile) else { return History() }
-        return try JSONDecoder().decode(History.self, from: Data(contentsOf: historyFile))
+        var history = try JSONDecoder().decode(History.self, from: Data(contentsOf: historyFile))
+        history.separateICloudFormats()
+        return history
     }
 
     func saveHistory(_ history: History) throws {
@@ -523,7 +535,11 @@ public actor Library {
 
     struct History: Codable {
         var locations: [String: Seen] = [:]
+        /// Synced skills by name.
         var iCloud: [String: CloudReceipt]?
+        /// Receipts from the first iCloud format (one file per agent), by file name, until each
+        /// skill's files move to the current format. See `ICloudSync.swift`.
+        var iCloudFirstFormat: [String: CloudReceipt]?
         /// iCloud keys the person stopped syncing, here or on another Mac. Sharing everything skips
         /// them, so Stop Syncing isn't undone by the next pass. Add to iCloud clears the entry.
         var iCloudStopped: Set<String>?

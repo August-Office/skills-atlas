@@ -254,17 +254,53 @@ struct AtlasStatTile<Title: View>: View {
                 .font(AtlasFont.caption)
                 .foregroundStyle(AtlasColor.muted)
             Text(value, format: .number)
-                .font(AtlasFont.stat)
+                .atlasStatFigure()
                 .foregroundStyle(quiet ? AtlasColor.muted : AtlasColor.ink)
-                .tracking(-0.6)
-                .monospacedDigit()
-                .contentTransition(.numericText())
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, AtlasSpace.l)
-        .padding(.vertical, AtlasSpace.l - 2)
+        .atlasStatTileLayout()
         .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: AtlasRadius.tile, style: .continuous))
         .accessibilityElement(children: .combine)
+    }
+}
+
+extension View {
+    /// The large number on a stat tile.
+    func atlasStatFigure() -> some View {
+        font(AtlasFont.stat).tracking(-0.6).monospacedDigit().contentTransition(.numericText())
+    }
+
+    /// A stat tile's width and padding inside its soft fill.
+    func atlasStatTileLayout() -> some View {
+        frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, AtlasSpace.l)
+            .padding(.vertical, AtlasSpace.l - 2)
+    }
+}
+
+/// A suggestion with one action: a title, a line of detail and a button at the trailing edge.
+struct AtlasActionRow: View {
+    let title: String
+    let detail: String
+    let action: String
+    var help = ""
+    let perform: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: AtlasSpace.m) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(AtlasFont.label)
+                Text(detail)
+                    .font(AtlasFont.caption)
+                    .foregroundStyle(AtlasColor.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: AtlasSpace.s)
+            Button(action, action: perform)
+                .buttonStyle(AtlasButtonStyle())
+                .fixedSize()
+                .help(help)
+        }
+        .accessibilityElement(children: .contain)
     }
 }
 

@@ -211,6 +211,11 @@ public struct SkillLocation: Identifiable, Equatable, Sendable {
     public let modifiedAt: Date?
     public let isICloudManaged: Bool
     public let isICloudCopy: Bool
+
+    /// Syncs through iCloud from this Mac. Its files may change in place, since sync uploads the
+    /// change, but the folder has to stay put: moving it, trashing it as a spare or turning it into
+    /// a link would stop it syncing.
+    public var keepsFolderForICloud: Bool { isICloudCopy }
     /// Digest of every file in the package, or nil when the package is too large or unreadable.
     public let fingerprint: String?
     /// Git metadata, links or special files make matching package fingerprints insufficient for cleanup.

@@ -284,7 +284,7 @@ struct HomeDashboard: View {
         let install = Button(action: model.chooseImport) { Label("Install from a Folder…", systemImage: "folder") }
             .help("Install a skill you already have on disk")
         let iCloud = Button(action: openICloud) {
-            Label(iCloudStatus, systemImage: iCloudNeedsReview ? "exclamationmark.icloud" : "icloud")
+            Label(iCloudStatus, systemImage: model.iCloudNeedsAttention ? "exclamationmark.icloud" : "icloud")
         }
         .help("Show iCloud sync")
         // Narrow windows drop the folder install first (it's also in the Install menu), then iCloud
@@ -375,60 +375,40 @@ struct HomeDashboard: View {
 
     // MARK: Attention
 
-    /// What Atlas suggests doing next, in one place. Hidden when there's nothing to do.
+    /// What Atlas suggests doing next, in one place, most urgent first: a conflict holds back sync
+    /// for that skill until it's settled. Hidden when there's nothing to do.
     @ViewBuilder
     private var attention: some View {
-        let conflicts = model.iCloudConflicts
+        let conflicts = model.iCloudConflicts.count
         let tidy = model.tidyUpPlan.flatMap { $0.isEmpty ? nil : $0 }
         let unused = model.unusedSkillsSummary
-        if !conflicts.isEmpty || tidy != nil || unused != nil {
+        if conflicts > 0 || tidy != nil || unused != nil {
+            let divider = AtlasDivider().padding(.vertical, AtlasSpace.s)
             DetailGroup(title: "Suggested", icon: "sparkles") {
                 VStack(alignment: .leading, spacing: 0) {
-                    // Most urgent first: a conflict holds back sync for that skill until it's settled.
-                    let rows: [AnyView] = [
-                        conflicts.isEmpty ? nil : AnyView(
-                            attentionRow(title: conflicts.count == 1 ? "1 skill changed here and on another Mac"
-                                                                      : "\(conflicts.count) skills changed here and on another Mac",
-                                         detail: "Atlas kept both copies and stopped syncing \(conflicts.count == 1 ? "it" : "them") until you choose one.",
-                                         action: "Resolve…", help: "Compare this Mac’s copy with iCloud’s and keep one") {
-                                model.resolvingICloudConflicts = true
-                            }
-                            .disabled(model.presentsSheet)),
-                        tidy.map { tidy in AnyView(
-                            attentionRow(title: "Your library could be tidier", detail: tidy.summary,
-                                         action: "Tidy Up…", help: "Review the fixes and identical copies Atlas can sort out, then apply them together") {
-                                model.tidyingUp = true
-                            }
-                            .disabled(model.presentsSheet)) },
-                        unused.map { unused in AnyView(
-                            attentionRow(title: "\(unused.count) \(unused.count == 1 ? "skill hasn’t" : "skills haven’t") been used in 90 days",
-                                         detail: unused.explanation, action: "Review…",
-                                         help: "Choose which unused skills to keep") { reviewUnused = true }) },
-                    ].compactMap { $0 }
-                    ForEach(rows.indices, id: \.self) { index in
-                        if index > 0 { AtlasDivider().padding(.vertical, AtlasSpace.s) }
-                        rows[index]
+                    if conflicts > 0 {
+                        AtlasActionRow(title: ICloudConflict.headline(count: conflicts), detail: ICloudConflict.explanation(count: conflicts),
+                                       action: "Resolve…", help: ICloudConflict.resolveHelp) { model.resolvingICloudConflicts = true }
+                            .disabled(model.presentsSheet)
+                    }
+                    if let tidy {
+                        if conflicts > 0 { divider }
+                        AtlasActionRow(title: "Your library could be tidier", detail: tidy.summary, action: "Tidy Up…",
+                                       help: "Review the fixes and identical copies Atlas can sort out, then apply them together") {
+                            model.tidyingUp = true
+                        }
+                        .disabled(model.presentsSheet)
+                    }
+                    if let unused {
+                        if conflicts > 0 || tidy != nil { divider }
+                        AtlasActionRow(title: "\(unused.count) \(unused.count == 1 ? "skill hasn’t" : "skills haven’t") been used in 90 days",
+                                       detail: unused.explanation, action: "Review…",
+                                       help: "Choose which unused skills to keep") { reviewUnused = true }
                     }
                 }
             }
             .transition(.opacity)
         }
-    }
-
-    private func attentionRow(title: String, detail: String, action: String, help: String, perform: @escaping () -> Void) -> some View {
-        HStack(alignment: .center, spacing: AtlasSpace.m) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(AtlasFont.label)
-                Text(detail).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: AtlasSpace.s)
-            Button(action, action: perform)
-                .buttonStyle(AtlasButtonStyle())
-                .fixedSize()
-                .help(help)
-        }
-        .accessibilityElement(children: .contain)
     }
 
     // MARK: Discover
@@ -528,12 +508,8 @@ struct HomeDashboard: View {
         }
     }
 
-    private var iCloudNeedsReview: Bool {
-        model.iCloudError != nil || model.iCloudReport?.issues.isEmpty == false || !model.iCloudConflicts.isEmpty
-    }
-
     private var iCloudStatus: String {
-        if iCloudNeedsReview { return "Review iCloud Sync" }
+        if model.iCloudNeedsAttention { return "Review iCloud Sync" }
         guard let report = model.iCloudReport else { return "Checking iCloud…" }
         return "\(report.count) in iCloud"
     }
@@ -650,25 +626,32 @@ struct HomeDashboard: View {
             return edited.map { SkillEntry(skill: skill, date: $0, detail: "Instructions changed") }
         }
         let groups = [
-            opened.isEmpty ? nil : recentGroup("Recently Opened", icon: "clock", entries: opened),
-            changed.isEmpty ? nil : recentGroup("Recent Changes", icon: "clock.arrow.circlepath", entries: changed),
-        ].compactMap { $0 }
+            RecentGroup(title: "Recently Opened", icon: "clock", entries: opened),
+            RecentGroup(title: "Recent Changes", icon: "clock.arrow.circlepath", entries: changed),
+        ].filter { !$0.entries.isEmpty }
         // Side by side when both fit at a readable width, stacked otherwise.
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .top, spacing: AtlasSpace.l) {
-                ForEach(groups.indices, id: \.self) { groups[$0].frame(minWidth: 320, maxHeight: .infinity, alignment: .top) }
+                ForEach(groups) { recentGroup($0).frame(minWidth: 320, maxHeight: .infinity, alignment: .top) }
             }
             .fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: AtlasSpace.xl) {
-                ForEach(groups.indices, id: \.self) { groups[$0] }
+                ForEach(groups) { recentGroup($0) }
             }
         }
     }
 
-    private func recentGroup(_ title: String, icon: String, entries: [SkillEntry]) -> AnyView {
-        AnyView(DetailGroup(title: title, icon: icon) {
-            entryRows(Array(entries.sorted(by: newestFirst).prefix(4)))
-        })
+    private struct RecentGroup: Identifiable {
+        let title: String
+        let icon: String
+        let entries: [SkillEntry]
+        var id: String { title }
+    }
+
+    private func recentGroup(_ group: RecentGroup) -> some View {
+        DetailGroup(title: group.title, icon: group.icon) {
+            entryRows(Array(group.entries.sorted(by: newestFirst).prefix(4)))
+        }
     }
 
     private func newestFirst(_ lhs: SkillEntry, _ rhs: SkillEntry) -> Bool {
@@ -781,19 +764,14 @@ private struct DashboardTile: View {
                 .font(AtlasFont.caption)
                 .foregroundStyle(AtlasColor.muted)
                 Text(tile.value)
-                    .font(AtlasFont.stat)
-                    .tracking(-0.6)
-                    .monospacedDigit()
-                    .contentTransition(.numericText())
+                    .atlasStatFigure()
                     .foregroundStyle(tile.attention ? AtlasColor.warning : tile.quiet ? AtlasColor.muted : AtlasColor.ink)
                 Text(tile.detail)
                     .font(AtlasFont.caption)
                     .foregroundStyle(tile.attention ? AtlasColor.warning : AtlasColor.muted)
                     .lineLimit(1)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, AtlasSpace.l)
-            .padding(.vertical, AtlasSpace.l - 2)
+            .atlasStatTileLayout()
         }
         .buttonStyle(TileButtonStyle())
         .help(tile.help)
@@ -807,6 +785,7 @@ private struct DashboardTile: View {
 
         private struct Tile: View {
             @Environment(\.atlasReduceMotion) private var reduceMotion
+            @Environment(\.isFocused) private var focused
             @State private var hovered = false
             let label: ButtonStyle.Configuration.Label
             let pressed: Bool
@@ -815,7 +794,7 @@ private struct DashboardTile: View {
                 let shape = RoundedRectangle(cornerRadius: AtlasRadius.tile, style: .continuous)
                 label
                     .background(hovered ? AtlasColor.fill : AtlasColor.inset, in: shape)
-                    .overlay(shape.strokeBorder(hovered ? AtlasColor.border : .clear).allowsHitTesting(false))
+                    .overlay(shape.strokeBorder(focused ? AtlasColor.focus : hovered ? AtlasColor.border : .clear).allowsHitTesting(false))
                     .contentShape(shape)
                     .atlasPressScale(pressed && !reduceMotion, to: 0.98)
                     .animation(AtlasMotion.hover(hovered), value: hovered)

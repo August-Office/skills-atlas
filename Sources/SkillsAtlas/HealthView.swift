@@ -107,9 +107,9 @@ struct HealthView: View {
                 .foregroundStyle(AtlasColor.warning)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(count == 1 ? "1 skill changed here and on another Mac" : "\(count) skills changed here and on another Mac")
+                Text(ICloudConflict.headline(count: count))
                     .font(AtlasFont.section)
-                Text("Atlas kept both copies and stopped syncing \(count == 1 ? "it" : "them") until you choose one.")
+                Text(ICloudConflict.explanation(count: count))
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
             }
@@ -118,7 +118,7 @@ struct HealthView: View {
                 .buttonStyle(AtlasButtonStyle(prominent: true))
                 .fixedSize()
                 .disabled(model.presentsSheet)
-                .help("Compare this Mac’s copy with iCloud’s and keep one")
+                .help(ICloudConflict.resolveHelp)
         }
         .padding(AtlasSpace.l)
         .frame(maxWidth: .infinity, alignment: .leading)
