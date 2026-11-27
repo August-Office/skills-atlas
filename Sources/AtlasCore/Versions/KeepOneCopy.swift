@@ -122,7 +122,7 @@ extension Skill {
                 steps.append(.init(location: location, action: .relink, changesVersion: location.fingerprint != keep.fingerprint, losesLocalEdits: false))
                 continue
             }
-            if let skip = Skill.matchSkip(location) { leave(skip.explanation); continue }
+            if let skip = Skill.matchSkip(location, movingFolders: true) { leave(skip.explanation); continue }
             // Only a copy every one of whose agents reads the kept copy goes to the Trash.
             let covered = keepIsRead && !location.agents.isEmpty && Set(location.agents).isSubset(of: keptAgents)
             steps.append(.init(location: location, action: covered ? .remove : .link, changesVersion: location.fingerprint != keep.fingerprint,
@@ -162,7 +162,7 @@ extension Skill {
     /// The personal folder of `version` to keep: the shared folder first, as the `skills` CLI does;
     /// then the copy the most agents read.
     private static func keeper(in version: SkillVersionGroup) -> SkillLocation? {
-        version.locations.filter { $0.scope == .personal && !$0.linked && Skill.matchSkip($0) == nil }.max { first, second in
+        version.locations.filter { $0.scope == .personal && !$0.linked && Skill.matchSkip($0, movingFolders: true) == nil }.max { first, second in
             let firstShared = isSharedFolder(first.folder), secondShared = isSharedFolder(second.folder)
             return firstShared != secondShared ? !firstShared : first.agents.count < second.agents.count
         }
