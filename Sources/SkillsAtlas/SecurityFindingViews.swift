@@ -122,7 +122,7 @@ private struct ExcerptView: View {
                             Text(verbatim: line.text).fixedSize(horizontal: false, vertical: true)
                         }
                         .padding(.horizontal, 6)
-                        .background(line.isTarget ? AtlasColor.selected : .clear, in: RoundedRectangle(cornerRadius: 3))
+                        .background(line.isTarget ? AtlasColor.selected : .clear, in: RoundedRectangle(cornerRadius: AtlasRadius.badge, style: .continuous))
                     }
                 }
                 .font(AtlasFont.metadata)
@@ -133,8 +133,8 @@ private struct ExcerptView: View {
         }
         .padding(AtlasSpace.s)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(AtlasColor.border))
+        .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: AtlasRadius.control, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: AtlasRadius.control, style: .continuous).strokeBorder(AtlasColor.border))
     }
 }
 

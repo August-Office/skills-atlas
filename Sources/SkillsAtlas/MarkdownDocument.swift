@@ -29,7 +29,8 @@ struct MarkdownDocument: View {
     private func view(for block: Block) -> some View {
         switch block {
         case .heading(let level, let text):
-            let size: AtlasFont.Size = if level == 1 { .heading } else if level == 2 { .detail } else { .body }
+            // Level 2 and below share body size; weight carries the step (semibold, then medium).
+            let size: AtlasFont.Size = level == 1 ? .heading : .body
             inline(text, size: size, weight: level <= 2 ? .semibold : .medium)
                 .padding(.top, level <= 2 ? 10 : AtlasSpace.xs)
                 .accessibilityAddTraits(.isHeader)
@@ -58,15 +59,15 @@ struct MarkdownDocument: View {
                     .padding(AtlasSpace.m)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(AtlasColor.border))
+            .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: AtlasRadius.row, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: AtlasRadius.row, style: .continuous).strokeBorder(AtlasColor.border))
             .help("Code or a command from the instructions. Select it to copy.")
         case .rule:
             AtlasDivider().padding(.vertical, AtlasSpace.xs)
         }
     }
 
-    private func inline(_ text: String, size: AtlasFont.Size = .detail, weight: AtlasFont.Weight = .regular) -> Text {
+    private func inline(_ text: String, size: AtlasFont.Size = .body, weight: AtlasFont.Weight = .regular) -> Text {
         let font = AtlasFont.sans(size, weight: weight)
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         if let attributed = try? AttributedString(markdown: text, options: options) {

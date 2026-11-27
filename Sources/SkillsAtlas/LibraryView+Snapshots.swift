@@ -600,10 +600,6 @@ extension LibraryView {
             }
             filter = .agent(.claude)
             await shot("21-agent-claude")
-            search = "zzzz-no-match"
-            await shot("22-search-empty")
-            search = ""
-            await shot("24-agent-claude-cleared")
             if mode == "light" {
                 filter = .cache
                 await shot("23-cache", wait: 3)

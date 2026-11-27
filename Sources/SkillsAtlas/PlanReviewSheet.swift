@@ -348,8 +348,8 @@ struct PlanCount: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(AtlasColor.border))
+        .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: AtlasRadius.control, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: AtlasRadius.control, style: .continuous).strokeBorder(AtlasColor.border))
         .opacity(value == 0 ? 0.6 : 1)
         .accessibilityElement(children: .combine)
     }

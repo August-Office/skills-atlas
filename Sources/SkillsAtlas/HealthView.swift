@@ -64,6 +64,7 @@ struct HealthView: View {
                     Label(error, systemImage: "exclamationmark.triangle")
                 }
                 if !model.iCloudConflicts.isEmpty { iCloudConflictCallout }
+                if let tidy = model.tidyUpPlan, !tidy.isEmpty { tidyUpCallout(tidy) }
                 if let report {
                     verdict(report)
                     summary(report)
@@ -75,7 +76,7 @@ struct HealthView: View {
                         .frame(maxWidth: .infinity, minHeight: 240)
                 }
             }
-            .frame(maxWidth: 1050, alignment: .leading)
+            .frame(maxWidth: AtlasSpace.pageWidth, alignment: .leading)
             .padding(AtlasSpace.page)
             .frame(maxWidth: .infinity)
         }
@@ -119,6 +120,33 @@ struct HealthView: View {
                 .fixedSize()
                 .disabled(model.presentsSheet)
                 .help(ICloudConflict.resolveHelp)
+        }
+        .padding(AtlasSpace.l)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .atlasCallout()
+        .accessibilityElement(children: .contain)
+    }
+
+    /// The fixes and identical copies Atlas can sort out in one pass, offered where the findings are.
+    private func tidyUpCallout(_ tidy: TidyUpPlan) -> some View {
+        HStack(spacing: AtlasSpace.m) {
+            Image(systemName: "wrench.and.screwdriver")
+                .font(AtlasFont.system(.heading, weight: .medium))
+                .foregroundStyle(AtlasColor.muted)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Your library could be tidier")
+                    .font(AtlasFont.section)
+                Text(tidy.summary)
+                    .font(AtlasFont.caption)
+                    .foregroundStyle(AtlasColor.muted)
+            }
+            Spacer(minLength: AtlasSpace.s)
+            Button("Tidy Up…") { model.tidyingUp = true }
+                .buttonStyle(AtlasButtonStyle())
+                .fixedSize()
+                .disabled(model.presentsSheet)
+                .help("Review the fixes and identical copies Atlas can sort out, then apply them together")
         }
         .padding(AtlasSpace.l)
         .frame(maxWidth: .infinity, alignment: .leading)

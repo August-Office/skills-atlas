@@ -221,8 +221,8 @@ struct AuthorAvatar: View {
                     .scaledToFill()
                     .transition(.opacity)
             } else {
-                let initialsSize: AtlasFont.Size = if size < 24 { .compact }
-                                                   else if size < 40 { .detail }
+                let initialsSize: AtlasFont.Size = if size < 24 { .caption }
+                                                   else if size < 40 { .body }
                                                    else { .heading }
                 Text(name.prefix(1).uppercased())
                     .font(AtlasFont.sans(initialsSize, weight: .semibold))

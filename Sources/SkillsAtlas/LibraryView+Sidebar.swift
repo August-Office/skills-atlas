@@ -19,7 +19,11 @@ extension LibraryView {
             // The top safe area is ignored and replaced by a fixed inset. Letting SwiftUI apply the
             // safe area put the rows on screen about 60 pt below where their click areas were.
             ScrollView {
-                sidebarRows.padding(.top, Self.sidebarTopClearance)
+                VStack(alignment: .leading, spacing: 0) {
+                    sidebarBrand
+                    sidebarRows
+                }
+                .padding(.top, Self.sidebarTopClearance)
             }
             .frame(maxHeight: .infinity, alignment: .top)
             .ignoresSafeArea(.container, edges: .top)
@@ -29,6 +33,24 @@ extension LibraryView {
 
     /// Clears the traffic lights and the unified toolbar, which sit over the top of the sidebar.
     private static let sidebarTopClearance: CGFloat = 52
+
+    /// The app's mark and name at the top of the sidebar. The window's title moved to the toolbar,
+    /// where it names the screen instead.
+    private var sidebarBrand: some View {
+        HStack(spacing: AtlasSpace.s) {
+            Image(nsImage: MenuBarOrb.image(alert: false, points: 18))
+                .foregroundStyle(AtlasColor.ink)
+                .accessibilityHidden(true)
+            Text("Skills Atlas")
+                .font(AtlasFont.section)
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+        }
+        // The rows' 10 pt inset plus their 8 pt icon inset, so the mark lines up with the row icons.
+        .padding(.horizontal, 10 + AtlasSpace.s)
+        .padding(.bottom, AtlasSpace.l)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 
     private var sidebarRows: some View {
         VStack(alignment: .leading, spacing: 2) {

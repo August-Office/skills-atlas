@@ -12,9 +12,9 @@ extension Duration {
 extension LibraryView {
     /// `ATLAS_PERF=<mode>` with `ATLAS_SNAPSHOT_FIXTURE=<dir>` times interactions and prints the
     /// result to stdout, then quits. Use a fixture with about 1,000 skills, kept out of git. Modes:
-    /// `typing`, `select`, `scroll`, `sidebar`, `filter`, `pages`, `markdown` (needs a skill named
+    /// `select`, `scroll`, `sidebar`, `filter`, `pages`, `markdown` (needs a skill named
     /// zz-big-doc), `highlight` (with `ATLAS_PERF_FILE`), `behaviour`, `home` and `idle-all` (idle
-    /// for 20 s so CPU can be sampled from outside), `open-all`, and `all` (the first five).
+    /// for 20 s so CPU can be sampled from outside), `open-all`, and `all` (the first four).
     func runPerf() async {
         guard let mode = ProcessInfo.processInfo.environment["ATLAS_PERF"] else { return }
         SnapshotCapture.prepareWindow()
@@ -37,23 +37,13 @@ extension LibraryView {
             print(String(format: "%@: n=%d mean %.1f ms, median %.1f ms, p95 %.1f ms, max %.1f ms", name, values.count, mean,
                          sorted[sorted.count / 2], sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))], sorted.last ?? 0))
         }
-        let modes = mode == "all" ? ["sidebar", "typing", "select", "scroll", "filter"] : [mode]
+        let modes = mode == "all" ? ["sidebar", "select", "scroll", "filter"] : [mode]
         filter = .all
         await SnapshotCapture.settle(1.5)
         print("skills: \(model.skills.count)")
 
         for mode in modes {
             switch mode {
-            case "typing":
-                var times: [Double] = []
-                for _ in 0..<3 {
-                    for query in ["", "d", "de", "dep", "depl", "deplo", "deploy", "deploy w", "deploy wi", "deploy wid", "deploy widg", "deploy widge",
-                                  "deploy widget", "deploy widget 1", "deploy widget 12", "deploy widget 1", "deploy widget", "deploy", "de", "d", ""] {
-                        times.append(frame { search = query })
-                        await SnapshotCapture.settle(0.02)
-                    }
-                }
-                summary("typing (per keystroke, 1 frame)", times)
             case "filter":
                 // The filter and sort alone, with no drawing: the cost one keystroke adds to a body.
                 let fresh = SkillListCache()

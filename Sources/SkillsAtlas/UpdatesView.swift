@@ -177,7 +177,7 @@ struct UpdatesView: View {
                     list
                 }
             }
-            .frame(maxWidth: 1050, alignment: .leading)
+            .frame(maxWidth: AtlasSpace.pageWidth, alignment: .leading)
             .padding(AtlasSpace.page)
             .frame(maxWidth: .infinity)
         }
@@ -548,7 +548,7 @@ private struct UpdateReviewSheet: View {
     private func option(_ value: UpdateDecision, _ title: String, _ detail: String) -> some View {
         let enabled = value != .update
         let chosen = decision == value
-        let shape = RoundedRectangle(cornerRadius: 8)
+        let shape = RoundedRectangle(cornerRadius: AtlasRadius.row, style: .continuous)
         return Button { decision = value } label: {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: chosen ? "largecircle.fill.circle" : "circle")

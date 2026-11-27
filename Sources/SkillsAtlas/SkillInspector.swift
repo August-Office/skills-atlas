@@ -253,7 +253,7 @@ struct SkillInspector: View {
     }
 
     private var tabBar: some View {
-        let shape = RoundedRectangle(cornerRadius: 11)
+        let shape = RoundedRectangle(cornerRadius: AtlasRadius.control + AtlasSpace.xs, style: .continuous)
         return HStack(spacing: 4) {
             ForEach(Array(InspectorTab.allCases.enumerated()), id: \.element) { index, option in
                 let selected = tab == option
@@ -290,7 +290,7 @@ struct SkillInspector: View {
     }
 
     private var tabIndicator: some View {
-        let shape = RoundedRectangle(cornerRadius: 6)
+        let shape = RoundedRectangle(cornerRadius: AtlasRadius.control, style: .continuous)
         return shape.fill(AtlasColor.canvas).overlay(shape.strokeBorder(AtlasColor.border))
     }
 

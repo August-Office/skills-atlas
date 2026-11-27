@@ -510,7 +510,7 @@ private struct AgentStatusRow: View {
                         Text(status.definition.support == .custom ? "Custom" : "Experimental")
                             .font(AtlasFont.caption)
                             .padding(.horizontal, AtlasSpace.xs)
-                            .background(AtlasColor.fill, in: RoundedRectangle(cornerRadius: 4))
+                            .background(AtlasColor.fill, in: RoundedRectangle(cornerRadius: AtlasRadius.badge, style: .continuous))
                     }
                 }
                 Text(abbreviatedPath(status.personalInstall))

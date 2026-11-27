@@ -521,8 +521,8 @@ struct WarningBox: View {
             Spacer(minLength: 0)
         }
         .padding(AtlasSpace.m)
-        .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(AtlasColor.border))
+        .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: AtlasRadius.row, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: AtlasRadius.row, style: .continuous).strokeBorder(AtlasColor.border))
         .accessibilityElement(children: .combine)
     }
 }

@@ -46,7 +46,7 @@ struct PackageDifferenceView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(AtlasRowButtonStyle())
-                        .background(file.id == selected?.id ? AtlasColor.selected : .clear, in: RoundedRectangle(cornerRadius: 6))
+                        .background(file.id == selected?.id ? AtlasColor.selected : .clear, in: RoundedRectangle(cornerRadius: AtlasRadius.control, style: .continuous))
                         .accessibilityAddTraits(file.id == selected?.id ? .isSelected : [])
                     }
                 }
@@ -263,7 +263,7 @@ struct DiffLegendMarker: View {
         Text(marker)
             .font(AtlasFont.code)
             .frame(width: 16, height: 16)
-            .background(tint.opacity(0.16), in: RoundedRectangle(cornerRadius: 4))
+            .background(tint.opacity(0.16), in: RoundedRectangle(cornerRadius: AtlasRadius.badge, style: .continuous))
     }
 }
 

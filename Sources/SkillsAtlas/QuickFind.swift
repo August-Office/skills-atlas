@@ -71,6 +71,8 @@ final class QuickFindState {
     var selection = 0
     /// Bumped on every show, so the view refocuses the field.
     private(set) var presentation = 0
+    /// Whether the panel is on screen. The library window blurs behind it while it is.
+    var isPresented = false
 
     func reset(query: String) {
         self.query = query
@@ -129,6 +131,7 @@ final class QuickFind: NSObject, NSWindowDelegate {
         // No fade: it opens from a keyboard shortcut many times a day, and any animation there
         // reads as lag. Becomes key without activating Atlas, so typing works in another app.
         panel.makeKeyAndOrderFront(nil)
+        state.isPresented = true
     }
 
     /// Closes the panel. `restoreFocus` hands the keyboard back to the Atlas window that had it;
@@ -137,6 +140,7 @@ final class QuickFind: NSObject, NSWindowDelegate {
         guard let panel, panel.isVisible else { return }
         // Instant, like opening.
         panel.orderOut(nil)
+        state.isPresented = false
         let previous = previousKeyWindow
         previousKeyWindow = nil
         guard let previous else { return }
@@ -302,7 +306,7 @@ private struct QuickFindView: View {
         let shape = Capsule()
         return HStack(spacing: AtlasSpace.s) {
             Image(systemName: "magnifyingglass")
-                .font(AtlasFont.system(.detail, weight: .medium))
+                .font(AtlasFont.system(.body, weight: .medium))
                 .foregroundStyle(AtlasColor.muted)
                 .frame(width: 28)
                 .accessibilityHidden(true)
@@ -383,12 +387,12 @@ private struct QuickFindView: View {
     private func hint(_ action: String, @ViewBuilder key: () -> some View) -> some View {
         HStack(spacing: 5) {
             HStack(spacing: 1) { key() }
-                .font(AtlasFont.system(.compact, weight: .semibold))
+                .font(AtlasFont.system(.caption, weight: .semibold))
                 .foregroundStyle(AtlasColor.ink)
                 .padding(.horizontal, 5)
                 .frame(minWidth: 20, minHeight: 18)
-                .background(AtlasColor.canvas, in: RoundedRectangle(cornerRadius: 4))
-                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(AtlasColor.border))
+                .background(AtlasColor.canvas, in: RoundedRectangle(cornerRadius: AtlasRadius.badge, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: AtlasRadius.badge, style: .continuous).strokeBorder(AtlasColor.border))
             Text(action)
         }
         .accessibilityElement(children: .combine)
@@ -475,3 +479,34 @@ extension LibraryView {
     }
 }
 #endif
+
+/// While Quick Find is open, the library window behind it blurs and dims a little, so the panel is
+/// the one thing in focus, the way a modal search sits over the page. The panel itself still opens
+/// instantly; only the backdrop eases in. Reduce Transparency dims without blurring, and Reduce
+/// Motion switches it without a fade.
+struct QuickFindBackdrop: ViewModifier {
+    let presented: Bool
+    @Environment(\.atlasReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private enum Look {
+        static let blur: CGFloat = 8
+        static let dim = 0.08
+        /// Without the blur, a stronger dim does the separating on its own.
+        static let solidDim = 0.18
+    }
+
+    func body(content: Content) -> some View {
+        content
+            // Opaque, so the blur doesn't fade the window's own edges to transparent.
+            .blur(radius: presented && !reduceTransparency ? Look.blur : 0, opaque: true)
+            .overlay {
+                Color.black
+                    .opacity(presented ? (reduceTransparency ? Look.solidDim : Look.dim) : 0)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .animation(reduceMotion ? nil : AtlasMotion.easeOut(0.18), value: presented)
+    }
+}

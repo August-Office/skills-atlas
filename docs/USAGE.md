@@ -2,7 +2,7 @@
 
 ## Find a skill
 
-Search from the box on Home: choose **My Library** in the pill on its left, type, and press Return. Or open **All Skills** and search by skill name, author, description, source, or path. Switch the list between **All** and **Recent** (installed or first seen in the last two weeks). Atlas shows a byline when a skill credits its author. If Atlas knows only the repository owner, it labels that name **Published by**. When the author is a GitHub account, the skill shows their avatar and profile (see [Privacy](PRIVACY.md)).
+Press ⌥⌘K from any app, or click the search button in the toolbar (⌘F), to open Quick Find and search your skills by name, author or description. Return opens the selected skill in **All Skills**. Switch the list between **All** and **Recent** (installed or first seen in the last two weeks). Atlas shows a byline when a skill credits its author. If Atlas knows only the repository owner, it labels that name **Published by**. When the author is a GitHub account, the skill shows their avatar and profile (see [Privacy](PRIVACY.md)).
 
 In the sidebar, each agent shows who makes it and what kind of tool it is, and agents with no skills yet are dimmed. Collapse **Library Tools**, **Projects** and **Agents** with the chevron next to each heading.
 
@@ -28,7 +28,7 @@ Choose **Install Skill** > **From a Folder…** and pick a folder with a `SKILL.
 
 When the agents you pick need more than one folder, Atlas installs **one copy** and makes the other folders links to it, the layout the open-source `skills` CLI uses. The copy goes in the shared `~/.agents/skills` folder when one of the agents you picked reads it, otherwise in the first agent's folder; Atlas never adds the shared folder on its own, since other agents read it too. The review shows which folder gets the copy and which get links before anything is written. Every agent then reads the same files, an update replaces the one copy for all of them, and each link carries the same install record, so its source and local-change checks still work. If a link can't be made, that folder gets its own copy and the sheet says why. Turn this off with **Settings → General → One Copy for All Agents** to give each folder its own copy. Installs into a project always get copies, because a repository would commit links that only work on this Mac.
 
-To find new skills, use the search box on **Home** with **Skills.sh** chosen in its pill: search by name, pick a topic, or paste a link to a skill. **Show Popular Skills** lists the most-installed skills; Atlas doesn't contact Skills.sh until you search or ask for that list. Select **Review…** to read the instructions and check the files before installing. See [Privacy](PRIVACY.md).
+To find new skills, use the search box under **Discover** on **Home**: search by name, pick a topic, or paste a link to a skill. **Show Popular Skills** lists the most-installed skills; Atlas doesn't contact Skills.sh until you search or ask for that list. Select **Review…** to read the instructions and check the files before installing. See [Privacy](PRIVACY.md).
 
 **Featured Collections** on Home lists well-known open-source skill collections on GitHub, such as Superpowers and Anthropic's examples, with how many of their skills you already have. Choose one to list its skills under **Install From a Source**. Nothing is downloaded until you review a skill. Some collections, marked **Mixed licences**, give each skill its own licence; check it in the review.
 
@@ -69,7 +69,7 @@ When a skill copy appears while Atlas is watching your folders and Health finds 
 
 **Library Tools → History** lists what Atlas changed: Health fixes, **Keep One Copy**, moves to Trash and installs. **Undo** on a row reverses the change after you relaunch Atlas, but only if nothing else changed the folders in the meantime.
 
-After you scan local agent history, **Home** and **Activity** may suggest personal skills you haven't used in 90 days, with an honest note about which history Atlas read. **Review…** opens a sheet to move selected skills to the Trash. Built-in, plugin, project and recently installed skills aren't suggested.
+After you scan local agent history, **Activity** may suggest personal skills you haven't used in 90 days, with an honest note about which history Atlas read. **Review…** opens a sheet to move selected skills to the Trash. Built-in, plugin, project and recently installed skills aren't suggested.
 
 ## Keep one copy of a skill
 
@@ -85,7 +85,7 @@ Project copies, plugin and iCloud copies, and folders with a different name are 
 
 ## Tidy up
 
-When there's something Atlas can sort out safely, Home shows **Tidy Up…** with a one-line summary such as "3 problems to fix · 9 skills saved twice", and the menu bar has a **Tidy Up…** row. It opens one review of both kinds of change, each with a checkbox:
+When there's something Atlas can sort out safely, **Health** shows **Tidy Up…** with a one-line summary such as "3 problems to fix · 9 skills saved twice", and the menu bar has a **Tidy Up…** row. It opens one review of both kinds of change, each with a checkbox:
 
 - **Problems to Fix**: the Health fixes for warnings and critical items, each tried on a copy first (see [Fix Health problems](#fix-health-problems));
 - **Saved More Than Once**: Keep One Copy for every skill whose copies are identical, so no version has to be chosen.
@@ -108,7 +108,7 @@ Without a token, GitHub allows 60 requests an hour. For a large library, add one
 
 Atlas shares the checked skills and installs the ones your other Macs shared. With **Sync new skills automatically** on, skills you add later sync too; skills you left unchecked stay out. Change the list any time with **Choose Skills…** in the iCloud popover. Atlas keeps skills in step while it's open; turn on **Open at Login** in **Settings → General** to keep it running. Each skill is one file in **iCloud Drive → Skills Atlas → Skills**, however many agents use it. A skill new to a Mac goes in the same folder as on the Mac that shared it, with a link for each agent that used it there but doesn't read that folder. When a skill has several folders on one Mac, the shared `~/.agents/skills` copy syncs and the others stay as they are.
 
-Before a copy from another Mac replaces yours, Atlas saves yours in **Earlier Versions**. If a skill changed on two Macs, Atlas keeps both and offers **Resolve…** on Home, in Health and in the iCloud popover: compare the two and keep one, and the other goes to Earlier Versions. Linked folders aren't shared themselves; the folder they point to is.
+Before a copy from another Mac replaces yours, Atlas saves yours in **Earlier Versions**. If a skill changed on two Macs, Atlas keeps both and offers **Resolve…** in Health and in the iCloud popover: compare the two and keep one, and the other goes to Earlier Versions. Linked folders aren't shared themselves; the folder they point to is.
 
 Earlier versions of Atlas kept one file per agent. The first sync moves those to one file per skill. Where a skill's files differed between agents, Atlas keeps the shared copy's version and saves the others in Earlier Versions on that Mac; every Mac keeps its own folders. Update Atlas on each Mac: an older version stops syncing these skills, without removing anything.
 

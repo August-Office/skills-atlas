@@ -1,15 +1,18 @@
 import AtlasCore
-import Charts
 import SwiftUI
 
 /* ─────────────────────────────────────────────────────────
  * HOME ENTRANCE STORYBOARD   (first visit after launch only)
  *
+ *  A library with skills
+ *    0ms   title and summary fade in, rise 8 pt
+ *   80ms   the three readings fade in, rise 8 pt
+ *  160ms   Recent and Discover fade in, rise 8 pt
+ *
+ *  An empty library (the welcome)
  *    0ms   orb fades in, rises 10 pt
- *   90ms   title and library summary fade in, rise 8 pt
- *  170ms   search field and suggestions fade in, rise 8 pt
- *  250ms   stat tiles fade in, rise 8 pt
- *  330ms   attention, recents, usage and Discover fade in
+ *   80ms   title and introduction fade in, rise 8 pt
+ *  160ms   search and topics fade in, rise 8 pt
  *
  * Later visits show everything at once: Home is opened often, and
  * replaying the sequence every time would only slow people down.
@@ -17,14 +20,22 @@ import SwiftUI
  * ───────────────────────────────────────────────────────── */
 private enum Entrance {
     /// Delay of each stage from the start, in milliseconds.
-    static let timing = [0, 90, 170, 250, 330]
-    static let art = 1, title = 2, search = 3, stats = 4, content = 5
-    static let done = 5
+    static let timing = [0, 80, 160]
+    static let first = 1, second = 2, third = 3
+    static let done = 3
     static let rise: CGFloat = 8
     static let artRise: CGFloat = 10
     static let spring = Animation.spring(duration: 0.55, bounce: 0)
 }
 
+/// Home answers two questions, in this order:
+///   1. Is my library all right?  The three readings that can need you: Health, Updates and Uses.
+///      Each opens the page that explains it.
+///   2. Where was I?              One list of the skills you last opened, installed or changed.
+/// Then, as its own section, Discover: search Skills.sh, collections and other places to install from.
+///
+/// Searching your own library is the toolbar's universal search (⌥⌘K), and the skill count, the
+/// agents, iCloud and folder installs live in the sidebar and toolbar, so Home doesn't repeat them.
 struct HomeDashboard: View {
     @Environment(\.atlasReduceMotion) private var reduceMotion
     let model: LibraryModel
@@ -32,22 +43,16 @@ struct HomeDashboard: View {
     @Bindable var search: DirectorySearch
     /// A one-shot request from elsewhere in the app, such as the Install menu. Cleared when handled.
     @Binding var request: HomeRequest?
-    let browseLibrary: () -> Void
     let openSkill: (String) -> Void
-    var searchLibrary: (String) -> Void = { _ in }
-    var openICloud: () -> Void = {}
-    /// Opens a Library Tools page, such as Health or Updates, from a stat tile.
+    /// Opens a Library Tools page, such as Health or Updates, from a reading.
     var openTool: (LibraryFilter) -> Void = { _ in }
 
     @MainActor private static var entrancePlayed = false
     @State private var stage = HomeDashboard.entrancePlayed ? Entrance.done : 0
-    @State private var query = ""
-    @AppStorage("homeSearchScope") private var scope = HomeSearchScope.directory
     @State private var focusField = 0
     /// Bumped when a pasted Skills CLI command goes to Install From a Source.
     @State private var sourcesScrolls = 0
     @State private var orb = OrbState()
-    @State private var reviewUnused = false
 
     private struct DailyCalls: Identifiable {
         let date: Date
@@ -58,10 +63,13 @@ struct HomeDashboard: View {
     private struct SkillEntry: Identifiable {
         let skill: Skill
         let date: Date
-        /// Nil when the group title already says what happened ("Recently Opened").
-        let detail: String?
+        /// What happened: opened, installed or changed.
+        let detail: String
         var id: String { skill.id }
     }
+
+    /// How many recent skills Home lists. The full history is one click away in History.
+    private static let recentLimit = 5
 
     @State private var cache = SkillListCache()
 
@@ -73,37 +81,30 @@ struct HomeDashboard: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if isEmptyLibrary {
-                    hero
+                    welcome
+                    discover
+                        .padding(.top, 48)
+                        .entrance(stage >= Entrance.third, rise: Entrance.rise)
                 } else {
                     header
-                    stats
-                        .padding(.top, AtlasSpace.xl)
-                        .entrance(stage >= Entrance.stats, rise: Entrance.rise)
-                }
-                VStack(alignment: .leading, spacing: AtlasSpace.xl) {
-                    if model.hasLoaded && !skills.isEmpty {
-                        attention
-                        recents
-                        usage
+                        .entrance(stage >= Entrance.first, rise: Entrance.rise)
+                    if model.hasLoaded {
+                        readings
+                            .padding(.top, AtlasSpace.xl)
+                            .entrance(stage >= Entrance.second, rise: Entrance.rise)
                     }
-                    discoverHeading
-                    FeaturedCollectionsSection(model: model) { sourcesScrolls += 1 }
-                        .id(Section.featured)
-                    DirectoryView(search: search, model: model, openLibrarySkill: openSkill)
-                        .id(Section.directory)
-                    DiscoverSourcesSection(model: model, openLibrarySkill: openSkill)
-                        .id(Section.sources)
+                    VStack(alignment: .leading, spacing: AtlasSpace.l) {
+                        if model.hasLoaded { recent }
+                        discover.padding(.top, AtlasSpace.xl)
+                    }
+                    .padding(.top, AtlasSpace.l)
+                    .entrance(stage >= Entrance.third, rise: Entrance.rise)
                 }
-                .padding(.top, isEmptyLibrary ? 48 : AtlasSpace.xl)
-                .entrance(stage >= Entrance.content, rise: Entrance.rise)
             }
-            // A dashboard uses the width for side-by-side panels; very wide windows still add margin.
-            .frame(maxWidth: 1040)
-            .padding(.horizontal, AtlasSpace.page)
-            .padding(.top, AtlasSpace.xl)
-            .padding(.bottom, AtlasSpace.page)
+            // The same width and outer margin as every other page.
+            .frame(maxWidth: AtlasSpace.pageWidth)
+            .padding(AtlasSpace.page)
             .frame(maxWidth: .infinity)
-            .animation(reduceMotion ? nil : AtlasMotion.easeOut(0.22), value: model.activitySummary == nil)
         }
         .background(AtlasColor.canvas)
         // Results and the source field sit below the fold: bring them up when they're asked for.
@@ -121,8 +122,8 @@ struct HomeDashboard: View {
             self.request = nil
             switch request {
             case .searchSkillsSh:
-                scope = .directory
                 focusField += 1
+                scrollSoon(proxy, to: .search)
             case .showResults:
                 scrollSoon(proxy, to: .directory)
             case .showSources:
@@ -135,11 +136,6 @@ struct HomeDashboard: View {
         .coordinateSpace(name: Self.space)
         .onContinuousHover(coordinateSpace: .named(Self.space), perform: pointerMoved)
         .task { await playEntrance() }
-        .sheet(isPresented: $reviewUnused) {
-            if let unused = model.unusedSkillsSummary {
-                UnusedSkillsReviewSheet(summary: unused, model: model)
-            }
-        }
     }
 
     /// A first run, or a library with nothing in it: Home stays a welcome, not a dashboard of zeros.
@@ -147,7 +143,7 @@ struct HomeDashboard: View {
 
     private nonisolated static let space = "home"
 
-    private enum Section: Hashable { case featured, directory, sources }
+    private enum Section: Hashable { case search, featured, directory, sources }
 
     /// For requests that arrive with Home: waits a moment so the page has laid out before scrolling.
     private func scrollSoon(_ proxy: ScrollViewProxy, to section: Section) {
@@ -165,7 +161,7 @@ struct HomeDashboard: View {
 
     /// Points the orb's light at the pointer anywhere on Home; turns it back to rest when it leaves.
     private func pointerMoved(_ phase: HoverPhase) {
-        guard !reduceMotion else { return }
+        guard !reduceMotion, isEmptyLibrary else { return }
         switch phase {
         case .active(let location):
             guard let centre = orb.centre else { return }
@@ -205,102 +201,27 @@ struct HomeDashboard: View {
 
     // MARK: Header
 
-    /// The dashboard's top: a header panel with the orb beside the title, today's date, a summary
-    /// of the library and quick ways in; then search, full width, under it.
+    /// The page's title and one line about the library. No card and no buttons: the sidebar and
+    /// toolbar already hold the ways in.
     private var header: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            headerPanel
-
-            Group {
-                if !model.hasLoaded {
-                    AtlasProgress("Looking for skills on this Mac")
-                        .frame(height: HomeSearchField.height)
-                } else {
-                    searchField
-                }
-            }
-            .padding(.top, AtlasSpace.xl)
-            .entrance(stage >= Entrance.search, rise: Entrance.rise)
-
+        VStack(alignment: .leading, spacing: AtlasSpace.xs) {
+            Text("Your Skill Library")
+                .atlasTitle()
+                .accessibilityAddTraits(.isHeader)
             if model.hasLoaded {
-                suggestions
-                    .padding(.top, AtlasSpace.m)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .entrance(stage >= Entrance.search, rise: 0)
-            }
-        }
-    }
-
-    private enum HeaderLayout {
-        /// One bitmap pixel to one point: two Retina pixels each, so the orb stays crisp. Sizes
-        /// between the whole steps (0.5, 1, 1.5) would draw uneven pixels.
-        static let orbScale: CGFloat = 1
-        /// The aura's empty margin around the orb, pulled in so the orb sits close to the title.
-        static let orbBleed: CGFloat = 20
-        static let padding = AtlasSpace.xl
-    }
-
-    private var headerPanel: some View {
-        let shape = RoundedRectangle(cornerRadius: AtlasRadius.card, style: .continuous)
-        return HStack(alignment: .center, spacing: AtlasSpace.xl) {
-            HomeOrb(state: orb, space: Self.space, scale: HeaderLayout.orbScale)
-                .padding(-HeaderLayout.orbBleed)
-                .entrance(stage >= Entrance.art, rise: Entrance.artRise)
-
-            VStack(alignment: .leading, spacing: 0) {
-                Text(AtlasClock.now.formatted(.dateTime.weekday(.wide).month(.wide).day()))
-                    .font(AtlasFont.label)
-                    .foregroundStyle(AtlasColor.muted)
-                Text("Your Skill Library")
-                    .atlasTitle()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .padding(.top, AtlasSpace.xs)
-                    .accessibilityAddTraits(.isHeader)
                 Text(librarySummary)
-                    .font(AtlasFont.detail)
+                    .font(AtlasFont.body)
                     .foregroundStyle(AtlasColor.muted)
                     .contentTransition(.numericText())
                     .lineLimit(1)
-                    .padding(.top, 6)
-                if model.hasLoaded {
-                    headerActions.padding(.top, AtlasSpace.l)
-                }
+            } else {
+                AtlasProgress("Looking for skills on this Mac")
             }
-            .entrance(stage >= Entrance.title, rise: Entrance.rise)
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, HeaderLayout.padding + HeaderLayout.orbBleed / 2)
-        .padding(.vertical, HeaderLayout.padding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AtlasColor.inset, in: shape)
-        .overlay(shape.strokeBorder(AtlasColor.border).allowsHitTesting(false))
-    }
-
-    /// Quick ways in from the header: the library itself, a folder install, and iCloud when it's on.
-    private var headerActions: some View {
-        let browse = Button(action: browseLibrary) { Label("Browse Library", systemImage: "square.grid.2x2") }
-            .help("Show every skill on this Mac")
-        let install = Button(action: model.chooseImport) { Label("Install from a Folder…", systemImage: "folder") }
-            .help("Install a skill you already have on disk")
-        let iCloud = Button(action: openICloud) {
-            Label(iCloudStatus, systemImage: model.iCloudNeedsAttention ? "exclamationmark.icloud" : "icloud")
-        }
-        .help("Show iCloud sync")
-        // Narrow windows drop the folder install first (it's also in the Install menu), then iCloud
-        // (also in the toolbar). Browse Library always stays.
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: AtlasSpace.s) { browse; install; if model.iCloudEnabled { iCloud } }
-            HStack(spacing: AtlasSpace.s) { browse; if model.iCloudEnabled { iCloud } }
-            browse
-        }
-        .buttonStyle(AtlasButtonStyle())
-        .lineLimit(1)
     }
 
     /// "8 skills · 3 agents · 1 project", leaving out what's zero.
     private var librarySummary: String {
-        guard model.hasLoaded else { return "Looking for skills on this Mac…" }
         func count(_ value: Int, _ noun: String) -> String? {
             value == 0 ? nil : "\(value.formatted()) \(noun)\(value == 1 ? "" : "s")"
         }
@@ -308,35 +229,16 @@ struct HomeDashboard: View {
             .compactMap { $0 }.joined(separator: " · ")
     }
 
-    private var searchField: some View {
-        HomeSearchField(scope: effectiveScope, libraryCount: skills.count,
-                        text: effectiveScope.wrappedValue == .library ? $query : $search.query,
-                        canSubmit: effectiveScope.wrappedValue == .library ? !query.trimmingCharacters(in: .whitespaces).isEmpty : search.canSubmit,
-                        focusTrigger: focusField, submit: submit)
-    }
+    // MARK: Readings
 
-    // MARK: Stats
-
-    /// Four numbers that answer "is everything all right?" at a glance. Each opens the page that explains it.
-    private var stats: some View {
-        let tiles = [skillsTile, healthTile, updatesTile, usesTile]
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: AtlasSpace.m) {
-                ForEach(tiles) { DashboardTile(tile: $0).frame(minWidth: 150) }
-            }
-            Grid(horizontalSpacing: AtlasSpace.m, verticalSpacing: AtlasSpace.m) {
-                GridRow { DashboardTile(tile: tiles[0]); DashboardTile(tile: tiles[1]) }
-                GridRow { DashboardTile(tile: tiles[2]); DashboardTile(tile: tiles[3]) }
-            }
+    /// The three numbers that can need you. Each opens the page behind it. One row; the tiles share
+    /// the tallest one's height, since Uses grows a sparkline.
+    private var readings: some View {
+        let tiles = [healthTile, updatesTile, usesTile]
+        return HStack(alignment: .top, spacing: AtlasSpace.s) {
+            ForEach(tiles) { DashboardTile(tile: $0).frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
-    }
-
-    private var skillsTile: DashboardTile.Model {
-        let agents = model.relevantAgents.count
-        return .init(id: "skills", title: "Skills", icon: "square.grid.2x2",
-                     value: model.hasLoaded ? skills.count.formatted() : "–",
-                     detail: agents == 0 ? "On this Mac" : "Across \(agents) \(agents == 1 ? "agent" : "agents")",
-                     help: "Browse every skill on this Mac", action: browseLibrary)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var healthTile: DashboardTile.Model {
@@ -350,239 +252,31 @@ struct HomeDashboard: View {
                           warnings > 0 ? "\(warnings) \(warnings == 1 ? "warning" : "warnings")" : nil]
                              .compactMap { $0 }.joined(separator: ", ")
                      }
+        let tone: DashboardTile.Tone = model.healthReport == nil ? .quiet : count > 0 ? .attention : .normal
         return .init(id: "health", title: "Health", icon: "stethoscope",
                      value: model.healthReport == nil ? "–" : count.formatted(), detail: detail,
-                     attention: count > 0, help: "Open Health") { openTool(.health) }
+                     tone: tone, help: "Open Health") { openTool(.health) }
     }
 
     private var updatesTile: DashboardTile.Model {
         let count = model.outdatedSkillIDs.count
         return .init(id: "updates", title: "Updates", icon: "arrow.down.circle",
                      value: count.formatted(), detail: count == 0 ? "None found" : "Ready to install",
-                     quiet: count == 0, help: "Open Updates") { openTool(.updates) }
+                     tone: count == 0 ? .quiet : .normal, help: "Open Updates") { openTool(.updates) }
     }
 
     private var usesTile: DashboardTile.Model {
         guard let summary = model.activitySummary else {
             return .init(id: "uses", title: "Uses · 14 Days", icon: "chart.bar", value: "–",
-                         detail: "Not scanned yet", quiet: true, help: "Open Activity") { openTool(.activity) }
+                         detail: "Scan agent history in Activity", tone: .quiet, help: "Open Activity") { openTool(.activity) }
         }
-        let total = recentCalls(summary).reduce(0) { $0 + $1.count }
+        let days = recentCalls(summary)
+        let total = days.reduce(0) { $0 + $1.count }
         return .init(id: "uses", title: "Uses · 14 Days", icon: "chart.bar", value: total.formatted(),
                      detail: total == 0 ? "No confirmed uses" : "Confirmed in agent history",
-                     quiet: total == 0, help: "Open Activity") { openTool(.activity) }
-    }
-
-    // MARK: Attention
-
-    /// What Atlas suggests doing next, in one place, most urgent first: a conflict holds back sync
-    /// for that skill until it's settled. Hidden when there's nothing to do.
-    @ViewBuilder
-    private var attention: some View {
-        let conflicts = model.iCloudConflicts.count
-        let tidy = model.tidyUpPlan.flatMap { $0.isEmpty ? nil : $0 }
-        let unused = model.unusedSkillsSummary
-        if conflicts > 0 || tidy != nil || unused != nil {
-            let divider = AtlasDivider().padding(.vertical, AtlasSpace.s)
-            DetailGroup(title: "Suggested", icon: "sparkles") {
-                VStack(alignment: .leading, spacing: 0) {
-                    if conflicts > 0 {
-                        AtlasActionRow(title: ICloudConflict.headline(count: conflicts), detail: ICloudConflict.explanation(count: conflicts),
-                                       action: "Resolve…", help: ICloudConflict.resolveHelp) { model.resolvingICloudConflicts = true }
-                            .disabled(model.presentsSheet)
-                    }
-                    if let tidy {
-                        if conflicts > 0 { divider }
-                        AtlasActionRow(title: "Your library could be tidier", detail: tidy.summary, action: "Tidy Up…",
-                                       help: "Review the fixes and identical copies Atlas can sort out, then apply them together") {
-                            model.tidyingUp = true
-                        }
-                        .disabled(model.presentsSheet)
-                    }
-                    if let unused {
-                        if conflicts > 0 || tidy != nil { divider }
-                        AtlasActionRow(title: "\(unused.count) \(unused.count == 1 ? "skill hasn’t" : "skills haven’t") been used in 90 days",
-                                       detail: unused.explanation, action: "Review…",
-                                       help: "Choose which unused skills to keep") { reviewUnused = true }
-                    }
-                }
-            }
-            .transition(.opacity)
-        }
-    }
-
-    // MARK: Discover
-
-    private var discoverHeading: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(isEmptyLibrary ? "Start Here" : "Discover")
-                .atlasHeading()
-                .accessibilityAddTraits(.isHeader)
-            Text("Collections, popular skills and other places to install from.")
-                .font(AtlasFont.caption)
-                .foregroundStyle(AtlasColor.muted)
-        }
-        .padding(.top, isEmptyLibrary ? 0 : AtlasSpace.l)
-    }
-
-    // MARK: Hero
-
-    /// The welcome for an empty library: the orb at full size, centred, with search below.
-    private var hero: some View {
-        VStack(spacing: 0) {
-            HomeOrb(state: orb, space: Self.space)
-                .entrance(stage >= Entrance.art, rise: Entrance.artRise)
-                .padding(.bottom, AtlasSpace.xl)
-
-            VStack(spacing: 6) {
-                Text("Find Your First Skill")
-                    .atlasTitle()
-                    .multilineTextAlignment(.center)
-                    .accessibilityAddTraits(.isHeader)
-                Text("Skills give your coding agents instructions for specific tasks. Browse the directory or install a skill you already have.")
-                    .font(AtlasFont.detail)
-                    .foregroundStyle(AtlasColor.muted)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .entrance(stage >= Entrance.title, rise: Entrance.rise)
-
-            searchField
-                .padding(.top, AtlasSpace.xl)
-                .entrance(stage >= Entrance.search, rise: Entrance.rise)
-
-            suggestions
-                .padding(.top, AtlasSpace.l)
-                .entrance(stage >= Entrance.search, rise: 0)
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    /// The chosen scope, except that an empty library can only search Skills.sh.
-    private var effectiveScope: Binding<HomeSearchScope> {
-        Binding(get: { skills.isEmpty ? .directory : scope }, set: { scope = $0 })
-    }
-
-    private func submit() {
-        switch effectiveScope.wrappedValue {
-        case .library:
-            let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { return }
-            searchLibrary(text)
-        case .directory:
-            if search.submitFromField() { sourcesScrolls += 1 }
-        }
-    }
-
-    /// Starting points under the search field, like a chat app's suggestions: topics on Skills.sh,
-    /// or ways into the library.
-    @ViewBuilder
-    private var suggestions: some View {
-        Group {
-            if effectiveScope.wrappedValue == .directory {
-                let topics = DirectorySearch.topics
-                // One row when it fits, otherwise two rows of three.
-                ViewThatFits(in: .horizontal) {
-                    topicRow(topics)
-                    VStack(spacing: AtlasSpace.s) {
-                        topicRow(Array(topics.prefix(3)))
-                        topicRow(Array(topics.dropFirst(3)))
-                    }
-                }
-            }
-            // Library search needs no suggestions: the header already offers Browse Library and a folder install.
-        }
-        .buttonStyle(AtlasButtonStyle())
-        .foregroundStyle(AtlasColor.muted)
-    }
-
-    private func topicRow(_ topics: [String]) -> some View {
-        HStack(spacing: AtlasSpace.s) {
-            ForEach(topics, id: \.self) { topic in
-                Button(topic) {
-                    search.query = topic
-                    search.submit()
-                }
-                .help("Search Skills.sh for \(topic.lowercased()) skills")
-            }
-        }
-    }
-
-    private var iCloudStatus: String {
-        if model.iCloudNeedsAttention { return "Review iCloud Sync" }
-        guard let report = model.iCloudReport else { return "Checking iCloud…" }
-        return "\(report.count) in iCloud"
-    }
-
-    private var usage: some View {
-        DetailGroup(title: "Skill Usage", icon: "chart.bar.xaxis") {
-            if let summary = model.activitySummary {
-                HStack(spacing: AtlasSpace.m) {
-                    ForEach(Library.activityAgents.filter(summary.scannedAgents.contains)) { agent in
-                        AgentLabel(agent: agent)
-                    }
-                }
-                .font(AtlasFont.caption)
-                .foregroundStyle(AtlasColor.muted)
-                .transition(.opacity)
-                usageBreakdown(summary)
-                    .transition(.opacity)
-                AtlasDivider()
-            } else {
-                VStack(alignment: .leading, spacing: AtlasSpace.xs) {
-                    Text("Last 14 Days").font(AtlasFont.label).accessibilityAddTraits(.isHeader)
-                    emptyText("Scan local agent history to see daily skill uses and your most-used skills.")
-                }
-                .transition(.opacity)
-            }
-            ActivityScanButton(model: model)
-        }
-    }
-
-    private func usageBreakdown(_ summary: ActivitySummary) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: AtlasSpace.xl) {
-                usageChart(summary).frame(minWidth: 310)
-                mostUsed(summary).frame(minWidth: 220, idealWidth: 250, maxWidth: 270)
-            }
-            VStack(alignment: .leading, spacing: AtlasSpace.l) {
-                usageChart(summary)
-                AtlasDivider()
-                mostUsed(summary)
-            }
-        }
-    }
-
-    private func usageChart(_ summary: ActivitySummary) -> some View {
-        let days = recentCalls(summary)
-        let peak = days.map(\.count).max() ?? 0
-        return VStack(alignment: .leading, spacing: 8) {
-            Text("Last 14 Days").font(AtlasFont.label).accessibilityAddTraits(.isHeader)
-            if peak == 0 {
-                emptyText("No confirmed skill uses in the last 14 days.")
-            } else {
-                Chart(days) { day in
-                    BarMark(x: .value("Day", day.date, unit: .day), y: .value("Confirmed uses", day.count))
-                        .foregroundStyle(AtlasColor.ink)
-                        .cornerRadius(4)
-                }
-                .chartXAxis {
-                    AxisMarks(values: .stride(by: .day, count: 4)) {
-                        AxisValueLabel(format: .dateTime.month(.abbreviated).day())
-                            .font(AtlasFont.metadata)
-                    }
-                }
-                .chartYAxis {
-                    AxisMarks(position: .leading, values: peak > 1 ? [0, peak / 2, peak] : [0, peak]) {
-                        AxisGridLine().foregroundStyle(AtlasColor.border)
-                        AxisValueLabel().font(AtlasFont.metadata)
-                    }
-                }
-                .frame(height: 140)
-                .accessibilityLabel("Confirmed skill uses per day over the last 14 days")
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+                     tone: total == 0 ? .quiet : .normal,
+                     trend: total == 0 ? nil : days.map { Double($0.count) },
+                     help: "Open Activity") { openTool(.activity) }
     }
 
     /// Confirmed uses per day, like the Activity screen's default chart.
@@ -595,63 +289,39 @@ struct HomeDashboard: View {
         }
     }
 
-    private func mostUsed(_ summary: ActivitySummary) -> some View {
-        let ranked = summary.mostUsed(limit: 3).compactMap { usage -> SkillEntry? in
-            guard let skill = skills.first(where: { $0.id == usage.id }), let lastUsed = usage.counts.lastUsed else { return nil }
-            let count = usage.counts.observed
-            return SkillEntry(skill: skill, date: lastUsed, detail: "\(count.formatted()) \(count == 1 ? "use" : "uses")")
-        }
-        return VStack(alignment: .leading, spacing: 8) {
-            Text("Most Used").font(AtlasFont.label).accessibilityAddTraits(.isHeader)
-            if ranked.isEmpty {
-                emptyText("No confirmed uses of skills in your library.")
-            } else {
-                entryRows(ranked)
+    // MARK: Recent
+
+    /// One list of where you were: each skill once, at its latest event (opened, installed or
+    /// changed), newest first. Hidden when there's nothing yet.
+    @ViewBuilder
+    private var recent: some View {
+        let entries = recentEntries
+        if !entries.isEmpty {
+            DetailGroup(title: "Recent", icon: "clock") {
+                entryRows(entries)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var recents: some View {
-        let opened = skills.compactMap { skill in
-            model.recentlyOpened[skill.id].map { SkillEntry(skill: skill, date: $0, detail: nil) }
+    private var recentEntries: [SkillEntry] {
+        var latest: [String: SkillEntry] = [:]
+        func keep(_ entry: SkillEntry) {
+            if let current = latest[entry.id], current.date >= entry.date { return }
+            latest[entry.id] = entry
         }
-        let changed = skills.compactMap { skill -> SkillEntry? in
+        for skill in skills {
+            if let opened = model.recentlyOpened[skill.id] {
+                keep(SkillEntry(skill: skill, date: opened, detail: "Opened"))
+            }
             let locations = skill.locations.filter { $0.scope != .cache }
-            let installed = locations.compactMap(\.installedAt).max()
-            let edited = locations.compactMap(\.modifiedAt).max()
-            if let installed, installed >= (edited ?? .distantPast) {
-                return SkillEntry(skill: skill, date: installed, detail: "Installed")
+            if let installed = locations.compactMap(\.installedAt).max() {
+                keep(SkillEntry(skill: skill, date: installed, detail: "Installed"))
             }
-            return edited.map { SkillEntry(skill: skill, date: $0, detail: "Instructions changed") }
-        }
-        let groups = [
-            RecentGroup(title: "Recently Opened", icon: "clock", entries: opened),
-            RecentGroup(title: "Recent Changes", icon: "clock.arrow.circlepath", entries: changed),
-        ].filter { !$0.entries.isEmpty }
-        // Side by side when both fit at a readable width, stacked otherwise.
-        return ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: AtlasSpace.l) {
-                ForEach(groups) { recentGroup($0).frame(minWidth: 320, maxHeight: .infinity, alignment: .top) }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            VStack(alignment: .leading, spacing: AtlasSpace.xl) {
-                ForEach(groups) { recentGroup($0) }
+            if let edited = locations.compactMap(\.modifiedAt).max() {
+                keep(SkillEntry(skill: skill, date: edited, detail: "Instructions changed"))
             }
         }
-    }
-
-    private struct RecentGroup: Identifiable {
-        let title: String
-        let icon: String
-        let entries: [SkillEntry]
-        var id: String { title }
-    }
-
-    private func recentGroup(_ group: RecentGroup) -> some View {
-        DetailGroup(title: group.title, icon: group.icon) {
-            entryRows(Array(group.entries.sorted(by: newestFirst).prefix(4)))
-        }
+        return Array(latest.values.sorted(by: newestFirst).prefix(Self.recentLimit))
     }
 
     private func newestFirst(_ lhs: SkillEntry, _ rhs: SkillEntry) -> Bool {
@@ -665,16 +335,13 @@ struct HomeDashboard: View {
                 Button {
                     openSkill(entry.id)
                 } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: AtlasSpace.s) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(entry.skill.displayName).font(AtlasFont.rowTitle).lineLimit(1)
-                            let detail = [entry.skill.author?.byline, entry.detail].compactMap { $0 }
-                            if !detail.isEmpty {
-                                Text(detail.joined(separator: " · "))
-                                    .font(AtlasFont.caption)
-                                    .foregroundStyle(AtlasColor.muted)
-                                    .lineLimit(1)
-                            }
+                            Text(entry.detail)
+                                .font(AtlasFont.caption)
+                                .foregroundStyle(AtlasColor.muted)
+                                .lineLimit(1)
                         }
                         Spacer(minLength: 2)
                         Text(AtlasClock.relative(entry.date))
@@ -694,12 +361,104 @@ struct HomeDashboard: View {
                 .help("Open \(entry.skill.displayName)")
             }
         }
+        // The row style insets its label by 8 pt for the hover highlight. Pull the rows out by the
+        // same amount, so their text lines up with the card's label and the highlight uses the padding.
+        .padding(.horizontal, -AtlasSpace.s)
     }
 
-    private func emptyText(_ text: String) -> some View {
-        Text(text)
-            .foregroundStyle(AtlasColor.muted)
-            .fixedSize(horizontal: false, vertical: true)
+    // MARK: Discover
+
+    /// The second job, as its own section: find something new. Search Skills.sh first, then the
+    /// curated collections, the results and the other places to install from.
+    private var discover: some View {
+        VStack(alignment: .leading, spacing: AtlasSpace.l) {
+            if !isEmptyLibrary {
+                VStack(alignment: .leading, spacing: AtlasSpace.xs) {
+                    Text("Discover")
+                        .atlasHeading()
+                        .accessibilityAddTraits(.isHeader)
+                    Text("Find skills on Skills.sh, in collections, or from a link.")
+                        .font(AtlasFont.caption)
+                        .foregroundStyle(AtlasColor.muted)
+                }
+                VStack(alignment: .leading, spacing: AtlasSpace.m) {
+                    searchField
+                    topics
+                }
+                .id(Section.search)
+            }
+            FeaturedCollectionsSection(model: model) { sourcesScrolls += 1 }
+                .id(Section.featured)
+            DirectoryView(search: search, model: model, openLibrarySkill: openSkill)
+                .id(Section.directory)
+            DiscoverSourcesSection(model: model, openLibrarySkill: openSkill)
+                .id(Section.sources)
+        }
+    }
+
+    private var searchField: some View {
+        HomeSearchField(text: $search.query, canSubmit: search.canSubmit, focusTrigger: focusField) {
+            if search.submitFromField() { sourcesScrolls += 1 }
+        }
+    }
+
+    /// Skills.sh topics to start from: one row when it fits, otherwise two rows of three.
+    private var topics: some View {
+        let topics = DirectorySearch.topics
+        return ViewThatFits(in: .horizontal) {
+            topicRow(topics)
+            VStack(alignment: .leading, spacing: AtlasSpace.s) {
+                topicRow(Array(topics.prefix(3)))
+                topicRow(Array(topics.dropFirst(3)))
+            }
+        }
+        .buttonStyle(AtlasButtonStyle())
+        .foregroundStyle(AtlasColor.muted)
+    }
+
+    private func topicRow(_ topics: [String]) -> some View {
+        HStack(spacing: AtlasSpace.s) {
+            ForEach(topics, id: \.self) { topic in
+                Button(topic) {
+                    search.query = topic
+                    search.submit()
+                }
+                .help("Search Skills.sh for \(topic.lowercased()) skills")
+            }
+        }
+    }
+
+    // MARK: Welcome
+
+    /// The welcome for an empty library: the orb at full size, centred, with search below.
+    private var welcome: some View {
+        VStack(spacing: 0) {
+            HomeOrb(state: orb, space: Self.space)
+                .entrance(stage >= Entrance.first, rise: Entrance.artRise)
+                .padding(.bottom, AtlasSpace.xl)
+
+            VStack(spacing: AtlasSpace.xs) {
+                Text("Find Your First Skill")
+                    .atlasTitle()
+                    .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
+                Text("Skills give your coding agents instructions for specific tasks. Search Skills.sh or install a skill you already have.")
+                    .font(AtlasFont.body)
+                    .foregroundStyle(AtlasColor.muted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .entrance(stage >= Entrance.second, rise: Entrance.rise)
+
+            VStack(spacing: AtlasSpace.m) {
+                searchField
+                topics
+            }
+            .padding(.top, AtlasSpace.xl)
+            .id(Section.search)
+            .entrance(stage >= Entrance.third, rise: Entrance.rise)
+        }
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -731,19 +490,28 @@ private struct HomeOrb: View {
     }
 }
 
-/// One stat on Home: a caption with an icon, a large figure and a short line under it. The whole
-/// tile is a button that opens the page behind the number.
+/// One reading on Home: a mono label with an icon, a large figure, a line of detail and, for some,
+/// a sparkline. The whole tile is a button that opens the page behind the number.
 private struct DashboardTile: View {
+    /// How the figure and its status are drawn.
+    enum Tone: Equatable {
+        /// Ordinary reading in ink.
+        case normal
+        /// A zero that shouldn't weigh as much as a real count: muted.
+        case quiet
+        /// Needs a look: warning colour on the figure and its detail.
+        case attention
+    }
+
     struct Model: Identifiable {
         let id: String
         let title: String
         let icon: String
         let value: String
         let detail: String
-        /// Marks the figure as needing attention: warning colour on the figure and the line under it.
-        var attention = false
-        /// Draws the figure muted, for a zero that shouldn't weigh as much as a real count.
-        var quiet = false
+        var tone: Tone = .normal
+        /// Daily values for a sparkline under the figure. Nil draws none.
+        var trend: [Double]? = nil
         let help: String
         let action: () -> Void
     }
@@ -752,7 +520,9 @@ private struct DashboardTile: View {
 
     var body: some View {
         Button(action: tile.action) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 0) {
+                // The same caption-over-figure header as the app's other stat tiles, with the
+                // row chevron every navigable item uses.
                 HStack(spacing: 6) {
                     Image(systemName: tile.icon).accessibilityHidden(true)
                     Text(tile.title).lineLimit(1)
@@ -763,21 +533,49 @@ private struct DashboardTile: View {
                 }
                 .font(AtlasFont.caption)
                 .foregroundStyle(AtlasColor.muted)
+
+                Spacer(minLength: AtlasSpace.m)
+
                 Text(tile.value)
                     .atlasStatFigure()
-                    .foregroundStyle(tile.attention ? AtlasColor.warning : tile.quiet ? AtlasColor.muted : AtlasColor.ink)
+                    .foregroundStyle(figureColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                 Text(tile.detail)
                     .font(AtlasFont.caption)
-                    .foregroundStyle(tile.attention ? AtlasColor.warning : AtlasColor.muted)
+                    .foregroundStyle(detailColor)
                     .lineLimit(1)
+
+                if let trend = tile.trend {
+                    Sparkline(values: trend)
+                        .frame(height: 34)
+                        .padding(.top, AtlasSpace.s)
+                }
             }
-            .atlasStatTileLayout()
+            .padding(AtlasSpace.l)
+            .frame(maxWidth: .infinity, minHeight: 132, maxHeight: .infinity, alignment: .topLeading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(TileButtonStyle())
         .help(tile.help)
         .accessibilityLabel("\(tile.title): \(tile.value), \(tile.detail)")
     }
 
+    private var figureColor: Color {
+        switch tile.tone {
+        case .attention: AtlasColor.warning
+        case .quiet: AtlasColor.muted
+        case .normal: AtlasColor.ink
+        }
+    }
+
+    private var detailColor: Color {
+        tile.tone == .attention ? AtlasColor.warning : AtlasColor.muted
+    }
+
+    /// The tile surface; hover brightens the fill and press shrinks it a touch, like every Atlas
+    /// button. No lift on hover: the hover area would move with the tile, so a pointer resting on
+    /// the bottom edge would make it bob up and down.
     private struct TileButtonStyle: ButtonStyle {
         func makeBody(configuration: Configuration) -> some View {
             Tile(label: configuration.label, pressed: configuration.isPressed)
@@ -793,11 +591,12 @@ private struct DashboardTile: View {
             var body: some View {
                 let shape = RoundedRectangle(cornerRadius: AtlasRadius.tile, style: .continuous)
                 label
-                    .background(hovered ? AtlasColor.fill : AtlasColor.inset, in: shape)
-                    .overlay(shape.strokeBorder(focused ? AtlasColor.focus : hovered ? AtlasColor.border : .clear).allowsHitTesting(false))
-                    .contentShape(shape)
+                    .background {
+                        shape.fill(hovered ? AtlasColor.fill : Deck.surface).animation(AtlasMotion.hover(hovered), value: hovered)
+                    }
+                    .overlay(shape.strokeBorder(focused ? AtlasColor.focus : AtlasColor.border).allowsHitTesting(false))
                     .atlasPressScale(pressed && !reduceMotion, to: 0.98)
-                    .animation(AtlasMotion.hover(hovered), value: hovered)
+                    .contentShape(shape)
                     .onHover { hovered = $0 }
             }
         }
@@ -816,120 +615,38 @@ enum HomeRequest: Equatable {
     case showFeatured
 }
 
-/// Where Home's search looks: Skills.sh, or the skills already on this Mac.
-enum HomeSearchScope: String, CaseIterable {
-    case directory, library
-
-    var title: String {
-        switch self {
-        case .directory: "Skills.sh"
-        case .library: "My Library"
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .directory: "globe"
-        case .library: "square.grid.2x2"
-        }
-    }
-}
-
-/// Home's search: a tall rounded field with a scope menu on the left and a send-style button,
-/// in the manner of a chat composer. Return or the arrow searches.
+/// Home's Skills.sh search. Return searches; Escape clears. A link or `npx skills add` command
+/// pasted here goes to Install From a Source.
 private struct HomeSearchField: View {
-    static let height: CGFloat = 52
-    @Binding var scope: HomeSearchScope
-    let libraryCount: Int
     @Binding var text: String
     let canSubmit: Bool
     let focusTrigger: Int
     let submit: () -> Void
     @FocusState private var focused: Bool
 
-    private var prompt: String {
-        switch scope {
-        case .directory: "Search Skills.sh, or paste a link or npx skills add command"
-        case .library: "Search \(libraryCount.formatted()) skills on this Mac"
-        }
-    }
-
     var body: some View {
         let shape = Capsule()
         HStack(spacing: AtlasSpace.s) {
-            scopeMenu
-            TextField(prompt, text: $text)
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(AtlasColor.muted)
+                .accessibilityHidden(true)
+            TextField("Search Skills.sh, or paste a link or npx skills add command", text: $text)
                 .textFieldStyle(.plain)
-                .font(AtlasFont.detail)
+                .font(AtlasFont.body)
                 .focused($focused)
                 .onSubmit { if canSubmit { submit() } }
                 .onExitCommand { text = "" }
-                .accessibilityLabel(scope == .directory ? "Search Skills.sh" : "Search Library")
-            Button(action: submit) {
-                Image(systemName: "arrow.up")
-                    .font(AtlasFont.system(.body, weight: .semibold))
-                    .foregroundStyle(AtlasColor.canvas)
-                    .frame(width: 34, height: 34)
-                    .background(AtlasColor.ink, in: Circle())
-                    .contentShape(Circle())
-            }
-            .buttonStyle(SendButtonStyle())
-            .disabled(!canSubmit)
-            .opacity(canSubmit ? 1 : 0.25)
-            .animation(AtlasMotion.press, value: canSubmit)
-            .help(scope == .directory ? "Search Skills.sh" : "Search the library")
-            .accessibilityLabel("Search")
+                .accessibilityLabel("Search Skills.sh")
         }
-        .padding(.leading, 8)
-        .padding(.trailing, 9)
-        .frame(height: Self.height)
+        .padding(.horizontal, AtlasSpace.l)
+        .frame(height: 40)
         .background(AtlasColor.canvas, in: shape)
-        .overlay(shape.strokeBorder(focused ? AtlasColor.focus.opacity(0.6) : AtlasColor.border).allowsHitTesting(false))
-        // One soft, low shadow lifts the field off the page the way a composer sits above a chat.
-        .shadow(color: .black.opacity(focused ? 0.09 : 0.05), radius: focused ? 16 : 10, y: 4)
+        .overlay(shape.strokeBorder(focused ? AtlasColor.focus : AtlasColor.border).allowsHitTesting(false))
         .animation(AtlasMotion.press, value: focused)
         .contentShape(shape)
         .onTapGesture { focused = true }
         // Initial too: a request can arrive while the library is loading, before the field exists.
         .onChange(of: focusTrigger, initial: true) { if focusTrigger > 0 { focused = true } }
-    }
-
-    /// A pill naming the scope; choosing the other one keeps the field focused.
-    private var scopeMenu: some View {
-        Menu {
-            Picker("Search In", selection: $scope) {
-                ForEach(HomeSearchScope.allCases, id: \.self) { scope in
-                    Label(scope.title, systemImage: scope.icon).tag(scope)
-                }
-            }
-            .pickerStyle(.inline)
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: scope.icon)
-                Text(scope.title)
-                Image(systemName: "chevron.down").font(AtlasIcon.disclosure)
-            }
-            .font(AtlasFont.label)
-            .foregroundStyle(AtlasColor.ink)
-            .padding(.horizontal, 12)
-            .frame(height: 36)
-            .background(AtlasColor.fill, in: Capsule())
-            .contentShape(Capsule())
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("Choose where to search")
-        .accessibilityLabel("Search In")
-        .accessibilityValue(scope.title)
-        .onChange(of: scope) { focused = true }
-    }
-
-    private struct SendButtonStyle: ButtonStyle {
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label.atlasPressScale(configuration.isPressed, to: 0.95)
-        }
     }
 }
 

@@ -69,7 +69,7 @@ struct ActivityView: View {
                     .frame(maxWidth: .infinity, minHeight: 320)
                 }
             }
-            .frame(maxWidth: 1050, alignment: .leading)
+            .frame(maxWidth: AtlasSpace.pageWidth, alignment: .leading)
             .padding(AtlasSpace.page)
             .frame(maxWidth: .infinity)
         }
@@ -195,7 +195,7 @@ struct ActivityView: View {
                     Text(label(for: row)).lineLimit(1).truncationMode(.middle)
                         .frame(width: 220, alignment: .leading)
                     GeometryReader { proxy in
-                        RoundedRectangle(cornerRadius: 3).fill(AtlasColor.ink.opacity(0.8))
+                        RoundedRectangle(cornerRadius: 3, style: .continuous).fill(AtlasColor.ink.opacity(0.8))
                             .frame(width: proxy.size.width * CGFloat(row.counts.observed) / CGFloat(maximum))
                     }
                     .frame(height: 8)

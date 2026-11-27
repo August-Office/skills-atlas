@@ -276,7 +276,7 @@ private struct HealthFixRow: View {
                     ForEach(fix.pinnedScriptFindings) { FindingRow(finding: $0, folder: nil) }
                 }
                 .padding(AtlasSpace.s)
-                .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 6))
+                .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: AtlasRadius.control, style: .continuous))
             }
             ForEach(pinnedScripts, id: \.path) { script in
                 VStack(alignment: .leading, spacing: AtlasSpace.xs) {
@@ -287,7 +287,7 @@ private struct HealthFixRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(AtlasSpace.s)
-                        .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: 6))
+                        .background(AtlasColor.inset, in: RoundedRectangle(cornerRadius: AtlasRadius.control, style: .continuous))
                 }
             }
             if !rewrites.isEmpty {

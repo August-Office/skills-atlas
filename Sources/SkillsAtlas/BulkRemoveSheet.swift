@@ -243,7 +243,7 @@ struct BulkSelectionView: View {
     var body: some View {
         VStack(spacing: 14) {
             Image(systemName: "square.stack.3d.up")
-                .font(AtlasFont.system(.display))
+                .font(AtlasFont.system(.title))
                 .foregroundStyle(AtlasColor.muted)
                 .accessibilityHidden(true)
             Text("\(count) Skills Selected").atlasHeading()

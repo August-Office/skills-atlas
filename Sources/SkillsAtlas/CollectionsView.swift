@@ -88,7 +88,7 @@ struct CollectionsView: View {
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .background(selection == collection.id ? AtlasColor.selected : .clear,
-                                                in: RoundedRectangle(cornerRadius: 6))
+                                                in: RoundedRectangle(cornerRadius: AtlasRadius.control, style: .continuous))
                                 }
                                 .buttonStyle(AtlasRowButtonStyle())
                                 .accessibilityAddTraits(selection == collection.id ? .isSelected : [])

@@ -144,7 +144,7 @@ struct MenuBarPanel: View {
     @ViewBuilder private var status: some View {
         MenuBarRow(icon: LibraryFilter.health.icon, title: "Health", detail: healthDetail.text,
                    detailTint: healthDetail.attention ? AtlasColor.warning : nil, chevron: true) { show(.health) }
-        MenuBarRow(icon: "sparkles", title: "Tidy Up…", detail: tidyUpDetail) {
+        MenuBarRow(icon: "wrench.and.screwdriver", title: "Tidy Up…", detail: tidyUpDetail) {
             showLibrary()
             model.tidyingUp = true
         }
@@ -387,7 +387,7 @@ private struct MenuBarRowStyle: ButtonStyle {
                 .padding(.vertical, 5)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: AtlasRadius.control, style: .continuous)
                         .fill(hovered && isEnabled ? AtlasColor.selected : .clear)
                 )
                 .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.45)

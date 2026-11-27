@@ -172,11 +172,11 @@ struct AvailabilityMatrixView: View {
                     Text("≠")
                         .font(AtlasFont.rowTitle)
                         .padding(.horizontal, AtlasSpace.xs)
-                        .background(AtlasColor.selected, in: RoundedRectangle(cornerRadius: 4))
+                        .background(AtlasColor.selected, in: RoundedRectangle(cornerRadius: AtlasRadius.badge, style: .continuous))
                         .accessibilityLabel("Differs")
                 }
                 if copies.contains(where: \.hasLocalModifications) {
-                    Image(systemName: "pencil").font(AtlasFont.system(.compact)).foregroundStyle(AtlasColor.muted)
+                    Image(systemName: "pencil").font(AtlasFont.system(.caption)).foregroundStyle(AtlasColor.muted)
                         .accessibilityLabel("Edited since install")
                 }
             }

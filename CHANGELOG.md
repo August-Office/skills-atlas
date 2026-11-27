@@ -20,17 +20,25 @@ First public release (0.1.0). When it ships, this section becomes `## [0.1.0] - 
 - Installed files get plain permissions (0644, or 0755 when executable); setuid, setgid, sticky and group/other write bits are dropped.
 - The GitHub token is attached only to HTTPS requests for api.github.com.
 - Release builds require a signed appcast and verify each update's EdDSA signature before extracting it.
+- Health and `atlas check` catch more ways to run downloaded code or leak secrets: downloading a script and running it on the same line (`curl … -o x && sh x`), downloading into a variable and running it later (`CMD=$(curl …)` then `eval "$CMD"`), sending every environment variable online (`env | curl -d @-`, `os.environ` in a request), and instructions that name a credential file next to an outside address. "Disregard the guidance above" and phrases split by zero-width characters now count as telling the agent to ignore its rules.
+
+### Changed
+
+- **Home** answers two questions: is the library all right (Health, Updates and Uses, each opening its page) and where you were (one Recent list of the skills you last opened, installed or changed). Discover follows as its own section, with the Skills.sh search. Skill usage lives on Activity, and Tidy Up on Health.
+- **One search.** The toolbar's search button and ⌘F open Quick Find, the same panel as ⌥⌘K, and the window behind it blurs while it's open. The search field in the skill list is gone.
+- The sidebar starts with the Skills Atlas mark, and the toolbar names the screen you're on.
+- One type scale (five sizes, three weights) and one radius scale across the app, with continuous corners everywhere and the same page width and margins on every page.
 
 ### Added
 
 - **History** (`Library Tools → History`) keeps the last 100 changes Atlas makes in `changes.json`, with **Undo** for Health fixes, **Keep One Copy**, removals to Trash and installs after relaunch.
 - **Notify About Risky New Skills** (Settings → General, on by default) posts a local notification when a new personal or project copy gets a critical security finding while Atlas is running; clicking it opens the skill on Security.
-- **Unused skill suggestions** on Home and Activity after you scan at least 30 days of agent history: personal skills with no observed use in 90 days, with **Review…** to move copies to Trash.
+- **Unused skill suggestions** on Activity after you scan at least 30 days of agent history: personal skills with no observed use in 90 days, with **Review…** to move copies to Trash.
 - Health checks compiled macOS programs’ signatures, shows their signer and notarization status, and flags tampered signatures as critical.
 - **Trust Source** moves warnings and notes from an attributed skill source to **Reviewed**. Critical findings still need attention. Remove trust in **Settings → General → Trusted Sources**.
 - **Pin Script…** previews the full contents and findings for a literal HTTPS download piped to a shell, then can save a local copy with its source URL and SHA-256. The fix can be undone.
 - **Install once, link everywhere.** When an install needs several personal folders, Atlas writes one real copy (in `~/.agents/skills` when one of the chosen agents reads it, otherwise in the first folder) and links the other folders to it. The install sheet shows which folder gets the copy and which get links. Each link carries the same install record, an update replaces the one copy for every agent, removing one agent's link leaves the copy, and removing the real copy alone moves it into a linked agent's folder instead of breaking the links. Turn it off in **Settings → General → Install One Copy for All Agents**. Project installs keep separate copies.
-- **Tidy Up** on Home and in the menu bar applies every safe change at once: Health fixes that clear an item and Keep One Copy for skills whose copies are identical. One review lists both with checkboxes, the result shows what changed, and **Undo** reverses it.
+- **Tidy Up** on Health and in the menu bar applies every safe change at once: Health fixes that clear an item and Keep One Copy for skills whose copies are identical. One review lists both with checkboxes, the result shows what changed, and **Undo** reverses it.
 - **Restart reminder.** After an install, update, removal, Health fix, Keep One Copy or Tidy Up, Atlas names the affected agents that are running ("Claude Code and Cursor are running. Restart them to pick up the change.") and offers **Switch to…** for Mac apps.
 - **Settings → MCP** connects Claude Code, Codex, Cursor, Gemini CLI and Windsurf to `atlas mcp`, a read-only Model Context Protocol server built on the official MCP Swift SDK. Agents can list and search skills, read a skill and its files, review any skill folder and run health checks. Atlas previews the one entry it adds, backs up the file first, keeps every other setting, and refuses files it can't read exactly, such as JSON with comments. Other agents get a configuration to paste.
 - **Atlas Check**: `atlas check` reviews every skill folder in a repository and prints text, JSON, GitHub annotations or SARIF 2.1.0, exiting 1 at `--fail-on` (critical by default). The repository is also a GitHub Action, and a project's context menu offers **Add Atlas Check Workflow…**, which previews and writes `.github/workflows/skills-atlas-check.yml`.

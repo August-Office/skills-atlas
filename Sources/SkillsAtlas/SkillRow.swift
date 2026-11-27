@@ -174,7 +174,7 @@ struct PackageIcon: View {
     let size: CGFloat
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: (size * 0.23).rounded())
+        let shape = RoundedRectangle(cornerRadius: (size * 0.23).rounded(), style: .continuous)
         Image(systemName: "shippingbox")
             .font(AtlasFont.system(size >= 40 ? .heading : .body))
             .foregroundStyle(AtlasColor.ink)

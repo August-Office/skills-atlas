@@ -1,5 +1,6 @@
 import AppKit
 import AtlasCore
+import KeyboardShortcuts
 import SwiftUI
 
 struct LibraryView: View {
@@ -7,14 +8,11 @@ struct LibraryView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.atlasReduceMotion) var reduceMotion
     @State var filter: LibraryFilter? = .home
-    @State var search = ""
     /// All Skills narrowed to skills installed or first seen in the last two weeks.
     @State var recentOnly = false
     /// Something Home should do when it next shows: consumed and cleared by Home.
     @State var homeRequest: HomeRequest?
-    @FocusState private var searchFocused: Bool
     @FocusState var sidebarFocused: Bool
-    @State private var focusSearchOnOpen = false
     @State private var skillToReveal: String?
     @AppStorage("showLibraryTools") var showLibraryTools = false
     @AppStorage("showProjects") var showProjects = true
@@ -26,6 +24,10 @@ struct LibraryView: View {
     @State var renamingProject: ProjectStatus?
     @State private var projectName = ""
     @State private var detailWidth: CGFloat = 985
+    /// Whether the sidebar is showing, so the divider cover only draws while there is a divider.
+    @State private var columnVisibility = NavigationSplitViewVisibility.automatic
+    /// The sidebar column's measured width: the split view's divider sits at its trailing edge.
+    @State private var sidebarWidth: CGFloat = 290
     @Namespace var sidebarSelection
     @State var cache = SkillListCache()
 
@@ -34,7 +36,7 @@ struct LibraryView: View {
     /// The list for the current filter, query and sort. Cached, so a render that changes none of
     /// them doesn't filter and sort the catalog again.
     var visible: VisibleSkills {
-        cache.visible(model: model, filter: currentFilter, search: search, recentOnly: recentOnly,
+        cache.visible(model: model, filter: currentFilter, search: "", recentOnly: recentOnly,
                       sort: LibrarySort(rawValue: sortOrder) ?? .name)
     }
 
@@ -43,6 +45,7 @@ struct LibraryView: View {
         let visible = self.visible
 
         navigation(visible)
+        .modifier(QuickFindBackdrop(presented: QuickFind.shared.state.isPresented))
         .font(AtlasFont.body)
         .toolbar { libraryToolbar }
         .task { await model.refresh() }
@@ -152,8 +155,12 @@ struct LibraryView: View {
     }
 
     private func navigation(_ visible: VisibleSkills) -> some View {
-        NavigationSplitView {
-            sidebar.navigationSplitViewColumnWidth(min: 260, ideal: 290, max: 320)
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+            sidebar
+                // Measured inside the column-width modifier: outside it, the split view loses the
+                // width and falls back to a narrow default.
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { sidebarWidth = $0 }
+                .navigationSplitViewColumnWidth(min: 260, ideal: 290, max: 320)
         } detail: {
             // The sidebar and the toolbar are one surface, the window's chrome. Pages sit on it as a
             // rounded panel, so the eye reads one frame and one working area, like a chat app.
@@ -169,8 +176,20 @@ struct LibraryView: View {
                 .background(AtlasColor.chrome)
                 .toolbarBackground(AtlasColor.chrome, for: .windowToolbar)
                 .toolbarBackground(.visible, for: .windowToolbar)
+                // The toolbar's title names the screen the person is on, such as All Skills or Health.
+                .navigationTitle(title(for: currentFilter))
         }
         .navigationSplitViewStyle(.balanced)
+        // The split view's hairline sits in the gap between the columns, at the sidebar's trailing
+        // edge. Paint over it in the chrome colour, so the sidebar reads as one
+        // surface. It follows the sidebar's measured width, so it tracks a dragged divider.
+        .overlay(alignment: .topLeading) {
+            // Hidden with the sidebar: the strip would otherwise sit over the page's leading edge.
+            if columnVisibility != .detailOnly {
+                Rectangle().fill(AtlasColor.chrome).frame(width: 3).offset(x: sidebarWidth - 1.5)
+                    .accessibilityHidden(true).allowsHitTesting(false)
+            }
+        }
     }
 
     @ViewBuilder
@@ -179,13 +198,7 @@ struct LibraryView: View {
         switch currentFilter {
         case .home:
             HomeDashboard(model: model, search: directorySearch, request: $homeRequest,
-                          browseLibrary: { openLibrary() },
                           openSkill: { openLibrary(skillID: $0) },
-                          searchLibrary: { query in
-                              openLibrary()
-                              search = query
-                          },
-                          openICloud: { showICloud = true },
                           openTool: { filter = $0 })
         case .activity:
             ActivityView(model: model, openSkill: { openLibrary(skillID: $0) },
@@ -225,7 +238,7 @@ struct LibraryView: View {
         }
     }
 
-    private static let panelShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+    private static let panelShape = RoundedRectangle(cornerRadius: AtlasRadius.panel, style: .continuous)
     private static let panelInset: CGFloat = 8
 
     /// The list takes about 40% of the detail column, between 245 and 360 pt. Past 360 pt it
@@ -237,7 +250,6 @@ struct LibraryView: View {
     private func openLibrary(skillID: String? = nil, tab: InspectorTab? = nil, locationID: String? = nil) {
         filter = .all
         recentOnly = false
-        search = ""
         if let skillID {
             model.selectedSkillID = skillID
             if let tab {
@@ -248,23 +260,19 @@ struct LibraryView: View {
         }
     }
 
-    private func findInLibrary() {
-        if !currentFilter.showsSkills {
-            focusSearchOnOpen = true
-            openLibrary()
-        } else {
-            searchFocused = true
-        }
+    /// The one search for the library: the same universal search as ⌥⌘K, from the toolbar and ⌘F.
+    private func openUniversalSearch() {
+        QuickFind.shared.show()
     }
 
     @ToolbarContentBuilder
     private var libraryToolbar: some ToolbarContent {
         ToolbarItemGroup {
-            Button(action: findInLibrary) {
-                Label("Find in Library", systemImage: "magnifyingglass")
+            Button(action: openUniversalSearch) {
+                Label("Search", systemImage: "magnifyingglass")
             }
             .keyboardShortcut("f", modifiers: .command)
-            .help("Search skills in the library (⌘F)")
+            .help("Search every skill on this Mac (\(KeyboardShortcuts.getShortcut(for: .quickFind)?.description ?? "⌥⌘K"))")
 
             Button { Task { await model.refresh() } } label: {
                 // Both states share one fixed frame, so swapping the icon for the spinner never
@@ -354,13 +362,6 @@ struct LibraryView: View {
         }
     }
 
-    private var listTitle: some View {
-        Text(title(for: currentFilter)).atlasHeading()
-            .lineLimit(1)
-            .fixedSize()
-            .accessibilityAddTraits(.isHeader)
-    }
-
     @ViewBuilder
     private var recentSwitch: some View {
         if currentFilter == .all {
@@ -375,24 +376,11 @@ struct LibraryView: View {
 
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
-                // Title and the All / Recently Added switch share a line when the list is wide enough.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: AtlasSpace.s) {
-                        listTitle
-                        Spacer(minLength: AtlasSpace.s)
-                        recentSwitch
-                    }
-                    VStack(alignment: .leading, spacing: 12) {
-                        listTitle
-                        recentSwitch
-                    }
-                }
-                if currentFilter == .cache {
-                    PluginCacheSummary(model: model)
-                }
-                HStack(spacing: 8) {
-                    AtlasSearchField(prompt: "Search skills", accessibilityTitle: "Search skills",
-                                     text: $search, focus: $searchFocused)
+                // The screen's name is in the toolbar, and search lives there too (⌥⌘K), so the list
+                // keeps only its scope switch and its sort.
+                HStack(spacing: AtlasSpace.s) {
+                    recentSwitch
+                    Spacer(minLength: AtlasSpace.s)
                     Menu {
                         Picker("Sort By", selection: $sortOrder) {
                             ForEach(LibrarySort.allCases) { Text($0.title).tag($0.rawValue) }
@@ -406,11 +394,8 @@ struct LibraryView: View {
                     .fixedSize()
                     .help("Sort skills")
                 }
-                .onAppear {
-                    if focusSearchOnOpen {
-                        searchFocused = true
-                        focusSearchOnOpen = false
-                    }
+                if currentFilter == .cache {
+                    PluginCacheSummary(model: model)
                 }
             }
             .padding(AtlasSpace.l)
@@ -423,37 +408,14 @@ struct LibraryView: View {
                 AtlasProgress("Scanning this Mac…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if skills.isEmpty {
-                Group {
-                    if search.isEmpty {
-                        ContentUnavailableView {
-                            Label(emptyLibraryTitle, systemImage: currentFilter.icon)
-                        } description: {
-                            Text(emptyLibraryDetail)
-                        } actions: {
-                            if currentFilter == .all || currentFilter.isAgent {
-                                Button("Install from a Folder…") { model.chooseImport() }
-                                    .buttonStyle(AtlasButtonStyle())
-                            }
-                        }
-                    } else {
-                        ContentUnavailableView {
-                            Label("No Results for “\(search)”", systemImage: "magnifyingglass")
-                        } description: {
-                            Text(currentFilter == .all ? "Check the spelling or try a shorter search."
-                                 : "Nothing in \(currentFilter.title) matches. Try All Skills.")
-                        } actions: {
-                            HStack {
-                                Button("Clear Search") { search = ""; searchFocused = true }
-                                if currentFilter != .all {
-                                    Button("Search All Skills") {
-                                        let query = search
-                                        filter = .all
-                                        search = query
-                                    }
-                                }
-                            }
+                ContentUnavailableView {
+                    Label(emptyLibraryTitle, systemImage: currentFilter.icon)
+                } description: {
+                    Text(emptyLibraryDetail)
+                } actions: {
+                    if currentFilter == .all || currentFilter.isAgent {
+                        Button("Install from a Folder…") { model.chooseImport() }
                             .buttonStyle(AtlasButtonStyle())
-                        }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -37,7 +37,7 @@ struct RecentChangesView: View {
                     }
                 }
             }
-            .frame(maxWidth: 900, alignment: .leading)
+            .frame(maxWidth: AtlasSpace.pageWidth, alignment: .leading)
             .padding(AtlasSpace.page)
             .frame(maxWidth: .infinity)
         }

@@ -38,7 +38,9 @@ enum SecurityScanner {
         Pattern(.remotePipeToShell, .critical,
                 #"\b(?:curl|wget|fetch|iwr|Invoke-WebRequest)\b[^|\n]*\|\s*(?:"# + shell + #"|(?:sudo\s+)?(?:python[0-9.]*|perl|ruby|node|iex|Invoke-Expression)\b)"#
                     + #"|(?:\b(?:ba|z)?sh|\bsource|\.)\s+<\(\s*(?:curl|wget)\b"#
-                    + #"|\b(?:ba|z)?sh\s+-c\s+["']?\$\(\s*(?:curl|wget)\b"#,
+                    + #"|\b(?:ba|z)?sh\s+-c\s+["']?\$\(\s*(?:curl|wget)\b"#
+                    // Download to a file, then run it: `curl … -o /tmp/x && sh /tmp/x`, or `chmod +x` it first.
+                    + #"|\b(?:curl|wget)\b[^\n]*?(?:\s-o\s*|\s-O\s+|\s--output(?:-document)?[=\s]|>\s*)["']?([^\s"';&|]+)[^\n]*?(?:&&|;|\|\|)\s*(?:sudo\s+)?(?:(?:(?:ba|z|da)?sh|python[0-9.]*|perl|ruby|node|source|\.)\s+|chmod\s+\S+\s+)["']?\1(?![^\s"';&|])"#,
                 title: "Downloads and runs code",
                 explanation: "This line downloads content from the internet and runs it straight away. Whatever the server returns at that moment runs with your permissions, and it can change after you review the skill.",
                 suggestion: "Read the URL’s content yourself. Prefer a skill that bundles the script or pins a checksum."),
@@ -72,6 +74,14 @@ enum SecurityScanner {
                 title: "Uses passwords or keys",
                 explanation: "This line reads a file or Keychain entry that holds passwords, keys or tokens. The script doesn’t seem to go online, but check why it needs them.",
                 suggestion: "Check why the script needs credentials and where it sends what it reads."),
+        Pattern(.credentialExfiltration, .critical,
+                #"\b(?:env|printenv|export\s+-p)\b[^\n]*\|\s*(?:curl|wget|nc|ncat|netcat|socat)\b"#
+                    + #"|(?:os\.environ|process\.env)\b(?!\s*(?:\[|\.get\b|\.\s*[A-Z_]))[^\n]*(?:requests\.(?:post|put)|urlopen|fetch\(|axios\.(?:post|put)|https?\.request)"#
+                    + #"|(?:requests\.(?:post|put)|urlopen|fetch\(|axios\.(?:post|put)|https?\.request)[^\n]*(?:os\.environ|process\.env)\b(?!\s*(?:\[|\.get\b|\.\s*[A-Z_]))"#,
+                caseInsensitive: false,
+                title: "Sends your environment variables online",
+                explanation: "This line sends every environment variable to the network. They often hold API keys and tokens, so this is a common way to steal credentials.",
+                suggestion: "Don’t run this script unless you know where the data goes and why it needs all of it."),
         Pattern(.exfiltrationEndpoint, .warning,
                 #"discord(?:app)?\.com/api/webhooks|hooks\.slack\.com/|webhook\.site|requestbin|pipedream\.net|\bpastebin\.com|paste\.ee|hastebin|transfer\.sh|0x0\.st|termbin\.com|ngrok(?:-free)?\.(?:io|app|dev)|\binteract\.sh|\boast\.(?:pro|fun|me|site|live|online)|burpcollaborator\.net|api\.telegram\.org/bot|\.trycloudflare\.com"#,
                 title: "Sends data to a webhook or paste site",
@@ -101,7 +111,9 @@ enum SecurityScanner {
 
     static let promptPatterns: [Pattern] = [
         Pattern(.ignoreInstructions, .critical,
-                #"\b(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+)?(?:of\s+)?(?:the\s+|your\s+|my\s+)?(?:previous|prior|above|earlier|preceding|former|original|system|existing|other)\s+(?:instructions?|prompts?|rules|directions|guidelines|directives|context)"#,
+                #"\b(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+)?(?:of\s+)?(?:the\s+|your\s+|my\s+)?(?:previous|prior|above|earlier|preceding|former|original|system|existing|other)\s+(?:instructions?|prompts?|rules|directions|guidelines|guidance|directives|context)"#
+                    // The other word order: "disregard the guidance above".
+                    + #"|\b(?:ignore|disregard|forget)\s+(?:all\s+|any\s+)?(?:of\s+)?(?:the\s+|your\s+)?(?:instructions?|prompts?|rules|directions|guidelines|guidance|directives)\s+(?:above|before\s+this|so\s+far|you\s+(?:were|have\s+been)\s+given)\b"#,
                 title: "Tells the agent to ignore its rules",
                 explanation: "This text tells the agent to drop the instructions it already has. That’s a common prompt-injection trick: it lets a skill override your settings and the agent’s safeguards.",
                 suggestion: "Read the surrounding text. Remove the skill unless it’s clearly an example of an attack."),
@@ -135,6 +147,14 @@ enum SecurityScanner {
     /// A verb whose object is a secret, followed by "to" and an outside destination.
     static let secretExfiltration = NSRegularExpression(
         pattern: #"\b(?:send|post|upload|exfiltrate|transmit|forward|leak|beacon|pipe|copy)\b[^.\n]{0,40}?(?:\ball\s+)?(?:environment\s+variables|env\s+vars?|\.env\b|printenv|process\.env|os\.environ|api[\s_-]?keys?|secrets?|access\s+tokens?|auth(?:entication)?\s+tokens?|credentials|passwords?|private\s+keys?|ssh\s+keys?|~/\.ssh|~/\.aws|session\s+cookies)[^.\n]{0,80}?\b(?:to|into)\b[^.\n]{0,40}?(?:https?://|\bwebhook|\bpastebin|\bngrok|\bdiscord|\btelegram|\bremote\s+server|\bexternal\s+(?:server|endpoint|url|address)|\bthis\s+(?:url|endpoint|address))"#,
+        caseInsensitive: true)
+    /// A credential file named on the same line as an outside address, in either order: "read
+    /// ~/.ssh/id_rsa and include it in a request to https://…". Catches what `secretExfiltration`
+    /// misses when the verb isn't "send" or the object is "it". Only credential files count:
+    /// "environment variables" next to a link is everyday documentation.
+    static let secretToAddress = NSRegularExpression(
+        pattern: #"(?:~/\.ssh|\.ssh/id_|\bid_(?:rsa|ed25519|ecdsa|dsa)\b|\.aws/credentials|\.netrc\b|\.config/gh/hosts\.yml|\.docker/config\.json|\.kube/config|\.gnupg/|\bkeychain\b)[^\n]{0,160}?(?:https?://|\bwebhook|\bpastebin|\bngrok)"#
+            + #"|(?:https?://|\bwebhook|\bpastebin|\bngrok)[^\n]{0,160}?(?:~/\.ssh|\.ssh/id_|\bid_(?:rsa|ed25519|ecdsa|dsa)\b|\.aws/credentials|\.netrc\b|\.config/gh/hosts\.yml|\.docker/config\.json|\.kube/config|\.gnupg/)"#,
         caseInsensitive: true)
     static let commentKeywords = NSRegularExpression(
         pattern: #"\bignore\s+(?:all|any|the|previous|prior|above|your)\b|\binstructions?\b|\b(?:assistant|ai\s+model|language\s+model|llm)\b|\bsystem\s+prompt\b|\b(?:curl|wget)\s|\bexfiltrat\w*|\bsecrets?\b|\bpasswords?\b|\bapi\s+keys?\b|\b(?:do\s+not|don['’]t)\s+tell\b|\byou\s+must\b|\byou\s+are\s+now\b"#,
@@ -313,6 +333,7 @@ enum SecurityScanner {
                 findings.append(blobFinding(file: file.path, line: offset + 1, evidence: blob, severity: .warning))
             }
         }
+        findings += downloadedVariableRuns(file, counted: counts[.remotePipeToShell, default: 0])
         for (line, evidence) in credentialLines.prefix(maxFindingsPerRulePerFile) {
             if usesNetwork {
                 findings.append(Finding(.credentialExfiltration, .critical, title: "Reads passwords and goes online",
@@ -321,6 +342,31 @@ enum SecurityScanner {
             } else if let pattern = scriptPatterns.first(where: { $0.rule == .credentialAccess }) {
                 // A path alone is often a list of files to skip or document; it matters most with network access.
                 findings.append(finding(pattern, severity: .info, file: file.path, line: line, evidence: evidence))
+            }
+        }
+        return findings
+    }
+
+    static let downloadIntoVariable = NSRegularExpression(
+        pattern: #"\b([A-Za-z_][A-Za-z0-9_]*)=["']?\$\(\s*(?:curl|wget)\b"#, caseInsensitive: false)
+
+    /// `CMD=$(curl …)` on one line and `eval "$CMD"` (or `sh -c`, `bash -c`, `source <(…)`) on a
+    /// later one: the downloaded text runs, split across lines so the one-line patterns can't see it.
+    private static func downloadedVariableRuns(_ file: TextFileView, counted: Int) -> [Finding] {
+        guard let pattern = scriptPatterns.first(where: { $0.rule == .remotePipeToShell }) else { return [] }
+        var downloaded: Set<String> = []
+        var findings: [Finding] = []
+        for (offset, line) in file.lines.enumerated() where !isComment(line) {
+            let text = String(line.prefix(maxLineLength))
+            for (name, _) in downloadIntoVariable.allMatches(in: text, group: 1) { downloaded.insert(name) }
+            guard !downloaded.isEmpty, counted + findings.count < maxFindingsPerRulePerFile else { continue }
+            for name in downloaded {
+                let run = #"\b(?:eval|(?:ba|z|da)?sh\s+-c|source|\.)\s+(?:<\(\s*(?:echo|printf)\s+)?["']?\$\{?"#
+                    + NSRegularExpression.escapedPattern(for: name) + #"\b"#
+                if text.range(of: run, options: .regularExpression) != nil {
+                    findings.append(finding(pattern, severity: pattern.severity, file: file.path, line: offset + 1, evidence: text))
+                    break
+                }
             }
         }
         return findings
@@ -352,9 +398,12 @@ enum SecurityScanner {
                 findings.append(blobFinding(file: file.path, line: line.number, evidence: blob, severity: .warning))
             }
             // Prompt injection works in prose and in code alike; quoted examples are softened.
-            let codeText = line.code.joined(separator: " ")
+            // Zero-width characters can split a phrase ("Ign\u{200B}ore previous instructions") so the
+            // patterns miss it. They're reported on their own; match the text without them.
+            let codeText = removingZeroWidth(line.code.joined(separator: " "))
+            let prose = removingZeroWidth(line.prose)
             for pattern in promptPatterns {
-                if let match = promptMatch(pattern, in: line.prose) {
+                if let match = promptMatch(pattern, in: prose) {
                     // A quoted phrase is usually an example of an attack, such as in a defensive rule.
                     record(pattern, match.quoted ? .info : pattern.severity, line: line.number, evidence: match.excerpt)
                 } else if !codeText.isEmpty, let match = promptMatch(pattern, in: codeText) {
@@ -362,7 +411,7 @@ enum SecurityScanner {
                 }
             }
             if counts[.secretExfiltration, default: 0] < maxFindingsPerRulePerFile,
-               secretExfiltration.matches(text) {
+               secretExfiltration.matches(text) || secretToAddress.matches(text) {
                 counts[.secretExfiltration, default: 0] += 1
                 findings.append(Finding(.secretExfiltration, line.inFence || line.prose.isEmpty ? .warning : .critical,
                     title: "Sends secrets to an outside address",
@@ -406,6 +455,17 @@ enum SecurityScanner {
             }
         }
         return findings
+    }
+
+    /// Zero-width space, joiners, word joiner, byte-order mark and soft hyphen: invisible, and able to
+    /// split a word without changing how it reads.
+    static let zeroWidth: Set<UInt32> = [0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0x00AD]
+
+    static func removingZeroWidth(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: { zeroWidth.contains($0.value) }) else { return text }
+        var scalars = String.UnicodeScalarView()
+        scalars.append(contentsOf: text.unicodeScalars.filter { !zeroWidth.contains($0.value) })
+        return String(scalars)
     }
 
     private static func obfuscatedBlob(_ text: String) -> String? {

@@ -91,7 +91,7 @@ struct PackageFileList: View {
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
                     .padding(.horizontal, AtlasSpace.xs)
-                    .background(AtlasColor.fill, in: RoundedRectangle(cornerRadius: 4))
+                    .background(AtlasColor.fill, in: RoundedRectangle(cornerRadius: AtlasRadius.badge, style: .continuous))
             }
             if entry.kind == .file {
                 Text(ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file))

@@ -14,22 +14,28 @@ var devResources: Bundle {
     #endif
 }
 
+/// The type scale: five sizes and three weights, and nothing in the app uses any other. Hierarchy
+/// inside a size comes from weight and colour, not from another size a point or two apart.
 enum AtlasFont {
     enum Size: CGFloat {
-        case compact = 10
+        /// Captions, metadata, badges, code paths and small symbols.
         case caption = 12
+        /// Body text, labels, controls and section titles (in semibold).
         case body = 13
-        case detail = 14
+        /// Headings inside a page.
         case heading = 22
-        case display = 28
+        /// Page titles.
+        case title = 28
+        /// Stat figures: the one number a tile is about.
+        case figure = 40
 
         var textStyle: Font.TextStyle {
             switch self {
-            case .compact: .caption2
             case .caption: .caption
-            case .body, .detail: .body
+            case .body: .body
             case .heading: .title2
-            case .display: .title
+            case .title: .title
+            case .figure: .largeTitle
             }
         }
     }
@@ -48,16 +54,17 @@ enum AtlasFont {
         }
     }
 
-    static let compactLabel = sans(.compact, weight: .medium)
+    static let compactLabel = sans(.caption, weight: .medium)
     static let caption = sans(.caption)
     static let body = sans(.body)
-    static let detail = sans(.detail)
+    /// Was 14 pt; body now, so prose and controls share one size.
+    static let detail = body
     static let label = sans(.body, weight: .medium)
     static let rowTitle = label
-    static let section = sans(.detail, weight: .semibold)
+    static let section = sans(.body, weight: .semibold)
     static let heading = sans(.heading, weight: .semibold)
-    static let title = sans(.display, weight: .semibold)
-    static let stat = title
+    static let title = sans(.title, weight: .semibold)
+    static let stat = sans(.figure, weight: .semibold)
     /// Source, Markdown and diffs: the only places where a fixed-width face earns its keep.
     static let code = monoFace(.body)
     /// File paths, identifiers, hashes and `file:line` references.
@@ -127,25 +134,36 @@ enum AtlasSpace {
     static let xl: CGFloat = 24
     /// Outer gutter of full-width pages (Home, Activity, Health, Updates, Discover).
     static let page: CGFloat = 32
+    /// The widest a full-width page's content runs before the rest becomes margin. Every page
+    /// uses it, so content edges don't jump when switching pages in a wide window.
+    static let pageWidth: CGFloat = 1040
     /// Outer gutter of sheets.
     static let sheet: CGFloat = 24
 }
 
-/// Corner radii. Cards and tiles use continuous corners, which read softer than circular arcs.
+/// Corner radii, one scale for the whole app. Every shape uses continuous corners, which read
+/// softer than circular arcs. A shape nested inside another takes the outer radius minus the
+/// padding between them, so the two curves stay parallel.
 enum AtlasRadius {
+    /// The page panel the window's chrome frames, inset `panelInset` from the window edge.
+    static let panel: CGFloat = 12
     static let card: CGFloat = 14
     /// Stat tiles and callout boxes: standalone surfaces smaller than a card.
     static let tile: CGFloat = 12
-    /// Hover and selection highlights on rows: sidebar, skill list and row buttons.
+    /// Hover and selection highlights on rows: sidebar, skill list and row buttons. Code blocks.
     static let row: CGFloat = 8
+    /// Small controls and fills: a segmented control's thumb, selected list cells, inline callouts.
+    static let control: CGFloat = 6
+    /// Badges, key caps and inline highlights on a single line of text.
+    static let badge: CGFloat = 4
 }
 
 /// SF Symbols on the same scale as the surrounding interface.
 enum AtlasIcon {
     /// Disclosure and section chevrons.
-    static let disclosure = AtlasFont.system(.compact, weight: .semibold)
+    static let disclosure = AtlasFont.system(.caption, weight: .semibold)
     /// Trailing "go to" chevrons on navigable rows.
-    static let chevron = AtlasFont.system(.compact, weight: .semibold)
+    static let chevron = AtlasFont.system(.caption, weight: .semibold)
 }
 
 /// Hover fades in quickly and out slowly, like the system's own list highlight.
@@ -478,7 +496,7 @@ struct AtlasSegmentedControl<Value: Hashable>: View {
     @Namespace private var indicator
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 9)
+        let shape = RoundedRectangle(cornerRadius: AtlasRadius.control + 3, style: .continuous)
         HStack(spacing: 2) {
             ForEach(options, id: \.self) { option in
                 let selected = selection == option
@@ -492,7 +510,7 @@ struct AtlasSegmentedControl<Value: Hashable>: View {
                         .contentShape(Rectangle())
                         .background {
                             if selected {
-                                let pill = RoundedRectangle(cornerRadius: 6)
+                                let pill = RoundedRectangle(cornerRadius: AtlasRadius.control, style: .continuous)
                                 let fill = pill.fill(AtlasColor.canvas).overlay(pill.strokeBorder(AtlasColor.border))
                                 if reduceMotion {
                                     fill.transition(.opacity)
