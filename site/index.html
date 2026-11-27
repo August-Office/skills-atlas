@@ -327,6 +327,7 @@ h2 { margin: 14px 0 0; font-weight: 600; letter-spacing: -.035em; line-height: 1
 .feat h3 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -.015em; display: flex; gap: 14px; align-items: baseline; }
 .feat h3 .mono { font-size: 12px; color: var(--muted); font-weight: 400; }
 .feat p { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.6; max-width: 46ch; }
+.lede code { font-size: .88em; }
 .feat p code { font-size: 13px; color: var(--ink); background: var(--fill); padding: 1px 6px; border-radius: 6px; }
 
 /* ── Footer horizon ──────────────────────────────────── */
@@ -390,8 +391,8 @@ footer .links { display: flex; gap: 18px; flex-wrap: wrap; }
       <div class="hint" id="hint">move the light · click the orb</div>
     </div>
     <h1 id="headline">See every skill your <span class="dim">agents can read.</span></h1>
-    <p class="lede rise" id="lede">Skills Atlas maps the skill folders of 21 coding agents on your Mac. Find the copies that drifted apart,
-      compare them line by line, and check a skill before you trust it.</p>
+    <p class="lede rise" id="lede">Skills Atlas puts the skill folders of 21 coding agents on your Mac in one list. Open any <code>SKILL.md</code>,
+      find the copies that drifted apart, and check a skill before you trust it.</p>
     <div class="cta rise" id="cta">
       <a class="btn primary" href="https://github.com/August-Office/skills-atlas/releases/latest">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg>
@@ -417,7 +418,7 @@ footer .links { display: flex; gap: 18px; flex-wrap: wrap; }
     <div class="wrap">
       <div class="reveal">
         <h2>One map for every skills folder on your Mac.</h2>
-        <p class="sub"><span class="named"><img class="lg-dark" src="logos/claude-dark.png" alt=""><img class="lg-light" src="logos/claude-light.png" alt="">Claude Code</span> reads <code class="mono">~/.claude/skills</code> and <span class="named"><img class="lg-dark" src="logos/codex-dark.png" alt=""><img class="lg-light" src="logos/codex-light.png" alt="">Codex</span> reads <code class="mono">~/.agents/skills</code>.
+        <p class="sub"><span class="named"><img class="lg-dark" src="logos/claude-dark.png" alt=""><img class="lg-light" src="logos/claude-light.png" alt="">Claude Code</span> reads <code class="mono">~/.claude/skills</code> and <span class="named"><img class="lg-dark" src="logos/codex-dark.png" alt=""><img class="lg-light" src="logos/codex-light.png" alt="">Codex</span> reads <code class="mono">~/.agents/skills</code> and <code class="mono">~/.codex/skills</code>.
           <span class="named"><img class="lg-dark" src="logos/cursor-dark.png" alt=""><img class="lg-light" src="logos/cursor-light.png" alt="">Cursor</span> reads its own folder plus all three of those. Atlas shows which agent sees which copy, and where the copies disagree.</p>
       </div>
 
@@ -456,7 +457,7 @@ footer .links { display: flex; gap: 18px; flex-wrap: wrap; }
   <section id="features">
     <div class="wrap">
       <div class="reveal">
-        <h2>Tidy up, check and sync the skills you already have.</h2>
+        <h2>Install with a review, fix what’s broken, keep every copy in step.</h2>
       </div>
       <div class="features" id="featureList"></div>
     </div>
@@ -1209,16 +1210,18 @@ seg.querySelectorAll('button').forEach(b => b.addEventListener('click', () => pl
 /* ── Features ────────────────────────────────────────── */
 
 const FEATURES = [
-  [namedIcon('grid', 'Library'), 'Browse the skill folders of 21 agents in one list. It updates as soon as those folders change.',
+  [namedIcon('grid', 'Library'), 'Browse the skill folders of 21 agents in one list. It refreshes as soon as a folder changes, and <code>⌥⌘K</code> searches it from any app.',
     { logos: ['claude', 'codex', 'cursor', 'gemini', 'githubcopilot', 'windsurf', 'openCode', 'kiro'], more: '+13 more' }],
-  [namedIcon('copies', 'Multiple Versions'), 'Find copies that drifted apart, even when only a supporting file changed. Keep the one you want.'],
-  [namedIcon('install', 'Review before install'), 'Install from a folder, a website or <code>skills.sh</code>. Atlas lists every file first and flags hidden and executable ones.'],
-  [namedIcon('shield', 'Security checks'), 'Atlas flags risky scripts, prompt injection and broad permissions before you trust a skill. It asks for another review when a folder changes.'],
+  [namedIcon('search', 'Search Skills.sh'), 'Search <code>skills.sh</code> from Home by name or topic, or paste a link to a skill. Skills you already have show as Installed. Atlas contacts Skills.sh only when you search.'],
+  [namedIcon('install', 'Review before install'), 'Install from Skills.sh, a GitHub link, a ZIP, a folder or a website that publishes skills. Paste an <code>npx skills add</code> command and Atlas reads it without running it. You see every file first, with hidden and executable ones flagged.'],
+  [namedIcon('copies', 'Multiple Versions'), 'Find copies that drifted apart, even when only a supporting file changed. Keep One Copy picks a version and links the other agent folders to it.'],
+  [namedIcon('shield', 'Health'), 'Checks for risky scripts, prompt injection, broad permissions and broken <code>SKILL.md</code> files. Each fix is tried on a copy first. Tidy Up applies every safe one in a single review, and Undo puts it all back.'],
+  [namedIcon('refresh', 'Updates'), 'Compares skills installed from GitHub, Skills.sh or the Skills CLI with their source. You read the diff before anything is replaced, and the old copy is backed up.'],
   [`${named('mcp', 'MCP')} for your agents`,
     `${named('claude', 'Claude Code')}, ${named('codex', 'Codex')}, ${named('cursor', 'Cursor')}, ${named('gemini', 'Gemini CLI')} and ${named('windsurf', 'Windsurf')} can search and read your skills through Atlas. The server only reads.`],
-  [namedIcon('checklist', 'Atlas Check'), `${named('github', 'GitHub')} Action that annotates pull requests and uploads SARIF. The <code>atlas</code> CLI runs the same checks in scripts and CI.`],
-  [namedIcon('cloud', 'iCloud sync'), 'Keep personal skills in step between your Macs through iCloud Drive.'],
-  [namedIcon('chart', 'Activity'), 'Scan local agent history to see which skills and models show up in your sessions, and which never do.'],
+  [namedIcon('checklist', 'Atlas Check'), `${named('github', 'GitHub')} Action that annotates pull requests and can upload SARIF. The <code>atlas</code> CLI ships inside the app and runs the same checks in scripts and CI.`],
+  [namedIcon('cloud', 'iCloud sync'), 'Keep personal skills the same on every Mac you use, through iCloud Drive.'],
+  [namedIcon('chart', 'Activity'), 'Scan local agent history to see which skills and models turn up in your sessions. With 30 days scanned, Atlas lists the personal skills nobody has used in 90.'],
 ];
 const featLogos = x => x ? `<div class="feat-logos" aria-hidden="true">${agentLogos(x.logos)}${x.more ? `<span class="more">${x.more}</span>` : ''}</div>` : '';
 document.getElementById('featureList').innerHTML = FEATURES.map(([t, d, x], i) =>

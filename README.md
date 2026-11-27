@@ -10,15 +10,24 @@ Atlas runs locally on macOS. It's free under the [MIT License](LICENSE) and has 
 ## Features
 
 - Browse the skill folders of 21 [supported agents](docs/AGENTS.md), including Claude Code, Codex,
-  Cursor, Gemini CLI, GitHub Copilot and OpenCode. The library refreshes when those folders change.
+  Cursor, Gemini CLI, GitHub Copilot and OpenCode. The library refreshes when those folders change, and
+  **Quick Find** (⌥⌘K) searches it from any app.
+- Search [Skills.sh](https://skills.sh) from **Home** by name or topic, or paste a link to a skill. Skills you
+  already have show as **Installed**.
+- Review the files before installing a skill from Skills.sh, a GitHub link, a ZIP, a folder or a website that
+  publishes skills. Atlas flags hidden and executable files and asks for another review if the folder changes.
+  It also reads a pasted `npx skills add` command, without running it.
 - Open **Multiple Versions** to find copies that differ, even if only a supporting file changed.
-- Review the files before installing a skill from a folder, a website that publishes skills, or [Skills.sh](https://skills.sh).
-  Atlas flags hidden and executable files and asks for another review if the folder changes.
+  **Keep One Copy** keeps the version you choose and links the other agent folders to it.
+- Check skills for risky scripts, prompt injection, broad permissions and broken `SKILL.md` files before you
+  trust them. See the [security model](docs/SECURITY.md). **Fix…** tries each repair on a copy first,
+  **Tidy Up** applies every safe fix in one review, and **Undo** reverses it.
+- Check skills installed from GitHub, Skills.sh or the Skills CLI for updates. You see the diff before a copy
+  is replaced, and Atlas backs up the old one.
 - Send individual copies to the Trash. For a symlink, Atlas moves the link and leaves its target in place.
 - Sync personal skills between Macs through iCloud Drive.
-- Scan local agent history to see which skills and models appear in your sessions.
-- Check skills for risky scripts, prompt injection and broad permissions before you trust them.
-  See the [security model](docs/SECURITY.md).
+- Scan local agent history to see which skills and models appear in your sessions. After 30 days of history,
+  Atlas lists personal skills with no use in 90 days.
 - Connect Claude Code, Codex, Cursor, Gemini CLI or Windsurf to Atlas over [MCP](docs/MCP.md), so agents can
   search your skills, read them and review a folder before installing it. The server only reads.
 - Add [Atlas Check](docs/CHECK.md) to a repository: a GitHub Action that annotates pull requests with
