@@ -27,6 +27,7 @@ First public release (0.1.0). When it ships, this section becomes `## [0.1.0] - 
 - **Home** answers two questions: is the library all right (Health, Updates and Uses, each opening its page) and where you were (one Recent list of the skills you last opened, installed or changed). Discover follows as its own section, with the Skills.sh search. Skill usage lives on Activity, and Tidy Up on Health.
 - **One search.** The toolbar's search button and ⌘F open Quick Find, the same panel as ⌥⌘K, and the window behind it blurs while it's open. The search field in the skill list is gone.
 - The sidebar starts with the Skills Atlas mark, and the toolbar names the screen you're on.
+- **Move to Trash…** is on every skill's context menu, with ⌘⌫ and Backspace in the skill list. When none of a skill's copies can be removed (built in, part of a plugin, synced from your account, or inside a linked folder), the item is disabled and says why, and Backspace beeps.
 - The orb sits beside Home's title, and every full-width page ends with the horizon from the website: the orb, large, rising over the bottom edge.
 - One type scale (five sizes, three weights) and one radius scale across the app, with continuous corners everywhere and the same page width and margins on every page.
 

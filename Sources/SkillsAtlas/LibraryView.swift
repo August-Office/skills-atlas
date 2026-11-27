@@ -13,6 +13,8 @@ struct LibraryView: View {
     /// Something Home should do when it next shows: consumed and cleared by Home.
     @State var homeRequest: HomeRequest?
     @FocusState var sidebarFocused: Bool
+    /// The skill list has the keyboard, so Backspace reaches it.
+    @FocusState private var listFocused: Bool
     @State private var skillToReveal: String?
     @AppStorage("showLibraryTools") var showLibraryTools = false
     @AppStorage("showProjects") var showProjects = true
@@ -351,8 +353,10 @@ struct LibraryView: View {
             var projectOnly = false
             if case .project = currentFilter { projectOnly = true }
             model.bulkRemoval = BulkRemovalRequest(skills: chosen, agent: currentAgent, projectOnly: projectOnly)
-        } else if let skill = skills.first(where: { $0.id == model.selectedSkillID }),
-                  skill.locations.contains(where: \.canRemove) {
+        } else if let skill = skills.first(where: { $0.id == model.selectedSkillID }) {
+            // Nothing to remove (built in, a plugin's, or inside a linked folder): say so with the
+            // system beep rather than ignoring the key. The context menu gives the reason.
+            guard skill.locations.contains(where: \.canRemove) else { NSSound.beep(); return }
             if let agent = currentAgent {
                 // Even for one skill, the Delete key in an agent view only offers that agent's copies.
                 model.bulkRemoval = BulkRemovalRequest(skills: [skill], agent: agent, projectOnly: false)
@@ -449,7 +453,20 @@ struct LibraryView: View {
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
+                    // Backspace (Delete) with the list focused; ⌘⌫ works from anywhere in the window.
                     .onDeleteCommand { reviewBulkRemoval(skills) }
+                    .focused($listFocused)
+                    .background {
+                        // Finder's Move to Trash shortcut. A plain Backspace shortcut here would take
+                        // the key from text fields, so plain Backspace stays with the focused list.
+                        Button("Move to Trash") { reviewBulkRemoval(skills) }
+                            .keyboardShortcut(.delete, modifiers: .command)
+                            .opacity(0)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                    // The list takes the keyboard when the page opens, so Backspace deletes straight away.
+                    .onAppear { listFocused = true }
                     // Each filter is a different dataset. A fresh table avoids diffing 62 → 233 rows while
                     // the selected row disappears, which made AppKit update selection mid-reload.
                     .id(currentFilter)

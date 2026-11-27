@@ -208,13 +208,28 @@ struct SkillRowMenu: View {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(skill.manifest.name, forType: .string)
         }
-        if skill.locations.contains(where: \.canRemove) {
-            Divider()
-            Button(role: .destructive) {
-                model.reviewRemoval(of: skill)
-            } label: {
-                Label("Remove Copies…", systemImage: "trash")
-            }
+        Divider()
+        // Always listed, so it's clear a skill can be deleted; disabled, with the reason, when Atlas
+        // can't remove any of its copies. The review sheet lists the copies before anything moves.
+        let removable = skill.locations.contains(where: \.canRemove)
+        Button(role: .destructive) {
+            model.reviewRemoval(of: skill)
+        } label: {
+            Label("Move to Trash…", systemImage: "trash")
         }
+        .keyboardShortcut(.delete, modifiers: .command)
+        .disabled(!removable)
+        if !removable {
+            Text(Self.unremovableReason(skill))
+        }
+    }
+
+    /// Why none of a skill's copies can go to the Trash, in one line for the menu.
+    static func unremovableReason(_ skill: Skill) -> String {
+        let scopes = Set(skill.locations.map(\.scope))
+        if scopes.isSubset(of: [.builtIn]) { return "Built into the agent" }
+        if scopes.isSubset(of: [.plugin, .cache]) { return "Part of a plugin; remove the plugin instead" }
+        if scopes.isSubset(of: [.account]) { return "Synced from your account" }
+        return "Inside a linked folder; remove it where it lives"
     }
 }
