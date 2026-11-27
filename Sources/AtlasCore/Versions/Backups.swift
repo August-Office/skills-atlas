@@ -71,6 +71,8 @@ public struct RollbackOutcome: Sendable {
 public struct BackupVersion: Identifiable, Hashable, Sendable, Codable {
     public enum Reason: String, Hashable, Sendable, Codable {
         case update, overwrite, keepBoth, rollback, manual
+        /// Saved before a newer copy from iCloud replaced it.
+        case iCloud
     }
 
     /// `<skill>/<timestamp>-<fingerprint prefix>`.

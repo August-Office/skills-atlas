@@ -24,7 +24,7 @@ public enum CopyMatchSkip: Sendable {
         switch self {
         case .managed(let scope): "\(scope.rawValue) copies are managed by their agent."
         case .link: "This copy is a link. Atlas changes the original folder instead."
-        case .iCloud: "iCloud Drive manages this copy."
+        case .iCloud: "This copy syncs through iCloud Drive. Moving it would stop it syncing."
         case .unreadable: "Atlas couldn’t fingerprint this copy."
         case .unrestorable: "This copy contains Git metadata or files Atlas can’t restore."
         }
@@ -51,13 +51,17 @@ extension Skill {
     }
 
     /// Why a copy can't be replaced, or nil when Atlas can replace it.
-    public static func matchSkip(_ location: SkillLocation) -> CopyMatchSkip? {
+    ///
+    /// Replacing a synced copy's files in place is safe: iCloud sync uploads a local change when the
+    /// cloud copy hasn't changed, so the chosen version reaches the other Macs. Pass `movingFolders`
+    /// when the folder itself would be moved, trashed or turned into a link, which would stop it syncing.
+    public static func matchSkip(_ location: SkillLocation, movingFolders: Bool = false) -> CopyMatchSkip? {
         switch location.scope {
         case .personal, .project: break
         default: return .managed(location.scope)
         }
         if location.linked { return .link }
-        if location.isICloudManaged || location.isICloudCopy { return .iCloud }
+        if movingFolders, location.isICloudManaged || location.isICloudCopy { return .iCloud }
         if location.fingerprint == nil { return .unreadable }
         if location.hasUncomparedContents { return .unrestorable }
         return nil

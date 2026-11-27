@@ -211,6 +211,11 @@ struct VersionResolver: View {
             }
             return (title, skip.explanation)
         }
+        if location.isICloudCopy {
+            return ("iCloud Copy", location.isICloudManaged
+                ? "Syncs with your other Macs. Replacing it updates them too."
+                : "Shared through iCloud Drive while iCloud sync is on.")
+        }
         if location.hasLocalModifications {
             return ("Keep Local Edits", "Compare this copy and merge edits you want to preserve.")
         }
@@ -267,7 +272,7 @@ struct VersionResolver: View {
 
     private var confirmTitle: String {
         guard let group = confirming else { return "" }
-        if replaceable(for: group).isEmpty { return "These Copies Are Protected" }
+        if replaceable(for: group).isEmpty { return "Atlas Can’t Replace the Other Copies" }
         return "Use \(title(for: group)) Everywhere?"
     }
 
@@ -277,10 +282,10 @@ struct VersionResolver: View {
         let skipped = skill.activeLocations.filter { $0.fingerprint != group.fingerprint && Skill.matchSkip($0) != nil }
         var lines: [String] = []
         if replace.isEmpty {
-            lines.append("No other copy can be replaced by Atlas.")
+            lines.append("Update or remove them where they’re managed.")
         } else {
             lines.append("Atlas backs up and replaces:")
-            lines += replace.map { "• " + InstructionView.shortPath($0) }
+            lines += replace.map { "• " + InstructionView.shortPath($0) + ($0.isICloudManaged ? " — also updates your other Macs through iCloud" : "") }
         }
         if !skipped.isEmpty {
             lines.append("")

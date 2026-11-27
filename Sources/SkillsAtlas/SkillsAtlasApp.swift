@@ -147,8 +147,8 @@ final class LibraryModel {
     private(set) var loading = false {
         didSet { updateShowsLoading() }
     }
-    /// What the toolbar and list footer show. Background rescans (file changes, iCloud sync every
-    /// 30 seconds) usually finish in a fraction of a second; flashing a spinner for each one made the
+    /// What the toolbar and list footer show. Background rescans (file changes, iCloud sync)
+    /// usually finish in a fraction of a second; flashing a spinner for each one made the
     /// toolbar flicker. A scan shows only once it has run for a moment, and then stays long enough to read.
     private(set) var showsLoading = false
     @ObservationIgnored private var loadingIndicator: Task<Void, Never>?
@@ -179,12 +179,18 @@ final class LibraryModel {
     private(set) var recentlyOpened = UserDefaults.standard.dictionary(forKey: "recentSkillViews") as? [String: Date] ?? [:]
     private(set) var project: URL?
     private(set) var iCloudEnabled = UserDefaults.standard.bool(forKey: "iCloudSyncEnabled")
-    private(set) var iCloudWorking = false
+    private(set) var iCloudWorking = false { didSet { updateICloudSyncing() } }
+    /// What the interface shows as "Syncing…": a pass that has run for half a second. Most passes
+    /// finish well before that, and showing each one would make the popover and menu flicker.
+    private(set) var iCloudSyncing = false
+    @ObservationIgnored private var iCloudSyncingIndicator: Task<Void, Never>?
     private(set) var iCloudReport: ICloudSyncReport?
     private(set) var iCloudError: String?
-    /// Set by Sync iCloud: every sync also shares personal skills that aren't in iCloud yet, so every
-    /// Mac ends up with the same skills, including ones added later.
+    /// Sync New Skills Automatically: every sync also shares personal skills that aren't in iCloud
+    /// yet and that nobody left out, including ones added later. (Stored under its earlier name.)
     private(set) var iCloudSyncsEverything = UserDefaults.standard.bool(forKey: "iCloudSyncEverything")
+    /// Skills a sync moved to the Trash this session because another Mac removed them everywhere.
+    private(set) var iCloudRemovedElsewhere: [String] = []
     /// Personal skills the last sync couldn't share, with why.
     private(set) var iCloudSkipped: [String] = []
     var importing: ImportRequest?
@@ -220,6 +226,10 @@ final class LibraryModel {
     var showingMatrix = false
     /// Opens Tidy Up from Home or the menu bar.
     var tidyingUp = false
+    /// Shows the sheet for settling skills that changed on this Mac and in iCloud.
+    var resolvingICloudConflicts = false
+    /// Shows the list of skills to sync.
+    var choosingICloudSkills = false
     var portabilitySheet: PortabilitySheet?
     /// Opens the next sheet once the current one has gone. A window shows one sheet at a time, so
     /// setting the next one while the first is still up is ignored.
@@ -230,7 +240,31 @@ final class LibraryModel {
     var presentsSheet: Bool {
         importing != nil || removing != nil || bulkRemoval != nil || editing != nil || creatingSkill
             || planRequest != nil || reviewingPluginCache || showingCollections || showingMatrix || portabilitySheet != nil
-            || tidyingUp
+            || tidyingUp || resolvingICloudConflicts || choosingICloudSkills
+    }
+
+    /// Skills that changed both here and in iCloud since they last matched, from the last sync pass.
+    var iCloudConflicts: [ICloudConflict] { iCloudEnabled ? iCloudReport?.conflicts ?? [] : [] }
+
+    /// Keeps one side of a conflict, then syncs. Returns what went wrong, for the sheet to show.
+    func resolveICloudConflict(_ conflict: ICloudConflict, keep choice: ICloudConflictChoice) async -> String? {
+        guard iCloudEnabled else { return "Turn on iCloud sync first." }
+        await waitForICloud()
+        iCloudWorking = true
+        var message: String?
+        do {
+            try await library.resolveICloudConflict(conflict, keep: choice, folder: iCloudFolder)
+        } catch {
+            message = error.localizedDescription
+        }
+        iCloudWorking = false
+        await refresh()
+        return message
+    }
+
+    /// This Mac's copy against the iCloud copy, for the conflict sheet.
+    func compareICloudConflict(_ conflict: ICloudConflict) async throws -> PackageDifference {
+        try await library.compareICloudConflict(conflict, folder: iCloudFolder)
     }
 
     func runAfterSheet() {
@@ -461,6 +495,9 @@ final class LibraryModel {
                 Self.log.debug("Rescanning after changes in \(changed.count) watched folders")
                 AtlasPerf.mark("fsevents: \(changed.count) folders changed")
                 await self?.reload()
+                // A change in a synced folder goes up now rather than on the next timer. When
+                // nothing synced changed, the pass returns from the library's cache.
+                await self?.syncICloud()
             }
         }
     }
@@ -491,21 +528,49 @@ final class LibraryModel {
         if iCloudEnabled { await refresh() }
     }
 
-    /// The one-button sync: turns iCloud on if needed, shares every personal skill on this Mac and
-    /// installs what other Macs shared. Later syncs keep doing both.
-    func syncEverythingWithICloud() async {
-        iCloudSyncsEverything = true
-        UserDefaults.standard.set(true, forKey: "iCloudSyncEverything")
-        if iCloudEnabled {
-            await syncICloud(reloadCatalog: true)
-        } else {
-            await enableICloud()
-            if !iCloudEnabled {
-                iCloudSyncsEverything = false
-                UserDefaults.standard.set(false, forKey: "iCloudSyncEverything")
-            }
-        }
+    /// Turns iCloud on, then opens the list of skills to sync so nothing is shared without a choice.
+    func turnOnICloud() async {
+        await enableICloud()
+        if iCloudEnabled { choosingICloudSkills = true }
     }
+
+    /// The list of skills to sync, for the chooser.
+    func iCloudChoices() async -> [ICloudSyncChoice] {
+        (try? await library.iCloudChoices(skills)) ?? []
+    }
+
+    /// Saves the chooser: shares, stops and leaves out the given skills, sets automatic sharing,
+    /// then syncs. Returns what couldn't be done.
+    func applyICloudChoices(add: [SkillLocation], stop: [String], exclude: [String], syncNewSkills: Bool) async -> [String] {
+        guard iCloudEnabled else { return ["Turn on iCloud sync first."] }
+        await waitForICloud()
+        iCloudWorking = true
+        let failures = await library.applyICloudChoices(add: add, stop: stop, exclude: exclude, folder: iCloudFolder)
+        iCloudSyncsEverything = syncNewSkills
+        UserDefaults.standard.set(syncNewSkills, forKey: "iCloudSyncEverything")
+        iCloudWorking = false
+        await syncICloud(reloadCatalog: true)
+        return failures
+    }
+
+    /// Takes synced copies out of iCloud and tells the other Macs to move theirs to the Trash.
+    /// Run before moving this Mac's copies to the Trash.
+    func removeFromICloudEverywhere(_ locations: [SkillLocation]) async -> [SkillRemovalFailure] {
+        var failures: [SkillRemovalFailure] = []
+        for location in locations where location.isICloudManaged {
+            do { try await library.removeFromICloudEverywhere(location, folder: iCloudFolder) }
+            catch { failures.append(SkillRemovalFailure(location: location, message: error.localizedDescription)) }
+        }
+        return failures
+    }
+
+    /// Where a skill stands in iCloud on this Mac, or nil when it doesn't sync.
+    func iCloudState(for skill: Skill) -> ICloudSkillState? {
+        guard iCloudEnabled else { return nil }
+        return iCloudReport?.states[skill.manifest.name]
+    }
+
+    func dismissICloudRemovedElsewhere() { iCloudRemovedElsewhere = [] }
 
     func disableICloud() async {
         guard !iCloudWorking else { return }
@@ -519,18 +584,108 @@ final class LibraryModel {
         await reload()
     }
 
+    /* ─────────────────────────────────────────────────────────
+     * WHEN iCLOUD SYNCS
+     *
+     *   iCloud folder changes      FSEvents, ~1 s after iCloud writes there
+     *                              (a download lands, another Mac's change arrives)
+     *   synced folder changes      after the library rescan the change causes
+     *   app becomes active         once
+     *   transfers in progress      every 15 s until uploads and downloads finish,
+     *                              since iCloud may finish an upload without touching the file
+     *   otherwise                  every 5 min, in case an event was missed
+     *
+     * A request while a pass runs isn't dropped: one more pass follows. Most passes find
+     * nothing changed and return from the library's cache without reading any skill.
+     * ───────────────────────────────────────────────────────── */
+    private enum ICloudSchedule {
+        static let eventLatency: TimeInterval = 1.0
+        static let tick: Duration = .seconds(15)
+        static let idleInterval: TimeInterval = 5 * 60
+    }
+
+    /// Set when a sync is asked for while one runs, so another pass follows it.
+    @ObservationIgnored private var iCloudSyncRequested = false
+    @ObservationIgnored private var iCloudLastSync = Date.distantPast
+
+    /// True while files are still moving between this Mac and iCloud.
+    var iCloudTransfersPending: Bool {
+        guard let report = iCloudReport else { return false }
+        return report.downloading > 0 || report.states.values.contains(.uploading)
+    }
+
+    /// Keeps iCloud in step while sync is on: on changes in the iCloud folder, and on a timer that
+    /// runs fast while transfers are pending and slow otherwise. Ends when the task is cancelled.
+    func keepICloudInStep() async {
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { [weak self, iCloudFolder] in
+                for await _ in FileWatcher.changes(in: [iCloudFolder], latency: ICloudSchedule.eventLatency) {
+                    guard !Task.isCancelled else { return }
+                    AtlasPerf.mark("fsevents: iCloud folder changed")
+                    await self?.syncICloud()
+                }
+            }
+            group.addTask { [weak self] in
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: ICloudSchedule.tick) } catch { return }
+                    guard let self else { return }
+                    if await self.iCloudSyncDue { await self.syncICloud() }
+                }
+            }
+        }
+    }
+
+    private func updateICloudSyncing() {
+        iCloudSyncingIndicator?.cancel()
+        guard iCloudWorking else {
+            if iCloudSyncing { iCloudSyncing = false }
+            return
+        }
+        iCloudSyncingIndicator = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled, let self, self.iCloudWorking else { return }
+            self.iCloudSyncing = true
+        }
+    }
+
+    /// Whether the timer should sync now: transfers are pending, or the idle interval has passed.
+    private var iCloudSyncDue: Bool {
+        iCloudTransfersPending || Date().timeIntervalSince(iCloudLastSync) >= ICloudSchedule.idleInterval
+    }
+
+    /// Waits for a sync pass in progress to finish, for actions that need iCloud to themselves.
+    private func waitForICloud() async {
+        while iCloudWorking { try? await Task.sleep(for: .milliseconds(100)) }
+    }
+
     func syncICloud(reloadCatalog: Bool = false) async {
-        guard iCloudEnabled, !iCloudWorking else {
+        guard iCloudEnabled else {
+            if reloadCatalog { await reload() }
+            return
+        }
+        guard !iCloudWorking else {
+            iCloudSyncRequested = true
             if reloadCatalog { await reload() }
             return
         }
         iCloudWorking = true
         defer { iCloudWorking = false }
+        var reloadNeeded = reloadCatalog
+        repeat {
+            iCloudSyncRequested = false
+            if await syncICloudPass() { reloadNeeded = true }
+        } while iCloudSyncRequested && iCloudEnabled
+        if reloadNeeded { await reload() }
+    }
+
+    /// One pass. Returns whether the library needs rescanning.
+    private func syncICloudPass() async -> Bool {
         let syncStart = ContinuousClock.now
         defer { AtlasPerf.mark("icloud sync \(ContinuousClock.now - syncStart)") }
+        iCloudLastSync = Date()
         var shared = 0
-        // A pass every 30 seconds usually ends the way the last one did. Each result is written only
-        // when it differs, so a quiet pass doesn't tell SwiftUI that anything changed.
+        // Most passes end the way the last one did. Each result is written only when it differs,
+        // so a quiet pass doesn't tell SwiftUI that anything changed.
         var error: String?
         var skipped = iCloudSkipped
         var report = iCloudReport
@@ -549,23 +704,23 @@ final class LibraryModel {
         if iCloudError != error { iCloudError = error }
         if iCloudSkipped != skipped { iCloudSkipped = skipped }
         if iCloudReport != report { iCloudReport = report }
-        if reloadCatalog || shared > 0 || iCloudReport?.libraryChanged == true { await reload() }
+        if let removed = report?.removedElsewhere, !removed.isEmpty { iCloudRemovedElsewhere += removed }
+        return shared > 0 || report?.libraryChanged == true
     }
 
     func updateICloud(_ action: ICloudSkillAction) async {
-        guard iCloudEnabled, !iCloudWorking else {
-            notification = "iCloud is busy. Try again when sync finishes."
-            return
-        }
+        guard iCloudEnabled else { return }
+        await waitForICloud()
         iCloudWorking = true
         do {
             switch action {
-            case .add(let location, let agent):
-                try await library.addToICloud(location, agent: agent, folder: iCloudFolder)
+            case .add(let location):
+                try await library.addToICloud(location, folder: iCloudFolder)
             case .stop(let location):
                 try await library.stopSyncing(location, folder: iCloudFolder)
             case .restore(let copy):
                 try await library.restoreICloudCopy(copy, folder: iCloudFolder)
+
             }
         } catch {
             notification = error.localizedDescription
@@ -861,7 +1016,7 @@ struct EditorRequest: Identifiable {
 }
 
 enum ICloudSkillAction {
-    case add(SkillLocation, Agent)
+    case add(SkillLocation)
     case stop(SkillLocation)
     case restore(ICloudSkillCopy)
 }
