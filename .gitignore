@@ -22,3 +22,6 @@ sparkle-private-key.txt
 # macOS
 .DS_Store
 .claude/worktrees/
+
+# Local design-tool state
+.impeccable/
