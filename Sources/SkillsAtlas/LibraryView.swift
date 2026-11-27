@@ -186,7 +186,8 @@ struct LibraryView: View {
                               openLibrary()
                               search = query
                           },
-                          openICloud: { showICloud = true })
+                          openICloud: { showICloud = true },
+                          openTool: { filter = $0 })
         case .activity:
             ActivityView(model: model, openSkill: { openLibrary(skillID: $0) },
                          unusedSummary: model.unusedSkillsSummary)

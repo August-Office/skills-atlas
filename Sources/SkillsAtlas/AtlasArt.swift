@@ -263,6 +263,11 @@ struct AtlasOrbLayer: NSViewRepresentable, Animatable {
 
     func makeNSView(context: Context) -> OrbLayerView { OrbLayerView() }
 
+    /// Takes the size it's offered, so a frame can draw the orb smaller than its natural 1.5× size.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: OrbLayerView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: nsView.intrinsicContentSize)
+    }
+
     func updateNSView(_ view: OrbLayerView, context: Context) {
         view.show(OrbLayerView.State(direction: direction, glow: glow, lean: CGVector(dx: lean.dx.rounded(), dy: lean.dy.rounded()),
                                      dark: context.environment.colorScheme == .dark),
