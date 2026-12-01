@@ -74,6 +74,24 @@ struct ICloudFormatTests {
         #expect(try text(first.home.appending(path: ".agents/skills/pdf/notes.md")) == "Edited on the second Mac")
     }
 
+    @Test func migrationRetainsFirstFormatFileEditedAfterItWasRead() throws {
+        let mac = try Fixture()
+        defer { mac.cleanUp() }
+        let folder = try mac.makeSkill(at: ".agents/skills/pdf", name: "pdf")
+        let original = try CloudSkill(folder: folder)
+        let key = CloudSkillKey(agent: .codex, name: "pdf")
+        let store = CloudSkillStore(folder: mac.home)
+        try store.write(original, filename: key.filename, replacing: nil)
+        try mac.write("A later revision", to: folder.appending(path: "notes.md"))
+        let updated = try CloudSkill(folder: folder)
+        try store.write(updated, filename: key.filename, replacing: original.digest)
+
+        #expect(throws: AtlasError.self) { try store.remove(key, ifMatching: original.digest) }
+        #expect(try store.read(key)?.digest == updated.digest)
+        try store.remove(key, ifMatching: updated.digest)
+        #expect(try store.keys().isEmpty)
+    }
+
     @Test func aMacThatChangedItsCopyBeforeTheMoveGetsAConflict() async throws {
         let first = try Fixture()
         defer { first.cleanUp() }
@@ -144,6 +162,30 @@ struct ICloudFormatTests {
         let report = try await second.library.syncICloud()
         #expect(report.conflicts.count == 1)
         #expect(try text(other.appending(path: "notes.md")) == "Different")
+    }
+
+    @Test func firstSyncConflictClearsWhenExistingLocalCopyBecomesIdentical() async throws {
+        let first = try Fixture()
+        defer { first.cleanUp() }
+        let second = try Fixture()
+        defer { second.cleanUp() }
+        let cloud = first.home.appending(path: "iCloud Library")
+        try await first.library.prepareICloudFolder(cloud)
+        try await second.library.prepareICloudFolder(cloud)
+
+        try first.makeSkill(at: ".agents/skills/pdf", name: "pdf")
+        let shared = try #require(await first.library.scan().skills.first?.locations.first)
+        try await first.library.addToICloud(shared)
+        let local = try second.makeSkill(at: ".agents/skills/pdf", name: "pdf")
+        let notes = local.appending(path: "notes.md")
+        try second.write("Only on this Mac", to: notes)
+        #expect(try await second.library.syncICloud().conflicts.count == 1)
+
+        try FileManager.default.removeItem(at: notes)
+        let next = try await second.library.syncICloud()
+        #expect(next.conflicts.isEmpty)
+        #expect(next.states["pdf"] == .synced)
+        #expect(try await second.library.loadHistory().iCloud?["pdf"]?.path == local.path)
     }
 
     @Test func twoMacsWritingAtOnceKeepTheNewestOnEveryMac() {

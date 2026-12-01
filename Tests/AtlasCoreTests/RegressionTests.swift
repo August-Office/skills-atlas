@@ -214,6 +214,24 @@ struct EditorRegressionTests {
         #expect(Library.replacingName(in: "\u{FEFF}---\nname: a\n---\n", with: "b") == "\u{FEFF}---\nname: b\n---\n")
     }
 
+    @Test(arguments: ["\n", "\r\n", "\r"])
+    func previewShowsOnlyTheMarkdownAndPreservesIndentation(_ newline: String) {
+        let body = "    example code" + newline + newline
+        let text = ["\u{FEFF}---", "name: example", "---  ", body].joined(separator: newline)
+        #expect(SkillInstructions.markdownBody(in: text) == body)
+        #expect(SkillInstructions.markdownBody(in: body) == body)
+        #expect(SkillInstructions.markdownBody(in: "---" + newline + "unfinished") == "---" + newline + "unfinished")
+    }
+
+    @Test func editorExplainsUnclosedFrontmatter() throws {
+        let fixture = try TestHome()
+        defer { fixture.cleanUp() }
+        let text = "---\r\nname: example\r\ndescription: An example\r\n"
+        let problems = fixture.library.validate(text: text, folderName: "example")
+        #expect(problems.count == 1)
+        #expect(problems.first?.message.contains("closing") == true)
+    }
+
     /// The editor rejected delimiters the scan accepts, and never saw YAML errors in CRLF text.
     @Test func editorReadsFrontmatterLikeTheScan() throws {
         let fixture = try TestHome()

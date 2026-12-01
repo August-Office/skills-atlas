@@ -299,7 +299,7 @@ struct WriteLockfileSheet: View {
         PortabilitySheetFrame(title: "Write Lockfile", subtitle: "\(project.name) · \(ProjectLockfile.fileName)", width: 640) {
             Text(summary).fixedSize(horizontal: false, vertical: true)
             if lockfile.skills.isEmpty {
-                Text("This project has no skills yet. The lockfile will list none.")
+                Text("This project’s lockfile will contain no skills.")
                     .foregroundStyle(AtlasColor.muted)
             } else {
                 AtlasCard {
@@ -397,7 +397,7 @@ struct LockfileReportSheet: View {
             case .missing: "Listed in the lockfile but not in the project."
             case .unexpected: "In the project but not in the lockfile."
             case .unverified: "Listed without a fingerprint, so only the folder was checked."
-            case .matches: "Identical to the lockfile."
+            case .matches: "The skill matches its recorded fingerprint."
             }
         }
 
@@ -433,7 +433,7 @@ struct LockfileReportSheet: View {
                             }
                         }
                         if !report.skillsCLI.isEmpty {
-                            PlanGroup(title: "Skills CLI", detail: "From skills-lock.json. Atlas checks these exist but never edits the file.",
+                            PlanGroup(title: "Skills CLI", detail: "Atlas checks whether the skills listed in skills-lock.json are present. The file stays unchanged.",
                                       items: report.skillsCLI) { item in
                                 HStack(alignment: .firstTextBaseline) {
                                     Image(systemName: item.present ? "checkmark.circle" : "questionmark.circle")
@@ -564,15 +564,15 @@ struct CheckWorkflowSheet: View {
 
     private var pinCaption: String {
         if let commit = workflow.commit {
-            return "It runs on a macOS runner and uses \(CheckWorkflow.actionRepository) at the v\(workflow.version) release commit (\(commit.prefix(12))…), so the code can’t change under it. Commit the file to turn it on."
+            return "The workflow runs on macOS with \(CheckWorkflow.actionRepository) pinned to release commit \(commit.prefix(12))… (v\(workflow.version)). Commit the workflow file to enable it."
         }
-        return "This build doesn’t know its release commit, so the workflow uses the v\(workflow.version) tag. Pin it to a commit before relying on it. It runs on a macOS runner; commit the file to turn it on."
+        return "The workflow runs on macOS and references the v\(workflow.version) tag. Pin the action to a release commit before committing the workflow file."
     }
 
     var body: some View {
         PortabilitySheetFrame(title: "Add Atlas Check Workflow", subtitle: "\(project.name) · \(CheckWorkflow.relativePath)", width: 640) {
             Text(existing
-                 ? "This project already has \(CheckWorkflow.relativePath). Atlas won’t replace it; copy the text below if you want to compare."
+                 ? "This project already has \(CheckWorkflow.relativePath). Copy the workflow below to compare it with your existing file."
                  : "On each pull request that changes a skill, GitHub runs Atlas’s security and format checks and marks findings on the diff.")
                 .fixedSize(horizontal: false, vertical: true)
             Picker("Fail the Check On", selection: $failOn) {

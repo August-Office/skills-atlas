@@ -53,7 +53,7 @@ public enum UnusedSkillSuggestions {
         }
         guard !suggested.isEmpty else { return nil }
         let date = scannedAt.formatted(date: .abbreviated, time: .omitted)
-        let explanation = "Based on agent history Atlas read on \(date); agents that don't keep history can't be counted."
+        let explanation = "Atlas scanned this Mac on \(date). Uses from sessions without saved history won’t appear."
         return UnusedSkillsSummary(scannedAt: scannedAt, suggestions: suggested.sorted { $0.name < $1.name }, explanation: explanation)
     }
 

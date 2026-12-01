@@ -136,7 +136,7 @@ struct HealthView: View {
                 .foregroundStyle(AtlasColor.muted)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Your library could be tidier")
+                Text("Available cleanup")
                     .font(AtlasFont.section)
                 Text(tidy.summary)
                     .font(AtlasFont.caption)
@@ -147,7 +147,7 @@ struct HealthView: View {
                 .buttonStyle(AtlasButtonStyle())
                 .fixedSize()
                 .disabled(model.presentsSheet)
-                .help("Review the fixes and identical copies Atlas can sort out, then apply them together")
+                .help("Choose which fixes to apply and which identical copies to combine.")
         }
         .padding(AtlasSpace.l)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -222,7 +222,7 @@ struct HealthView: View {
             if hidden > 0 {
                 Button("Show \(hidden) \(hidden == 1 ? "Note" : "Notes")") { select(.info) }
                     .buttonStyle(AtlasButtonStyle())
-                    .help("List the lower-severity items too")
+                    .help("Include informational findings.")
             }
             if !identical.isEmpty {
                 Button(identical.count == 1 ? "Keep One Copy…" : "Keep One Copy of \(identical.count) Skills…") {
@@ -237,7 +237,7 @@ struct HealthView: View {
                     fixRequest = HealthFixRequest(items: fixable)
                 }
                 .buttonStyle(AtlasButtonStyle(prominent: true))
-                .help("Review and apply every fix Atlas can make safely to the items listed below")
+                .help("Preview fixes for the problems in this list.")
             }
         }
         .fixedSize()
@@ -402,7 +402,7 @@ struct HealthView: View {
         let skills = Dictionary(model.skills.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return DetailGroup(title: "Reviewed (\(report.dismissed.count))", icon: "checkmark.seal") {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Items you mark as reviewed return when the skill changes. Trusted sources are managed in Settings.")
+                Text("Reviewed items reappear when the skill changes. Manage trusted sources in Settings.")
                     .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                 ForEach(report.dismissed) { item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -446,7 +446,7 @@ struct HealthView: View {
 
     private var checks: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Every copy is checked against these rules, plus version conflicts, duplicates, broken links, name collisions and scan problems.")
+            Text("Atlas runs these checks on each copy. It also reports conflicting versions, duplicates, broken links, shared names and scan errors.")
                 .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                 .fixedSize(horizontal: false, vertical: true)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 16, alignment: .topLeading)], alignment: .leading, spacing: 10) {

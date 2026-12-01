@@ -36,13 +36,13 @@ struct TidyUpSheet: View {
             } else if let plan {
                 if plan.isEmpty {
                     AtlasCard(fill: AtlasColor.inset) {
-                        Text("Nothing to tidy. Health has no problem Atlas can fix on its own, and no skill is saved identically in several folders.")
+                        Text("Atlas found no automatic Health fixes or identical copies to combine.")
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(AtlasSpace.l)
                     }
                 } else {
                     list(plan)
-                    Text("Atlas tries each fix on a copy first and backs up each skill before changing it. Identical copies become links to one folder, or go to the Trash when their agents already read that folder. Undo puts everything back.")
+                    Text("Atlas tests each fix on a copy and backs up the skill before changing it. For identical copies, Atlas keeps one folder and links agents to it as needed. Extra copies go to the Trash. You can undo these changes.")
                         .font(AtlasFont.caption)
                         .foregroundStyle(AtlasColor.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -50,7 +50,7 @@ struct TidyUpSheet: View {
             } else if let planError {
                 Label(planError, systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true)
             } else {
-                AtlasProgress("Checking what’s safe to tidy…")
+                AtlasProgress("Checking for fixes and identical copies…")
                     .frame(maxWidth: .infinity, minHeight: 160)
             }
             AtlasDivider()
@@ -72,8 +72,8 @@ struct TidyUpSheet: View {
             let count = outcome.changedCount
             return "\(count) \(count == 1 ? "change" : "changes") made"
         }
-        guard let plan else { return "Health fixes and identical copies, together" }
-        return plan.isEmpty ? "Your library is tidy" : plan.summary
+        guard let plan else { return "Review Health fixes and duplicate copies" }
+        return plan.isEmpty ? "No changes needed" : plan.summary
     }
 
     // MARK: Review

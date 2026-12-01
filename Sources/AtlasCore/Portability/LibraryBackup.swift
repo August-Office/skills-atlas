@@ -93,7 +93,7 @@ extension Library {
                 let relative = String(format: "packages/%03d-%@", entries.count + 1, safeFileName(manifest.name))
                 let inventory = try stagePackage(from: skill, to: folder.appending(path: relative, directoryHint: .isDirectory),
                                                  expectedFingerprint: nil)
-                guard let fingerprint = inventory.fingerprint else { throw AtlasError("The package couldn’t be fingerprinted.") }
+                guard let fingerprint = inventory.fingerprint else { throw AtlasError("Atlas couldn’t calculate a fingerprint for this skill’s files.") }
                 let slot = installSlot(for: skill, name: manifest.name)
                 entries.append(.init(
                     name: manifest.name, originalPath: skill.path, agent: slot?.agent.rawValue, projectPath: slot?.project?.path,

@@ -1,3 +1,4 @@
+import Accessibility
 import AppKit
 import AtlasCore
 import KeyboardShortcuts
@@ -100,7 +101,7 @@ final class QuickFind: NSObject, NSWindowDelegate {
     /// Room around the card for its shadow: the window is transparent there.
     static let margin: CGFloat = 28
     /// Tall enough for the field, the full list of results and the hints.
-    static let height: CGFloat = 560
+    static let height: CGFloat = 600
 
     var isShown: Bool { panel?.isVisible == true }
 
@@ -156,9 +157,14 @@ final class QuickFind: NSObject, NSWindowDelegate {
     }
 
     func moveSelection(by delta: Int) {
-        let count = results.count
+        let matches = results
+        let count = matches.count
         guard count > 0 else { return }
         state.selection = (state.selection + delta + count) % count
+        if NSWorkspace.shared.isVoiceOverEnabled {
+            let name = matches[state.selection].displayName
+            AccessibilityNotification.Announcement("\(name), \(state.selection + 1) of \(count)").post()
+        }
     }
 
     func openSelection() {
@@ -226,9 +232,11 @@ final class QuickFind: NSObject, NSWindowDelegate {
         let mouse = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main else { return }
         let visible = screen.visibleFrame
-        let size = panel.frame.size
-        let top = visible.maxY - (visible.height * 0.18).rounded() + Self.margin
-        panel.setFrameOrigin(NSPoint(x: (visible.midX - size.width / 2).rounded(), y: top - size.height))
+        let width = min(Self.width + Self.margin * 2, visible.width)
+        let height = min(Self.height, visible.height)
+        let top = max(visible.minY + height, visible.maxY - (visible.height * 0.18).rounded() + Self.margin)
+        panel.setFrame(NSRect(x: (visible.midX - width / 2).rounded(), y: top - height,
+                              width: width, height: height), display: true)
     }
 }
 
@@ -252,8 +260,10 @@ final class QuickFindPanel: NSPanel {
         switch event.keyCode {
         case 125 where modifiers.isEmpty: controller.moveSelection(by: 1)
         case 126 where modifiers.isEmpty: controller.moveSelection(by: -1)
-        case 36, 76: controller.openSelection()
-        case 53: controller.close()
+        case 36, 76:
+            guard modifiers.isEmpty, firstResponder is NSTextView else { return false }
+            controller.openSelection()
+        case 53 where modifiers.isEmpty: controller.close()
         default:
             // Control-N and Control-P, as in Spotlight and Emacs-style lists.
             guard modifiers == .control, let key = event.charactersIgnoringModifiers else { return false }
@@ -278,15 +288,15 @@ private struct QuickFindView: View {
         VStack(spacing: 0) {
             field
                 .padding(AtlasSpace.s)
-            if !results.isEmpty || !state.query.isEmpty || !model.hasLoaded {
-                AtlasDivider()
-                list(results)
-                    .padding(AtlasSpace.s)
+            AtlasDivider()
+            list(results)
+                .padding(AtlasSpace.s)
+            if !results.isEmpty {
                 AtlasDivider()
                 hints
             }
         }
-        .frame(width: QuickFind.width)
+        .frame(maxWidth: QuickFind.width)
         .background(AtlasColor.canvas, in: shape)
         .clipShape(shape)
         .overlay(shape.strokeBorder(AtlasColor.ring).allowsHitTesting(false))
@@ -345,23 +355,37 @@ private struct QuickFindView: View {
                 if !model.hasLoaded {
                     AtlasProgress("Scanning this Mac…")
                 } else {
-                    Text("No skills match “\(state.query.trimmingCharacters(in: .whitespaces))”")
+                    let query = state.query.trimmingCharacters(in: .whitespacesAndNewlines)
+                    Text(query.isEmpty ? "No skills in your library yet" : "No skills match “\(query)”")
                         .font(AtlasFont.caption)
                         .foregroundStyle(AtlasColor.muted)
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 64)
         } else {
-            VStack(spacing: 2) {
-                ForEach(Array(results.enumerated()), id: \.element.id) { index, skill in
-                    QuickFindRow(skill: skill, selected: index == state.selection)
-                        .contentShape(Rectangle())
-                        .onTapGesture { controller.open(skill.id) }
-                        .onContinuousHover { phase in
-                            if case .active = phase, state.selection != index { state.selection = index }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 2) {
+                        ForEach(Array(results.enumerated()), id: \.element.id) { index, skill in
+                            Button { controller.open(skill.id) } label: {
+                                QuickFindRow(skill: skill, selected: index == state.selection)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            // The field keeps keyboard focus. Up and Down choose, Return opens.
+                            .focusable(false)
+                            .onContinuousHover { phase in
+                                if case .active = phase, state.selection != index { state.selection = index }
+                            }
+                            .accessibilityAddTraits(index == state.selection ? .isSelected : [])
+                            .id(skill.id)
                         }
-                        .accessibilityAddTraits(index == state.selection ? [.isButton, .isSelected] : .isButton)
-                        .accessibilityAction { controller.open(skill.id) }
+                    }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: CGFloat(results.count) * QuickFindRow.height + CGFloat(results.count - 1) * 2)
+                .onChange(of: state.selection) { _, index in
+                    if results.indices.contains(index) { proxy.scrollTo(results[index].id) }
                 }
             }
         }
@@ -402,6 +426,7 @@ private struct QuickFindView: View {
 }
 
 private struct QuickFindRow: View {
+    static let height: CGFloat = 50
     let skill: Skill
     let selected: Bool
     @AppStorage(AuthorProfiles.settingKey) private var showProfiles = true
@@ -409,7 +434,7 @@ private struct QuickFindRow: View {
     var body: some View {
         let author = skill.author
         HStack(spacing: AtlasSpace.m) {
-            mark(author)
+            mark(author).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: AtlasSpace.s) {
                     Text(skill.displayName)
@@ -435,7 +460,7 @@ private struct QuickFindRow: View {
                 .accessibilityHidden(true)
         }
         .padding(.horizontal, AtlasSpace.m)
-        .frame(height: 50)
+        .frame(height: Self.height)
         .background(selected ? AtlasColor.selected : .clear, in: RoundedRectangle(cornerRadius: AtlasRadius.row, style: .continuous))
         .accessibilityElement(children: .combine)
     }

@@ -11,7 +11,8 @@ struct SkillEditorView: View {
     @State private var showPreview = false
     @State private var saving = false
     @State private var error: String?
-    @State private var conflict = false
+    @State private var alert: EditorAlert?
+    @State private var problems: [ManifestProblem]?
 
     init(request: EditorRequest, model: LibraryModel) {
         self.request = request
@@ -19,15 +20,40 @@ struct SkillEditorView: View {
         _document = State(initialValue: request.document)
     }
 
-    private var problems: [ManifestProblem] {
-        model.library.validate(text: document.text, folderName: request.location.folder.lastPathComponent)
+    private enum EditorAlert {
+        case close, revert, overwrite
+
+        var title: String {
+            switch self {
+            case .close: "Discard Unsaved Changes?"
+            case .revert: "Revert Unsaved Changes?"
+            case .overwrite: "SKILL.md Changed on Disk"
+            }
+        }
+
+        var button: String {
+            switch self {
+            case .close: "Discard Changes"
+            case .revert: "Revert"
+            case .overwrite: "Overwrite"
+            }
+        }
+
+        var message: String {
+            switch self {
+            case .close: "Your edits to SKILL.md will be lost."
+            case .revert: "The editor will return to the version you opened."
+            case .overwrite: "Another app changed this file after you opened it. Overwrite replaces those changes with yours."
+            }
+        }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Edit \(request.location.manifest.name)").font(AtlasFont.section)
+                    Text("Edit \(request.name)").font(AtlasFont.section)
+                        .accessibilityAddTraits(.isHeader)
                     Text(abbreviatedPath(document.file))
                         .font(AtlasFont.mono).foregroundStyle(AtlasColor.muted)
                 }
@@ -42,7 +68,7 @@ struct SkillEditorView: View {
             Group {
                 if showPreview {
                     ScrollView {
-                        MarkdownDocument(source: Self.body(of: document.text))
+                        MarkdownDocument(source: SkillInstructions.markdownBody(in: document.text))
                             .padding(20)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -52,6 +78,7 @@ struct SkillEditorView: View {
                         .scrollContentBackground(.hidden)
                         .padding(AtlasSpace.s)
                         .accessibilityLabel("SKILL.md source")
+                        .disabled(saving)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -59,11 +86,11 @@ struct SkillEditorView: View {
 
             AtlasDivider()
             VStack(alignment: .leading, spacing: 6) {
-                if problems.isEmpty {
+                if let problems, problems.isEmpty {
                     Label("The frontmatter is valid.", systemImage: "checkmark.circle")
                         .foregroundStyle(AtlasColor.muted)
                 }
-                ForEach(problems, id: \.self) { problem in
+                ForEach(problems ?? [], id: \.self) { problem in
                     Label(problem.line.map { "Line \($0): \(problem.message)" } ?? problem.message,
                           systemImage: "exclamationmark.triangle")
                 }
@@ -76,11 +103,15 @@ struct SkillEditorView: View {
             .padding(.top, 10)
 
             HStack {
-                Button("Revert") { document.text = document.baseline }
+                Button("Revert…") { alert = .revert }
                     .disabled(!document.hasChanges || saving)
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
+                if saving { AtlasProgress("Saving") }
+                Button("Cancel", role: .cancel) {
+                    if document.hasChanges { alert = .close } else { dismiss() }
+                }
+                .keyboardShortcut(.cancelAction)
+                .disabled(saving)
                 Button("Save") { Task { await save(overwrite: false) } }
                     .keyboardShortcut("s")
                     .buttonStyle(AtlasButtonStyle(prominent: true))
@@ -93,16 +124,38 @@ struct SkillEditorView: View {
         .foregroundStyle(AtlasColor.ink)
         .frame(minWidth: 720, minHeight: 560)
         .background(AtlasColor.canvas)
-        .interactiveDismissDisabled(document.hasChanges)
-        .alert("SKILL.md Changed on Disk", isPresented: $conflict) {
+        .interactiveDismissDisabled(document.hasChanges || saving)
+        .task(id: document.text) {
+            let source = document.text
+            let folderName = request.file.deletingLastPathComponent().lastPathComponent
+            if document.hasChanges {
+                do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+            }
+            let result = await Self.validate(source, folderName: folderName, library: model.library)
+            guard !Task.isCancelled else { return }
+            problems = result
+        }
+        .alert(alert?.title ?? "", isPresented: Binding(
+            get: { alert != nil },
+            set: { if !$0 { alert = nil } }
+        ), presenting: alert) { action in
             Button("Keep Editing", role: .cancel) {}
-            Button("Overwrite", role: .destructive) { Task { await save(overwrite: true) } }
-        } message: {
-            Text("Another app changed this file after you opened it. Overwrite replaces those changes with yours.")
+            Button(action.button, role: .destructive) {
+                switch action {
+                case .close: dismiss()
+                case .revert:
+                    document.text = document.baseline
+                    error = nil
+                case .overwrite: Task { await save(overwrite: true) }
+                }
+            }
+        } message: { action in
+            Text(action.message)
         }
     }
 
     private func save(overwrite: Bool) async {
+        guard !saving, document.hasChanges else { return }
         saving = true
         defer { saving = false }
         do {
@@ -111,20 +164,16 @@ struct SkillEditorView: View {
             await model.reload()
             dismiss()
         } catch let failure as AtlasError where !overwrite && failure.errorDescription?.contains("changed on disk") == true {
-            conflict = true
+            alert = .overwrite
         } catch {
             self.error = error.localizedDescription
         }
     }
 
-    /// The Markdown after the frontmatter, for the preview.
-    static func body(of text: String) -> String {
-        let lines = text.components(separatedBy: "\n")
-        guard lines.first?.trimmingCharacters(in: .whitespaces) == "---",
-              let end = lines.dropFirst().firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "---" })
-        else { return text }
-        return lines[(end + 1)...].joined(separator: "\n")
+    private nonisolated static func validate(_ source: String, folderName: String, library: Library) async -> [ManifestProblem] {
+        library.validate(text: source, folderName: folderName)
     }
+
 }
 
 /// Creates a new skill from a template.
@@ -134,11 +183,22 @@ struct NewSkillSheet: View {
     @State private var name = ""
     @State private var summary = ""
     @State private var templateID = SkillTemplate.all[0].id
-    @State private var agent: Agent = .claude
+    @State private var agent: Agent
     @State private var inProject = false
     @State private var error: String?
     @State private var working = false
 
+    init(model: LibraryModel) {
+        self.model = model
+        let agents = model.relevantAgents
+        _agent = State(initialValue: agents.contains(.claude) ? .claude : agents.first ?? .claude)
+    }
+
+    private var availableAgents: [Agent] {
+        model.relevantAgents.isEmpty ? Agent.allCases : model.relevantAgents
+    }
+
+    private var trimmedSummary: String { summary.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var nameIsValid: Bool { name.wholeMatch(of: /[a-z0-9]+(-[a-z0-9]+)*/) != nil && name.count <= 64 }
 
     var body: some View {
@@ -152,7 +212,7 @@ struct NewSkillSheet: View {
                     ForEach(SkillTemplate.all) { Text($0.title).tag($0.id) }
                 }
                 Picker("Agent", selection: $agent) {
-                    ForEach(model.relevantAgents.isEmpty ? Agent.allCases : model.relevantAgents) { agent in
+                    ForEach(availableAgents) { agent in
                         AgentLabel(agent: agent, inMenu: true).tag(agent)
                     }
                 }
@@ -162,17 +222,24 @@ struct NewSkillSheet: View {
                 }
             }
             .formStyle(.grouped)
+            .disabled(working)
             if !name.isEmpty && !nameIsValid {
                 Text("Use up to 64 lowercase letters, numbers, and single hyphens.").font(AtlasFont.caption)
             }
+            if trimmedSummary.count > 1024 {
+                Text("Keep the description to 1,024 characters or fewer.").font(AtlasFont.caption)
+            }
             if let error { Label(error, systemImage: "exclamationmark.triangle") }
             HStack {
+                if working { AtlasProgress("Creating") }
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(working)
                 Button("Create and Edit") { Task { await create() } }
                     .buttonStyle(AtlasButtonStyle(prominent: true))
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!nameIsValid || summary.trimmingCharacters(in: .whitespaces).isEmpty || working)
+                    .disabled(!nameIsValid || trimmedSummary.isEmpty || trimmedSummary.count > 1024 || !availableAgents.contains(agent) || working)
             }
             .buttonStyle(AtlasButtonStyle())
         }
@@ -180,23 +247,30 @@ struct NewSkillSheet: View {
         .padding(AtlasSpace.sheet)
         .frame(width: 480)
         .background(AtlasColor.canvas)
+        .interactiveDismissDisabled(working)
+        .onChange(of: availableAgents, initial: true) { _, agents in
+            if !agents.contains(agent), let first = agents.first { agent = first }
+        }
     }
 
     private func create() async {
-        guard let template = SkillTemplate.all.first(where: { $0.id == templateID }) else { return }
+        guard !working, let template = SkillTemplate.all.first(where: { $0.id == templateID }) else { return }
         working = true
         defer { working = false }
         do {
             let folder = try await model.library.create(
-                name: name, description: summary.trimmingCharacters(in: .whitespacesAndNewlines),
+                name: name, description: trimmedSummary,
                 template: template, agent: agent, project: inProject ? model.project : nil
             )
             await model.reload()
+            let path = folder.standardizedFileURL.path
+            model.installedSkillID = model.skills.first { skill in
+                skill.locations.contains { $0.folder.standardizedFileURL.path == path }
+            }?.id
+            // A file-watcher scan may still be publishing the new skill. We already know its file.
+            let file = folder.appending(path: "SKILL.md")
+            model.afterSheet = { [model, name] in model.edit(file: file, name: name) }
             dismiss()
-            if let location = model.skills.flatMap(\.locations).first(where: { $0.folder.standardizedFileURL.path == folder.standardizedFileURL.path }) {
-                model.installedSkillID = model.skills.first { $0.locations.contains { $0.id == location.id } }?.id
-                model.edit(location)
-            }
         } catch {
             self.error = error.localizedDescription
         }

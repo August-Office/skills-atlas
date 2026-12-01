@@ -26,7 +26,7 @@ struct ICloudSyncPopover: View {
             }
 
             if !model.iCloudEnabled {
-                Text("Keep the same personal skills on every Mac signed in to your Apple Account. You choose which skills sync.")
+                Text("Choose which personal skills to sync across Macs signed in to your Apple Account.")
                     .foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
             } else if let error = model.iCloudError {
@@ -117,7 +117,7 @@ struct ICloudSyncPopover: View {
                                action: "OK") { model.dismissICloudNotice(notice) }
             case .settledConflict:
                 AtlasActionRow(title: "Changed on two Macs at once",
-                               detail: "Atlas kept the newer copy of \(names). The other is in Earlier Versions.",
+                               detail: "Atlas kept the newest version of \(names). Find the other versions in Earlier Versions.",
                                action: "OK") { model.dismissICloudNotice(notice) }
             }
         }

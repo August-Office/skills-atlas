@@ -61,7 +61,7 @@ struct KeepOneCopyAllSheet: View {
                     .frame(maxHeight: 340)
                 }
                 .disabled(working)
-                Text("Each skill’s copies are identical, so nothing about the skill changes. Agents keep finding it where they look: their folder becomes a link to the kept copy, or their copy goes to the Trash when they already read the kept one. Undo puts everything back.")
+                Text("These copies have identical files. Atlas keeps one folder per skill and links each agent to it as needed. If an agent already reads that folder, its extra copy goes to the Trash. You can undo these changes.")
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -105,10 +105,10 @@ struct KeepOneCopyAllSheet: View {
         if let results {
             if undone { return "Every copy is back where it was." }
             let count = results.reduce(0) { $0 + $1.changedCount }
-            return "\(count) \(count == 1 ? "copy" : "copies") now point to one folder."
+            return "Updated \(count) \(count == 1 ? "copy" : "copies")."
         }
         let copies = plans.reduce(0) { $0 + $1.steps.count + 1 }
-        return "\(plans.count) \(plans.count == 1 ? "skill is" : "skills are") saved \(copies) times in all"
+        return "\(copies) copies of \(plans.count) \(plans.count == 1 ? "skill" : "skills")"
     }
 
     static func summary(_ plan: KeepOneCopyPlan) -> String {
@@ -133,7 +133,7 @@ struct KeepOneCopyAllSheet: View {
                 Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(AtlasColor.warning)
             }
             if failures.isEmpty, problems.isEmpty, !undone {
-                Label("Done. Each skill now lives in one folder.", systemImage: "checkmark.circle.fill")
+                Label("Each selected skill now has one shared copy.", systemImage: "checkmark.circle.fill")
             }
             if !undone, results.contains(where: { $0.changedCount > 0 }) {
                 RestartReminder(agents: affected, model: model)

@@ -53,6 +53,17 @@ fi
 app="$(swift build --product SkillsAtlas --show-bin-path)/SkillsAtlas"
 [[ -x "$app" ]] || { echo "No debug build at $app" >&2; exit 1; }
 
+# An unbundled Swift executable uses its filename as its preferences domain. Keep the fixture
+# executable beside the build products so SwiftPM still finds its resources and frameworks.
+fixture_app=$(mktemp "$(dirname "$app")/SkillsAtlasSnapshot-XXXXXXXX")
+fixture_domain=$(basename "$fixture_app")
+cleanup_fixture_app() {
+    defaults delete "$fixture_domain" >/dev/null 2>&1 || true
+    rm -f "$fixture_app"
+}
+trap cleanup_fixture_app EXIT
+cp -p "$app" "$fixture_app"
+
 mkdir -p .build
 differ=".build/snapshot-diff"
 if [[ ! -x "$differ" || scripts/snapshot-diff.swift -nt "$differ" ]]; then
@@ -83,13 +94,14 @@ render() {
     local mode="$1" appearance="$2" folder="$3"
     mkdir -p "$folder"
     fresh_fixture
-    # The debug binary keeps preferences under its executable name. A mode that flips a setting
-    # (the sidebar run opens Library Tools) would otherwise leak into the next run.
-    defaults delete SkillsAtlas >/dev/null 2>&1 || true
-    env ATLAS_SNAPSHOTS="$folder" ATLAS_SNAPSHOT_ONLY="$mode" ATLAS_SNAPSHOT_FIXTURE="$fixture" \
+    # Give each launch fresh preferences, including when the developer has used the debug app.
+    defaults delete "$fixture_domain" >/dev/null 2>&1 || true
+    local prefs="$fixture/preferences"
+    mkdir -p "$prefs/Library/Preferences"
+    env CFFIXED_USER_HOME="$prefs" ATLAS_SNAPSHOTS="$folder" ATLAS_SNAPSHOT_ONLY="$mode" ATLAS_SNAPSHOT_FIXTURE="$fixture" \
         ${appearance:+ATLAS_SNAPSHOT_APPEARANCE="$appearance"} \
         TZ=UTC LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 AppleLanguages='(en)' AppleLocale=en_US \
-        perl -e 'alarm shift; exec @ARGV' 120 "$app" >"$out/$mode-${appearance:-both}.log" 2>&1 \
+        perl -e 'alarm shift; exec @ARGV' 120 "$fixture_app" >"$out/$mode-${appearance:-both}.log" 2>&1 \
         || { echo "Rendering $mode ($appearance) failed. See $out/$mode-${appearance:-both}.log" >&2; return 1; }
 }
 
@@ -118,10 +130,8 @@ if grep -h "^snapshot:" "$out"/*.log 2>/dev/null; then
     echo "Some windows were covered or shrunk on screen during the run. Leave the Mac alone and run again." >&2
 fi
 
-# Frames that depend on something the fixture can't pin down. The Skills.sh search lands in a
-# network error whose scroll position varies, and Quick Find's empty list selects whichever row is
-# under the pointer.
-for ignored in home-search-results quickfind-light-empty-w1 quickfind-dark-empty-w1; do
+# Quick Find's empty list selects the row under the pointer.
+for ignored in quickfind-light-empty-w1 quickfind-dark-empty-w1; do
     rm -f "$raw/$ignored.png"
 done
 

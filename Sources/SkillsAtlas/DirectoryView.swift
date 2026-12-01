@@ -85,13 +85,9 @@ final class DirectorySearch {
         return false
     }
 
-    var hasResults: Bool {
-        if case .results = status { true } else { false }
-    }
-
     func show(_ skill: DirectorySkill) {
         query = skill.page?.absoluteString ?? skill.id
-        request = nil
+        request = Request(query: query)
         status = .results([skill])
     }
 
@@ -145,7 +141,10 @@ struct DirectoryView: View {
             results
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onChange(of: search.request?.id) { downloadFailure = nil }
+        .onChange(of: search.request?.id) {
+            downloadFailure = nil
+            downloading = nil
+        }
         .onChange(of: search.query) { _, query in
             if query.isEmpty {
                 search.reset()
@@ -171,7 +170,7 @@ struct DirectoryView: View {
             switch search.popular {
             case .loaded(let skills):
                 skillList(skills, title: "Popular on Skills.sh",
-                          subtitle: "Choose Review to download a skill and check every file before anything is installed.")
+                          subtitle: "Choose Review to download a skill and inspect its files before installing it.")
             case .idle:
                 // Home is the start page, so the popular list waits to be asked for: opening Atlas
                 // shouldn't contact Skills.sh. Once loaded it stays for the rest of the launch.
@@ -179,7 +178,7 @@ struct DirectoryView: View {
                     HStack(spacing: AtlasSpace.m) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Popular on Skills.sh").font(AtlasFont.section).accessibilityAddTraits(.isHeader)
-                            Text("The most-installed skills across common topics. Loads from Skills.sh when you ask.")
+                            Text("Load the most-installed skills by topic from Skills.sh.")
                                 .font(AtlasFont.caption)
                                 .foregroundStyle(AtlasColor.muted)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -193,23 +192,46 @@ struct DirectoryView: View {
             case .loading:
                 AtlasProgress("Loading popular skills…")
             case .failed:
-                Label("Choose Review to download a skill and check every file before anything is installed.",
-                      systemImage: "checkmark.shield")
-                    .font(AtlasFont.caption)
-                    .foregroundStyle(AtlasColor.muted)
+                retryNotice("Couldn’t load popular skills", detail: "Check your connection and try again.") {
+                    Task { await search.loadPopular() }
+                }
             }
         case .loading:
             AtlasProgress("Searching Skills.sh…")
         case .failed(let message):
-            Label(message, systemImage: "exclamationmark.triangle")
-                .foregroundStyle(AtlasColor.muted)
-                .fixedSize(horizontal: false, vertical: true)
+            if let request = search.request, request.query == search.query.trimmingCharacters(in: .whitespacesAndNewlines) {
+                retryNotice("Couldn’t search Skills.sh", detail: message) { search.submit() }
+            } else {
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .font(AtlasFont.body)
+                    .foregroundStyle(AtlasColor.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         case .results(let skills) where skills.isEmpty:
-            Label("No matches. Try a shorter search or a different term.", systemImage: "magnifyingglass")
+            let query = search.request?.query ?? search.query
+            Label("No matches for “\(query)”. Try a different name or topic.", systemImage: "magnifyingglass")
+                .font(AtlasFont.body)
                 .foregroundStyle(AtlasColor.muted)
         case .results(let skills):
             skillList(skills, title: skills.count == 1 ? "1 Skill on Skills.sh" : "\(skills.count) Skills on Skills.sh", subtitle: nil)
         }
+    }
+
+    private func retryNotice(_ title: String, detail: String, retry: @escaping () -> Void) -> some View {
+        HStack(spacing: AtlasSpace.m) {
+            Image(systemName: "exclamationmark.circle")
+                .foregroundStyle(AtlasColor.muted)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: AtlasSpace.xs) {
+                Text(title).font(AtlasFont.rowTitle)
+                Text(detail).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            Button("Try Again", action: retry).buttonStyle(AtlasButtonStyle()).fixedSize()
+        }
+        .padding(AtlasSpace.m)
+        .atlasCallout()
     }
 
     private func skillList(_ skills: [DirectorySkill], title: String, subtitle: String?) -> some View {
@@ -327,10 +349,10 @@ struct DirectoryView: View {
         defer { if downloading?.id == skill.id { downloading = nil } }
         do {
             let package = try await SkillsDirectory.download(skill)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, downloading?.id == skill.id else { return }
             review = ImportRequest(package: package)
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, downloading?.id == skill.id else { return }
             downloadFailure = DownloadFailure(skill: skill, message: error.localizedDescription)
         }
     }

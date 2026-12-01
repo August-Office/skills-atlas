@@ -290,7 +290,7 @@ extension Library {
             throw AtlasError("Another copy of \(name) already syncs, at \(abbreviate(existing.path)). Stop syncing it first, or make the copies match.")
         }
         if (history.iCloudFirstFormat ?? [:]).values.contains(where: { $0.path == path && $0.removedLocally != true }) {
-            throw AtlasError("This folder already syncs in the previous iCloud format. It moves to the current one on the next sync.")
+            throw AtlasError("This folder uses the older iCloud format. Atlas will update it on the next sync.")
         }
         if let other = history.activeICloudReceipt(at: folder), other.key != key {
             throw AtlasError("This folder already syncs as \(other.key).")
@@ -486,11 +486,13 @@ extension Library {
         iCloudSkillSignatures = iCloudSkillSignatures.filter { names.contains($0.key) }
         let removals = applyRemovalMarkers(store: store, files: storeFiles, active: Set(names), history: &history)
         issues += removals.issues
+        downloading += removals.downloading
 
         // A skill gone from iCloud was stopped on another Mac: stop it here too, keeping the folder.
         let active = Set(names.map(CloudSkillFile.receiptKey(for:)))
         let departed = (history.iCloud ?? [:]).filter {
-            CloudSkillFile.name(ofReceiptKey: $0.key) != nil && !active.contains($0.key) && $0.value.removedLocally != true
+            CloudSkillFile.name(ofReceiptKey: $0.key) != nil && !active.contains($0.key)
+                && !removals.pending.contains($0.key) && $0.value.removedLocally != true
         }.keys
         for key in departed { history.iCloud?.removeValue(forKey: key) }
         history.updateICloudStopped { stopped in
@@ -509,7 +511,11 @@ extension Library {
         )
         // Only a clean pass is remembered: downloads, uploads and problems may finish without any
         // file here changing. A repeat of it reports nothing new: no change, nothing moved.
-        if issues.isEmpty, downloading == 0, uploading == 0, let signature = iCloudSignature(folder: folder, history: history) {
+        // On first sync a conflicting local folder has no receipt, so the signature cannot
+        // detect edits to it. Retry that comparison while continuing to skip other clean skills.
+        let conflictsHaveReceipts = conflicts.allSatisfy { history.iCloud?[$0.id] != nil }
+        if conflictsHaveReceipts, issues.isEmpty, downloading == 0, uploading == 0,
+           let signature = iCloudSignature(folder: folder, history: history) {
             lastICloudSync = (signature, ICloudSyncReport(
                 count: report.count, downloading: 0, issues: [], libraryChanged: false,
                 removedCopies: report.removedCopies, conflicts: report.conflicts, states: report.states, stopped: report.stopped
@@ -543,7 +549,7 @@ extension Library {
                 ?? placement(for: name, info: remote.info, roots: roots)
         }
         guard target.standardizedFileURL.path == target.resolvingSymlinksInPath().path else {
-            throw AtlasError("The local skill path points to a link. \(target.path)")
+            throw AtlasError("The skill path contains a symbolic link (\(target.path)).")
         }
         guard !syncedElsewhere.contains(target.path) else {
             throw AtlasError("\(abbreviate(target.path)) already syncs as another skill.")
@@ -615,14 +621,20 @@ extension Library {
     /// The normal comparison then runs against the version kept.
     private func settleFileConflict(_ name: String, store: CloudSkillStore) throws {
         let filename = CloudSkillFile.filename(for: name)
-        let versions = try store.conflictingVersions(filename: filename)
-        guard let kept = Self.newestVersion(versions.map { ($0.skill.digest, $0.modified) }),
-              let chosen = versions.first(where: { $0.skill.digest == kept }) else { return }
-        var saved: Set<String> = [kept]
-        for version in versions where saved.insert(version.skill.digest).inserted {
-            try backUpICloudVersion(version.skill, name: name)
+        try store.resolveVersions(filename: filename) { versions in
+            guard let kept = Self.newestVersion(versions.map { ($0.skill.digest, $0.modified) }),
+                  let chosen = versions.first(where: { $0.skill.digest == kept }) else {
+                throw AtlasError("The conflicting iCloud versions are unavailable. Try syncing again.")
+            }
+            var saved: Set<String> = [kept]
+            for version in versions {
+                _ = try version.skill.manifest(named: name)
+                if saved.insert(version.skill.digest).inserted {
+                    try backUpICloudVersion(version.skill, name: name)
+                }
+            }
+            return chosen
         }
-        try store.keep(chosen, filename: filename)
     }
 
     /// The digest of the newest version, by modification date, then by digest so every Mac picks
@@ -659,7 +671,9 @@ extension Library {
     /// too while this Mac's copy still has the files that were removed; a copy changed here is kept
     /// and stops syncing. Either way the name stays out of automatic sharing. Old markers are deleted.
     private func applyRemovalMarkers(store: CloudSkillStore, files: Set<String>, active: Set<String>, history: inout History)
-        -> (trashed: [String], items: [URL], issues: [String]) {
+        -> (trashed: [String], items: [URL], issues: [String], pending: Set<String>, downloading: Int) {
+        var pending = Set<String>()
+        var downloading = 0
         var trashed: [String] = []
         var items: [URL] = []
         func trash(_ path: String) throws {
@@ -669,34 +683,39 @@ extension Library {
         }
         var issues: [String] = []
         for name in files.compactMap(CloudRemoval.name(of:)) {
-            // Still downloading, or unreadable: look again next pass.
-            guard let marker = store.readRemoval(for: name) else { continue }
-            if AtlasClock.now.timeIntervalSince(marker.removedAt) > CloudRemoval.lifetime {
-                try? store.removeRemoval(for: name)
-            }
-            // Shared again since: the marker no longer applies.
-            guard !active.contains(name) else { continue }
             let key = CloudSkillFile.receiptKey(for: name)
-            history.updateICloudStopped { $0.insert(key) }
-            guard let receipt = history.iCloud?.removeValue(forKey: key), receipt.removedLocally != true else { continue }
-            let folder = URL(fileURLWithPath: receipt.path, isDirectory: true)
-            guard isFolder(folder), !isSymbolicLink(folder) else { continue }
-            let by = marker.removedBy.map { " on \($0)" } ?? ""
-            guard (try? CloudSkill(folder: folder).digest) == marker.digest else {
-                issues.append("\(name): removed from iCloud\(by). This Mac’s copy has changes, so Atlas kept it and stopped syncing it.")
-                continue
-            }
             do {
-                // Agents linked to the folder would be left with broken links, so those go too.
-                for link in agentLinks(to: folder, name: name) { try trash(link.place.path) }
-                try trash(folder.path)
-                history.locations.removeValue(forKey: folder.appending(path: "SKILL.md").path)
-                trashed.append(name)
+                guard let marker = try store.readRemoval(for: name) else {
+                    pending.insert(key)
+                    downloading += 1
+                    continue
+                }
+                if AtlasClock.now.timeIntervalSince(marker.removedAt) > CloudRemoval.lifetime {
+                    try store.removeRemoval(for: name)
+                    continue
+                }
+                guard !active.contains(name) else { continue }
+                history.updateICloudStopped { $0.insert(key) }
+                guard let receipt = history.iCloud?[key] else { continue }
+                let folder = URL(fileURLWithPath: receipt.path, isDirectory: true)
+                if receipt.removedLocally != true, isFolder(folder), !isSymbolicLink(folder) {
+                    if try CloudSkill(folder: folder).digest == marker.digest {
+                        for link in agentLinks(to: folder, name: name) { try trash(link.place.path) }
+                        try trash(folder.path)
+                        history.locations.removeValue(forKey: folder.appending(path: "SKILL.md").path)
+                        trashed.append(name)
+                    } else {
+                        let by = marker.removedBy.map { " on \($0)" } ?? ""
+                        issues.append("\(name): removed from iCloud\(by). This Mac’s copy has changes, so Atlas kept it and stopped syncing it.")
+                    }
+                }
+                history.iCloud?.removeValue(forKey: key)
             } catch {
-                issues.append("\(name): removed from iCloud\(by), but Atlas couldn’t move this Mac’s copy to the Trash. \(error.localizedDescription)")
+                pending.insert(key)
+                issues.append("\(name): Atlas couldn’t finish the iCloud removal. \(error.localizedDescription)")
             }
         }
-        return (trashed.sorted(), items, issues)
+        return (trashed.sorted(), items, issues, pending, downloading)
     }
 
     // MARK: Moving from the first format
@@ -738,6 +757,7 @@ extension Library {
                         result.downloading += 1
                         continue
                     }
+                    _ = try existing.manifest(named: name)
                     kept = existing
                 } else {
                     let chosen = firstFormatChoice(versions, root: root, history: history)
@@ -758,9 +778,9 @@ extension Library {
                 for version in versions where saved.insert(version.skill.digest).inserted {
                     try backUpICloudVersion(version.skill, name: name)
                 }
-                for key in keys {
-                    try root.remove(key)
-                    pending.remove(key.filename)
+                for version in versions {
+                    try root.remove(version.key, ifMatching: version.skill.digest)
+                    pending.remove(version.key.filename)
                 }
                 result.migrated += 1
             } catch {
@@ -885,7 +905,7 @@ extension Library {
         if exists(target) {
             // Something is already back at the old path. Sync it normally rather than replace it.
             guard try CloudSkill(folder: target).digest == remote.digest else {
-                throw AtlasError("A different folder is now at \(abbreviate(target.path)). Move it away, then restore again.")
+                throw AtlasError("A different folder now occupies \(abbreviate(target.path)). Move that folder, then try Restore again.")
             }
             history.recordICloud(copy.id, path: target.path, digest: remote.digest)
         } else {
@@ -910,7 +930,7 @@ extension Library {
     /// can't, so nothing is replaced without a way back.
     private func backUpBeforeICloud(_ folder: URL, name: String) throws {
         guard (try? PackageScanner.inventory(of: folder))?.hasUnrestorableContents == false else {
-            throw AtlasError("Atlas couldn’t back up this Mac’s copy, so it left it as it is. Its files can’t be restored from a backup.")
+            throw AtlasError("Atlas couldn’t verify that this copy can be restored from a backup. Sync stopped before replacing it.")
         }
         try backUp(folder: folder, name: name, reason: .iCloud)
     }
@@ -1068,7 +1088,8 @@ extension Library {
         var lines: [String] = []
         func walk(_ root: String) -> Bool { Self.describeTree(root, into: &lines) }
         guard walk(folder.standardizedFileURL.path) else { return nil }
-        for (key, receipt) in (history.iCloud ?? [:]).merging(history.iCloudFirstFormat ?? [:]) { $1 }.sorted(by: { $0.key < $1.key }) {
+        let receipts = (history.iCloud ?? [:]).merging(history.iCloudFirstFormat ?? [:]) { $1 }
+        for (key, receipt) in receipts.sorted(by: { $0.key < $1.key }) {
             lines.append("receipt|\(key)|\(receipt.path)|\(receipt.digest)|\(receipt.removedLocally == true)")
             if receipt.removedLocally != true, !walk(receipt.path) { return nil }
         }
@@ -1081,6 +1102,15 @@ extension Library {
     private func apply(_ package: CloudSkill, to target: URL, replacing digest: String?, history: inout History) throws {
         let manager = FileManager.default
         let parent = target.deletingLastPathComponent()
+        // A removed skill and its parent may both be missing. Resolve an existing ancestor
+        // before recreating the path, since Foundation leaves missing paths unresolved.
+        var ancestor = parent
+        while ancestor.path != "/", !exists(ancestor) {
+            ancestor = ancestor.deletingLastPathComponent()
+        }
+        guard !isSymbolicLink(ancestor), ancestor.resolvingSymlinksInPath().path == ancestor.standardizedFileURL.path else {
+            throw AtlasError("The skill path contains a symbolic link (\(target.path)).")
+        }
         try manager.createDirectory(at: parent, withIntermediateDirectories: true)
         let staging = parent.appending(path: ".atlas-sync-\(UUID().uuidString)", directoryHint: .isDirectory)
         var cleanUp = true

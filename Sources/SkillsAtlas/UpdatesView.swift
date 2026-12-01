@@ -20,7 +20,14 @@ final class UpdatesStore {
     static let shared = UpdatesStore()
 
     private(set) var candidates: [UpdateCandidate] = []
-    private(set) var loadedCandidates = false
+    private var candidateVersion: Int?
+    private var candidateProject: URL?
+    var loadedCandidates: Bool { candidateVersion != nil }
+
+    func matchesLibrary(_ model: LibraryModel) -> Bool {
+        candidateVersion == model.skillsVersion && candidateProject == model.project
+    }
+
     private(set) var statuses: [String: UpdateStatus] = [:]
     /// Fingerprints installed by Atlas since the last check, keyed by copy ID.
     private var updated: [String: String] = [:]
@@ -55,7 +62,8 @@ final class UpdatesStore {
         let candidates = await model.library.updateCandidates(in: model.skills, project: project)
         guard !Task.isCancelled, version == model.skillsVersion, project == model.project else { return }
         self.candidates = candidates
-        loadedCandidates = true
+        candidateVersion = version
+        candidateProject = project
         refreshTokenState()
         publishOutdated(to: model)
     }
@@ -206,7 +214,7 @@ struct UpdatesView: View {
             Spacer()
             Toggle("Check Daily", isOn: $store.checksDaily)
                 .toggleStyle(.checkbox)
-                .help("While Atlas is open, check GitHub once a day. Atlas never installs an update without your review.")
+                .help("Check GitHub once a day while Atlas is open. You choose which updates to install.")
             Button("GitHub Token…") { showingToken = true }
                 .help(store.hasToken ? "A GitHub token is saved in your Keychain" : "Add an optional token to raise GitHub’s request limit")
             Button { Task { await store.check(); store.publishOutdated(to: model) } } label: {
@@ -214,7 +222,7 @@ struct UpdatesView: View {
             }
             .buttonStyle(AtlasButtonStyle(prominent: true))
             .disabled(store.checking || store.candidates.isEmpty)
-            .help("Ask GitHub for the latest version of each skill. One request per repository.")
+            .help("Check GitHub for newer versions of these skills.")
         }
         .buttonStyle(AtlasButtonStyle())
     }
@@ -488,7 +496,7 @@ private struct UpdateReviewSheet: View {
             }
             AtlasDivider()
             HStack {
-                Text("Atlas backs up the current copy first. Restore it from the Versions tab.")
+                Text("You can restore the previous copy from Versions after updating.")
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
                 Spacer()
@@ -790,12 +798,12 @@ struct GitHubTokenSheet: View {
                     .help("A fine-grained token with no permissions is enough to read public repositories.")
             }
             if store.hasToken {
-                Label("A token is saved in your Keychain.", systemImage: "key")
+                Label("Your Keychain contains a GitHub token for Atlas.", systemImage: "key")
             }
             SecureField(store.hasToken ? "Replace Token" : "Token", text: $token)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit(save)
-            Text("Atlas keeps the token in your Keychain and sends it only to api.github.com.")
+            Text("Atlas stores your token in Keychain and sends it only to api.github.com.")
                 .font(AtlasFont.caption)
                 .foregroundStyle(AtlasColor.muted)
             if let error {

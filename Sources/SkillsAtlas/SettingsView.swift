@@ -127,12 +127,12 @@ private struct GeneralSettings: View {
         Form {
             Section("Startup") {
                 LaunchAtLogin.Toggle {
-                    SettingLabel("Open at Login", "Atlas starts quietly when you log in.")
+                    SettingLabel("Open at Login", "Open Atlas automatically when you log in.")
                 }
                 Toggle(isOn: $showsMenuBarExtra) {
-                    SettingLabel("Show in Menu Bar", "Health and updates at a glance, even with the window closed.")
+                    SettingLabel("Show in Menu Bar", "Check library health and updates with the window closed.")
                 }
-                .help("iCloud sync and the daily update check run only while Atlas is open, so the menu bar item keeps them going.")
+                .help("Keeping Atlas in the menu bar lets iCloud sync and daily update checks continue after you close the window.")
             }
 
             Section("Opening Skills") {
@@ -154,13 +154,13 @@ private struct GeneralSettings: View {
                 } label: {
                     SettingLabel("Quick Find", "Search your library from any app.")
                 }
-                .help("Return shows the chosen skill in Atlas.")
+                .help("Press Return to open the selected skill in Atlas.")
             }
 
             Section("Installing") {
                 Toggle(isOn: $installOneCopy) {
                     SettingLabel("One Copy for All Agents",
-                                 "Other agents’ folders link to it, so one update reaches every agent.")
+                                 "Link the selected agents’ folders to one shared copy.")
                 }
                 .help("""
                     The copy goes in ~/.agents/skills when you choose an agent that reads it, otherwise in the \
@@ -279,7 +279,7 @@ private struct PrivacySettings: View {
                 Label {
                     Text("""
                         Your library stays on this Mac unless you sync personal skills through iCloud. Atlas \
-                        reads agent history only when you ask for a scan. No account, no analytics.
+                        reads agent history only when you request a scan. You can use Atlas without an account. It doesn’t collect analytics.
                         """)
                     .fixedSize(horizontal: false, vertical: true)
                 } icon: {
@@ -321,7 +321,7 @@ private struct PrivacySettings: View {
                     SettingLabel("Show Author Profiles From GitHub",
                                  "Avatar, name and bio of a skill’s author.")
                 }
-                .help("Each author is fetched at most once a day and cached, so lists show avatars without going online.")
+                .help("Atlas saves profiles on this Mac and checks GitHub at most once a day per author. Lists can show saved avatars offline.")
             }
         }
         .formStyle(.grouped)
@@ -368,7 +368,7 @@ private struct AgentSettingsView: View {
             } header: {
                 Text("Agents on This Mac")
             } footer: {
-                Text("Configured agents have a skills folder. Installed agents don’t have one yet. Supported agents aren’t on this Mac.")
+                Text("Configured agents have a skills folder. Installed agents don’t have one yet. Atlas hasn’t detected agents marked Supported.")
                     .foregroundStyle(AtlasColor.muted)
                     .settingFooter()
                     .help("Atlas looks for each agent’s app, settings folder or command. Which skills an agent loads also depends on its own settings and whether it trusts the project.")
@@ -376,7 +376,7 @@ private struct AgentSettingsView: View {
 
             Section {
                 if settings.customDirectories.isEmpty && settings.customAgents.isEmpty {
-                    Text("Keep skills somewhere else, like a Dropbox folder or a Git checkout? Add the folder and choose which agent reads it.")
+                    Text("Add a folder where you keep skills, such as a Dropbox folder or a Git checkout. Then choose the agent that reads it.")
                         .foregroundStyle(AtlasColor.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }

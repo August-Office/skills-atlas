@@ -50,7 +50,7 @@ Requires macOS 14 Sonoma or later, on Apple silicon or Intel.
   open ".build/Skills Atlas.app"
   ```
 
-  Xcode or the Command Line Tools with Swift 6 are enough. Details in [docs/INSTALL.md](docs/INSTALL.md).
+  Build with Xcode 26 or Command Line Tools with Swift 6.2 and the macOS 26 SDK. Details in [docs/INSTALL.md](docs/INSTALL.md).
 
 Atlas can update itself through [Sparkle](https://sparkle-project.org). It asks before it checks for
 updates automatically, and **Skills Atlas → Check for Updates…** checks on demand.

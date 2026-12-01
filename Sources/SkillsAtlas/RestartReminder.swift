@@ -23,7 +23,7 @@ struct RestartReminder: View {
                             .fixedSize(horizontal: false, vertical: true)
                         let commands = running.filter { $0.app == nil }
                         if !commands.isEmpty {
-                            Text("In \(ListFormatter.localizedString(byJoining: commands.map(\.name))), start a new session. A session that’s open keeps the skills it started with.")
+                            Text("In \(ListFormatter.localizedString(byJoining: commands.map(\.name))), start a new session. Existing sessions keep their original skills.")
                                 .font(AtlasFont.caption)
                                 .foregroundStyle(AtlasColor.muted)
                                 .fixedSize(horizontal: false, vertical: true)

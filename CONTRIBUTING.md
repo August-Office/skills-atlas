@@ -8,7 +8,7 @@ By contributing you agree your work is released under the [MIT License](LICENSE)
 
 ## Build and run
 
-You need macOS 14 or later and Swift 6 (Xcode 16+, or the Command Line Tools alone).
+Build with Xcode 26 or Command Line Tools that include Swift 6.2 and the macOS 26 SDK. The app runs on macOS 14 or later.
 
 ```sh
 ./scripts/build-app.sh            # universal release build in ".build/Skills Atlas.app"

@@ -16,9 +16,9 @@ public struct SecurityCheck: Identifiable, Hashable, Sendable {
         SecurityCheck(id: .scripts, title: "Script patterns",
                       summary: "Download-and-run, decode-and-run, destructive deletes, persistence, credential access, drop services, sudo, Gatekeeper changes and encoded blobs."),
         SecurityCheck(id: .promptInjection, title: "Prompt injection",
-                      summary: "Instructions to ignore rules, hide things from you, act without asking, disable safeguards or send secrets; hidden comments; invisible and direction-changing characters."),
+                      summary: "Requests to ignore rules, conceal actions, skip approval, disable safeguards or send secrets. Also checks for hidden comments and characters that hide or reorder text."),
         SecurityCheck(id: .permissions, title: "Requested permissions",
-                      summary: "allowed-tools that pre-approve shell, file editing or network access; model overrides; hooks."),
+                      summary: "Shell, file editing and network access granted by allowed-tools, plus model overrides and hooks."),
         SecurityCheck(id: .size, title: "Size",
                       summary: "Package size and file count, and files too large to read."),
     ]
@@ -53,7 +53,7 @@ public struct SecurityReview: Sendable {
     }
 
     /// What static checks can't do. Show this next to every review.
-    public static let limitations = "These checks look for known patterns in the files’ text. They can’t prove a skill is safe: code can be written to avoid them, and a script can download something different later. Read scripts before you let an agent run them."
+    public static let limitations = "Atlas looks for known patterns and can’t prove a skill is safe. A script can download different code each time it runs. Read scripts before letting an agent run them."
 }
 
 /// Everything Atlas works out about one package. Content-addressed, so it's cached by fingerprint.
@@ -74,7 +74,7 @@ struct PackageAnalysis: Sendable {
         let root = folder.resolvingSymlinksInPath().standardizedFileURL
         let contents = PackageContents.read(root: root, inventory: inventory)
         let manifestData: Data? = inventory.entries.first { $0.path == "SKILL.md" && $0.kind == .file }.flatMap { entry in
-            entry.size <= 2_000_000 ? try? Data(contentsOf: root.appending(path: "SKILL.md")) : nil
+            entry.size <= PackageFileReader.manifestLimit ? try? PackageFileReader.manifestData(in: root) : nil
         }
         // Agents read the folder name they see, which for a link is the link's own name.
         let folderName = checkFolderName ? folder.standardizedFileURL.lastPathComponent : nil

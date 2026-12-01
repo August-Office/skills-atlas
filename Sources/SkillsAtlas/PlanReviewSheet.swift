@@ -109,7 +109,7 @@ struct PlanReviewSheet: View {
                 Text(agents.count == 1 ? (agents.first?.name ?? "Agent") : "\(agents.count) Agents")
             }
             .fixedSize()
-            .help("Agents to install for. Atlas uses the fewest folders that cover them.")
+            .help("Choose which agents can use these skills. Atlas uses shared folders where possible.")
             Picker("Install In", selection: $projectID) {
                 Text("Personal Folders").tag(UUID?.none)
                 if !model.availableProjects.isEmpty {
@@ -141,7 +141,7 @@ struct PlanReviewSheet: View {
         let present = plan.items.filter { $0.action == .alreadyPresent }
         return VStack(alignment: .leading, spacing: 14) {
             if !plan.conflicts.isEmpty {
-                PlanGroup(title: "Conflicts", detail: "A different copy is already there. Atlas backs it up before replacing it.",
+                PlanGroup(title: "Conflicts", detail: "Select Replace for each copy you want to change. Atlas backs it up first.",
                           items: plan.conflicts) { row($0) }
             }
             if !plan.installs.isEmpty {
@@ -190,7 +190,7 @@ struct PlanReviewSheet: View {
                     ))
                     .toggleStyle(.checkbox)
                     .disabled(working)
-                    Label(modified ? "Existing Copy Has Edits" : "Existing Copy Unedited",
+                    Label(modified ? "May Have Local Edits" : "Matches Installed Copy",
                           systemImage: modified ? "pencil" : "checkmark.seal")
                         .font(AtlasFont.caption)
                         .foregroundStyle(AtlasColor.muted)

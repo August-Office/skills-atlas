@@ -40,7 +40,7 @@ struct ICloudSkillsSheet: View {
             Toggle(isOn: $syncNewSkills) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Sync new skills automatically").font(AtlasFont.label)
-                    Text("Skills added to this Mac later sync without being checked here. Skills you leave unchecked stay out.")
+                    Text("When this is on, Atlas syncs new skills you add directly to a personal skills folder. Atlas skips skills you leave unchecked here.")
                         .font(AtlasFont.caption)
                         .foregroundStyle(AtlasColor.muted)
                         .fixedSize(horizontal: false, vertical: true)

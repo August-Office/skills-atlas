@@ -37,8 +37,8 @@ skips Atlas unless you pass `--greedy`.
 
 ## Build from source
 
-You need macOS 14 or later and Swift 6: either Xcode 16 or later, or just the Command Line Tools
-(`xcode-select --install`).
+Build with Xcode 26 or Command Line Tools that include Swift 6.2 and the macOS 26 SDK.
+Check the installed versions with `swift --version` and `xcrun --show-sdk-version`.
 
 ```sh
 git clone https://github.com/August-Office/skills-atlas.git
@@ -47,7 +47,7 @@ cd skills-atlas
 open ".build/Skills Atlas.app"
 ```
 
-The first build downloads [Yams](https://github.com/jpsim/Yams) and [Sparkle](https://github.com/sparkle-project/Sparkle).
+The first build downloads the Swift packages listed in `Package.resolved`.
 
 `build-app.sh` builds arm64 and x86_64 separately and joins them with `lipo`. If your toolchain can't
 cross-compile, it warns and builds for your Mac's architecture only. Useful variables:

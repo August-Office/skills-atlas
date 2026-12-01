@@ -139,7 +139,7 @@ extension LibraryView {
                 title: status.project.name,
                 icon: available ? "folder" : "exclamationmark.triangle",
                 agent: nil,
-                count: selected && model.hasLoaded ? cache.count(for: value, model: model) : nil,
+                count: selected && model.hasLoadedProject ? cache.count(for: value, model: model) : nil,
                 selected: selected
             )
             .opacity(available ? 1 : 0.6)

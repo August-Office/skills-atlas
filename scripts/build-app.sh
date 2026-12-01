@@ -82,6 +82,12 @@ else
     mv "${tools[0]}" "$tool"
 fi
 
+if [[ "${REQUIRE_UNIVERSAL:-0}" == 1 ]]; then
+    for output in "$executable" "$tool"; do
+        lipo "$output" -verify_arch arm64 x86_64 || fail "$(basename "$output") must contain both arm64 and x86_64"
+    done
+fi
+
 # Sparkle ships one universal framework. ditto keeps its symlinks and signatures intact.
 [[ -d "$bin/Sparkle.framework" ]] || fail "Sparkle.framework not found in $bin. Run 'swift package resolve'."
 ditto "$bin/Sparkle.framework" "$contents/Frameworks/Sparkle.framework"
@@ -204,12 +210,13 @@ elif developer_id_signing; then
     warn "no notary credentials, so this Developer ID build isn't notarised"
 fi
 
+# Validate the staged bundle before replacing a working local build.
+"$tool" --version >/dev/null || fail "the bundled atlas tool doesn't run"
 app="$PWD/.build/$app_name.app"
 if [[ -e "$app" ]]; then mv "$app" "$work/previous.app"; fi
 if ! mv "$staged" "$app"; then
     if [[ -e "$work/previous.app" ]]; then mv "$work/previous.app" "$app"; fi
     exit 1
 fi
-"$app/Contents/MacOS/atlas" --version >/dev/null || fail "the bundled atlas tool doesn't run"
 note "Built $app_name $version ($build) for $(lipo -archs "$app/Contents/MacOS/SkillsAtlas")"
 printf '%s\n' "$app"

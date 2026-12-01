@@ -185,8 +185,8 @@ public struct WellKnownSource: SkillSource {
     /// Resolves a URL from the index (absolute, path-absolute or relative) against the index URL.
     static func resolve(_ text: String?, against index: URL) throws -> URL {
         guard let text, let url = URL(string: text, relativeTo: index)?.absoluteURL,
-              url.scheme?.lowercased() == "https", url.host() != nil
-        else { throw AtlasError("has a URL that isn’t HTTPS") }
+              RedirectPolicy.anyHTTPS.permits(from: index, to: url)
+        else { throw AtlasError("needs an HTTPS URL without embedded credentials") }
         return url
     }
 

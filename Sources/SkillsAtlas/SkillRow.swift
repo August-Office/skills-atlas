@@ -190,19 +190,24 @@ struct PackageIcon: View {
 struct SkillRowMenu: View {
     let skill: Skill
     let model: LibraryModel
+    let filter: LibraryFilter
+    let remove: () -> Void
 
     var body: some View {
+        let copies = skill.locations.filter(filter.includesLocation)
         Button(model.favourites.contains(skill.id) ? "Remove from Favourites" : "Add to Favourites") {
             model.toggleFavourite(skill.id)
         }
-        Button("Edit Instructions…") { model.edit(skill.locations[0]) }
-        Divider()
-        Button("Install Copy…") { model.reviewImport(folder: skill.locations[0].folder) }
+        if let copy = copies.first {
+            Button("Edit Instructions…") { model.edit(copy) }
+            Divider()
+            Button("Install Copy…") { model.reviewImport(folder: copy.folder) }
+        }
         Button("Copy to Project…") { model.portabilitySheet = .copyToProject(skill) }
         Button("Add to Collection…") { model.portabilitySheet = .addToCollection(skill) }
         Button("Export Skill…") { model.portabilitySheet = .exportSkill(skill) }
         Button("Reveal in Finder") {
-            NSWorkspace.shared.activateFileViewerSelecting(skill.locations.map(\.file))
+            NSWorkspace.shared.activateFileViewerSelecting(copies.map(\.file))
         }
         Button("Copy Name") {
             NSPasteboard.general.clearContents()
@@ -211,22 +216,22 @@ struct SkillRowMenu: View {
         Divider()
         // Always listed, so it's clear a skill can be deleted; disabled, with the reason, when Atlas
         // can't remove any of its copies. The review sheet lists the copies before anything moves.
-        let removable = skill.locations.contains(where: \.canRemove)
+        let removable = filter != .cache && copies.contains(where: \.canRemove)
         Button(role: .destructive) {
-            model.reviewRemoval(of: skill)
+            remove()
         } label: {
             Label("Move to Trash…", systemImage: "trash")
         }
         .keyboardShortcut(.delete, modifiers: .command)
         .disabled(!removable)
         if !removable {
-            Text(Self.unremovableReason(skill))
+            Text(Self.unremovableReason(copies))
         }
     }
 
     /// Why none of a skill's copies can go to the Trash, in one line for the menu.
-    static func unremovableReason(_ skill: Skill) -> String {
-        let scopes = Set(skill.locations.map(\.scope))
+    static func unremovableReason(_ copies: [SkillLocation]) -> String {
+        let scopes = Set(copies.map(\.scope))
         if scopes.isSubset(of: [.builtIn]) { return "Built into the agent" }
         if scopes.isSubset(of: [.plugin, .cache]) { return "Part of a plugin; remove the plugin instead" }
         if scopes.isSubset(of: [.account]) { return "Synced from your account" }

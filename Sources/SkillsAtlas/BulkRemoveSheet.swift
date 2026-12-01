@@ -70,9 +70,7 @@ struct BulkRemoveSheet: View {
     /// Skills the agent still reads after this removal, through shared folders left in place.
     private var keptSkillCount: Int {
         guard !includeShared else { return 0 }
-        let removedSkills = Set(exclusive.map(\.skill.id))
-        let sharedSkills = Set(shared.map(\.skill.id))
-        return sharedSkills.subtracting(removedSkills).count
+        return Set(shared.map(\.skill.id)).count
     }
 
     var body: some View {
@@ -168,6 +166,9 @@ struct BulkRemoveSheet: View {
 
     private var explanation: String {
         if let agent = request.agent {
+            if includeShared {
+                return "Atlas moves the selected copies to the Trash, including folders that other agents read."
+            }
             return "Atlas moves the copies that only \(agent.name) reads to the Trash. Other agents keep theirs."
         }
         if request.projectOnly { return "Atlas moves this project’s copies to the Trash. Personal copies stay." }
@@ -175,8 +176,8 @@ struct BulkRemoveSheet: View {
     }
 
     private var emptyMessage: String {
-        if let agent = request.agent {
-            return "\(agent.name) reads these skills only from folders other agents share. Turn on the option below to remove them anyway."
+        if let agent = request.agent, !shared.isEmpty {
+            return "\(agent.name) reads these skills from shared folders. Select the shared copies below to remove them for every agent that uses them."
         }
         return "None of these copies can be moved to the Trash from Atlas."
     }
@@ -185,7 +186,7 @@ struct BulkRemoveSheet: View {
         let names = otherAgents.map(\.name)
         let readers = names.count <= 3 ? names.formatted(.list(type: .and))
             : "\(names.prefix(2).joined(separator: ", ")) and \(names.count - 2) more"
-        var text = "\(readers) also \(names.count == 1 ? "reads" : "read") these folders, so removing them removes the skills for those agents too."
+        var text = "\(readers) also \(names.count == 1 ? "uses" : "use") these folders. Removing the shared copies takes them away from those agents too."
         if keptSkillCount > 0, let agent = request.agent {
             text += " If you leave this off, \(agent.name) keeps \(keptSkillCount) \(keptSkillCount == 1 ? "skill" : "skills")."
         }

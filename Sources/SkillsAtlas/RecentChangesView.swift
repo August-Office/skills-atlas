@@ -11,7 +11,7 @@ struct RecentChangesView: View {
             VStack(alignment: .leading, spacing: AtlasSpace.xl) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("History").atlasTitle().accessibilityAddTraits(.isHeader)
-                    Text("What Atlas changed on this Mac. Undo puts folders back when nothing else changed them.")
+                    Text("Undo restores a folder if it hasn’t changed since Atlas last modified it.")
                         .font(AtlasFont.body).foregroundStyle(AtlasColor.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }

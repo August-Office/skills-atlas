@@ -39,11 +39,11 @@ struct KeepOneCopySheet: View {
             } else {
                 if groups.count > 1 { versionPicker }
                 if let plan { preview(plan) } else {
-                    Text("Every copy of this version is a link, a project copy or managed by its source, so Atlas has no folder of it to keep. Choose another version.")
+                    Text("Choose a version with a personal folder Atlas can keep. This version has only links, project copies or copies managed by their source.")
                         .foregroundStyle(AtlasColor.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Text("Agents keep finding the skill where they look for it: Atlas links their folder to the kept copy, or removes their copy when they already read the kept one. Removed folders go to the Trash, and Undo puts everything back.")
+                Text("Atlas links agents to the copy you keep. If an agent already reads that copy, its extra folder goes to the Trash. You can undo these changes.")
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -171,15 +171,15 @@ struct KeepOneCopySheet: View {
         case .relink:
             return "This link will point to the kept copy."
         case .remove:
-            return "Moved to the Trash. \(names(step.location.agents)) already read the kept copy."
+            return "This folder goes to the Trash. The kept copy is already available to \(names(step.location.agents))."
         case .replaceWithKept:
-            return "This version goes to the Trash and the kept one takes its place, so \(names(step.location.agents)) read it here."
+            return "This version goes to the Trash. The kept version takes its place for \(names(step.location.agents))."
         }
     }
 
     private func keepDetail(_ plan: KeepOneCopyPlan) -> String {
         guard plan.home != plan.keep.folder else {
-            return "Read by " + names(plan.keep.agents) + ". Every other copy below will point here."
+            return "Read by " + names(plan.keep.agents) + ". Agents will use this folder for the skill."
         }
         let place = (plan.home.path as NSString).abbreviatingWithTildeInPath
         var text = "Moves to \(place), the shared folder, so it doesn’t depend on one agent’s folder."
@@ -194,8 +194,8 @@ struct KeepOneCopySheet: View {
     }
 
     private func warning(_ step: KeepOneCopyPlan.Step) -> String? {
-        if step.losesLocalEdits { return "This copy has edits you made. They go to the Trash with it." }
-        if step.changesVersion { return "A different version: its agents switch to the kept one." }
+        if step.losesLocalEdits { return "Your edits go to the Trash with this copy." }
+        if step.changesVersion { return "Agents using this version will switch to the one you keep." }
         return nil
     }
 

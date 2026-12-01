@@ -104,6 +104,53 @@ struct ICloudChoiceTests {
         #expect(try !CloudSkillStore(folder: cloud.appending(path: "Skills")).filenames().contains("pdf.removed"))
     }
 
+    @Test func expiredRemovalKeepsLocalFilesAndStopsSyncing() async throws {
+        let mac = try Fixture()
+        defer { mac.cleanUp() }
+        let cloud = mac.home.appending(path: "iCloud Library")
+        try await mac.library.prepareICloudFolder(cloud)
+        let folder = try mac.makeSkill(at: ".agents/skills/pdf", name: "pdf")
+        let location = try #require(await mac.library.scan().skills.first?.locations.first)
+        try await mac.library.addToICloud(location)
+        let store = CloudSkillStore(folder: cloud.appending(path: "Skills"))
+        try store.remove(filename: "pdf.atlasskill")
+        let marker = try CloudRemoval(digest: CloudSkill(folder: folder).digest, removedBy: nil,
+                                      removedAt: AtlasClock.now.addingTimeInterval(-CloudRemoval.lifetime - 60))
+        try store.writeRemoval(marker, for: "pdf")
+
+        let report = try await mac.library.syncICloud()
+        defer { for item in report.trashedItems { try? FileManager.default.removeItem(at: item) } }
+        #expect(report.removedElsewhere.isEmpty)
+        #expect(report.stopped.contains("pdf"))
+        #expect(exists(folder.appending(path: "SKILL.md")))
+        #expect(!exists(store.folder.appending(path: "pdf.removed")))
+    }
+
+    @Test func unreadableRemovalRetainsReceiptUntilMarkerCanBeProcessed() async throws {
+        let mac = try Fixture()
+        defer { mac.cleanUp() }
+        let cloud = mac.home.appending(path: "iCloud Library")
+        try await mac.library.prepareICloudFolder(cloud)
+        let folder = try mac.makeSkill(at: ".agents/skills/pdf", name: "pdf")
+        let location = try #require(await mac.library.scan().skills.first?.locations.first)
+        try await mac.library.addToICloud(location)
+        let store = CloudSkillStore(folder: cloud.appending(path: "Skills"))
+        try store.remove(filename: "pdf.atlasskill")
+        try mac.write("invalid", to: store.folder.appending(path: "pdf.removed"))
+
+        let deferred = try await mac.library.syncICloud()
+        #expect(!deferred.issues.isEmpty)
+        #expect(try await mac.library.loadHistory().iCloud?["pdf"] != nil)
+        #expect(exists(folder.appending(path: "SKILL.md")))
+
+        let marker = try CloudRemoval(digest: CloudSkill(folder: folder).digest, removedBy: nil, removedAt: AtlasClock.now)
+        try store.writeRemoval(marker, for: "pdf")
+        let processed = try await mac.library.syncICloud()
+        defer { for item in processed.trashedItems { try? FileManager.default.removeItem(at: item) } }
+        #expect(processed.removedElsewhere == ["pdf"])
+        #expect(try await mac.library.loadHistory().iCloud?["pdf"] == nil)
+    }
+
     @Test func undoingARemovalFromEveryMacSharesTheSkillAgain() async throws {
         let first = try Fixture()
         defer { first.cleanUp() }

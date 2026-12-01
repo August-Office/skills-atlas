@@ -392,7 +392,7 @@ footer .links { display: flex; gap: 18px; flex-wrap: wrap; }
     </div>
     <h1 id="headline">See every skill your <span class="dim">agents can read.</span></h1>
     <p class="lede rise" id="lede">Skills Atlas puts the skill folders of 21 coding agents on your Mac in one list. Open any <code>SKILL.md</code>,
-      find the copies that drifted apart, and check a skill before you trust it.</p>
+      compare copies, and review a skill’s files before installing it.</p>
     <div class="cta rise" id="cta">
       <a class="btn primary" href="https://github.com/August-Office/skills-atlas/releases/latest">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg>
@@ -457,7 +457,7 @@ footer .links { display: flex; gap: 18px; flex-wrap: wrap; }
   <section id="features">
     <div class="wrap">
       <div class="reveal">
-        <h2>Install with a review, fix what’s broken, keep every copy in step.</h2>
+        <h2>What you can do with your skills</h2>
       </div>
       <div class="features" id="featureList"></div>
     </div>
@@ -466,8 +466,8 @@ footer .links { display: flex; gap: 18px; flex-wrap: wrap; }
   <!-- ═══ End ════════════════════════════════════════════ -->
   <section class="end" id="end">
     <div class="wrap reveal">
-      <h2>21 agents.<br>One place to look.</h2>
-      <p class="sub end-sub">Free and open source, with no account to make. Download it and see what’s already on your Mac.</p>
+      <h2>Get Skills Atlas for Mac</h2>
+      <p class="sub end-sub">Skills Atlas is free and open source. You can browse your local library without an account.</p>
       <div class="cta">
         <a class="btn primary" href="https://github.com/August-Office/skills-atlas/releases/latest">Download for Mac<span class="sr-only"> (GitHub releases page)</span></a>
         <a class="btn" href="https://github.com/August-Office/skills-atlas">View on GitHub</a>
@@ -1058,7 +1058,7 @@ function copiesCard(s, i) {
              : copy('Personal', r)}</div>`;
 }
 
-const SECURITY = `<div class="card lift" style="--i:0"><h4>2 Findings</h4><p>Checked before you trust this skill.</p>
+const SECURITY = `<div class="card lift" style="--i:0"><h4>2 Findings</h4><p>Review these findings before installing the skill.</p>
   <div class="finding"><div class="t"><i></i>Downloads and runs a script</div>
     <p>scripts/setup.sh:12 pipes a remote file into a shell.</p><code>curl -fsSL https://example.com/install.sh | sh</code></div>
   <div class="finding"><div class="t"><i class="q"></i>Broad permissions</div>
@@ -1073,7 +1073,7 @@ function bodyFor(s, tab) {
         : `<div class="card lift" style="--i:0"><h4>One Version</h4><p>Every copy of ${s.name} has the same instructions. Nothing to resolve.</p></div>`;
     case 'security':
       return s.findings ? SECURITY
-        : `<div class="card lift" style="--i:0"><h4>No Findings</h4><p>Nothing risky in this skill's files.</p></div>`;
+        : `<div class="card lift" style="--i:0"><h4>No Findings</h4><p>Atlas found no issues in the files it checked.</p></div>`;
     case 'instructions':
       return `<div class="code lift" style="--i:0"><div class="ctx">---</div><div>name: ${s.name}</div><div>description: ${s.desc}</div><div class="ctx">---</div></div>`;
     case 'files':
@@ -1212,16 +1212,16 @@ seg.querySelectorAll('button').forEach(b => b.addEventListener('click', () => pl
 const FEATURES = [
   [namedIcon('grid', 'Library'), 'Browse the skill folders of 21 agents in one list. It refreshes as soon as a folder changes, and <code>⌥⌘K</code> searches it from any app.',
     { logos: ['claude', 'codex', 'cursor', 'gemini', 'githubcopilot', 'windsurf', 'openCode', 'kiro'], more: '+13 more' }],
-  [namedIcon('search', 'Search Skills.sh'), 'Search <code>skills.sh</code> from Home by name or topic, or paste a link to a skill. Skills you already have show as Installed. Atlas contacts Skills.sh only when you search.'],
+  [namedIcon('search', 'Search Skills.sh'), 'Search <code>skills.sh</code> from Home by name or topic, or paste a link to a skill. Skills you already have show as Installed. Choose Show Popular Skills to browse without a search term.'],
   [namedIcon('install', 'Review before install'), 'Install from Skills.sh, a GitHub link, a ZIP, a folder or a website that publishes skills. Paste an <code>npx skills add</code> command and Atlas reads it without running it. You see every file first, with hidden and executable ones flagged.'],
-  [namedIcon('copies', 'Multiple Versions'), 'Find copies that drifted apart, even when only a supporting file changed. Keep One Copy picks a version and links the other agent folders to it.'],
-  [namedIcon('shield', 'Health'), 'Checks for risky scripts, prompt injection, broad permissions and broken <code>SKILL.md</code> files. Each fix is tried on a copy first. Tidy Up applies every safe one in a single review, and Undo puts it all back.'],
+  [namedIcon('copies', 'Multiple Versions'), 'Find copies that drifted apart, even when only a supporting file changed. With Keep One Copy, you choose which version the other agent folders link to.'],
+  [namedIcon('shield', 'Health'), 'Checks for risky scripts, prompt injection, broad permissions and broken <code>SKILL.md</code> files. Atlas tests fixes on a copy first. In Tidy Up, you choose which fixes to apply.'],
   [namedIcon('refresh', 'Updates'), 'Compares skills installed from GitHub, Skills.sh or the Skills CLI with their source. You read the diff before anything is replaced, and the old copy is backed up.'],
   [`${named('mcp', 'MCP')} for your agents`,
     `${named('claude', 'Claude Code')}, ${named('codex', 'Codex')}, ${named('cursor', 'Cursor')}, ${named('gemini', 'Gemini CLI')} and ${named('windsurf', 'Windsurf')} can search and read your skills through Atlas. The server only reads.`],
   [namedIcon('checklist', 'Atlas Check'), `${named('github', 'GitHub')} Action that annotates pull requests and can upload SARIF. The <code>atlas</code> CLI ships inside the app and runs the same checks in scripts and CI.`],
   [namedIcon('cloud', 'iCloud sync'), 'Keep personal skills the same on every Mac you use, through iCloud Drive.'],
-  [namedIcon('chart', 'Activity'), 'Scan local agent history to see which skills and models turn up in your sessions. With 30 days scanned, Atlas lists the personal skills nobody has used in 90.'],
+  [namedIcon('chart', 'Activity'), 'Scan local agent history to see which skills and models turn up in your sessions. When the history spans at least 30 days, Atlas can list personal skills with no confirmed use in the past 90 days.'],
 ];
 const featLogos = x => x ? `<div class="feat-logos" aria-hidden="true">${agentLogos(x.logos)}${x.more ? `<span class="more">${x.more}</span>` : ''}</div>` : '';
 document.getElementById('featureList').innerHTML = FEATURES.map(([t, d, x], i) =>

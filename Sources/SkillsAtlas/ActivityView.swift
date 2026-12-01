@@ -59,9 +59,9 @@ struct ActivityView: View {
                     AtlasProgress("Reading local agent history…")
                 } else {
                     ContentUnavailableView {
-                        Label("Which skills have you used?", systemImage: "chart.bar")
+                        Label("No Activity Scan Yet", systemImage: "chart.bar")
                     } description: {
-                        Text("Atlas can count skill uses in the history your agents keep on this Mac. Your history stays here.")
+                        Text("Scan your agents’ local history to see which skills they used. Your history stays on this Mac.")
                     } actions: {
                         Button("Scan Local History") { Task { await model.scanActivity() } }
                             .buttonStyle(AtlasButtonStyle(prominent: true))
@@ -86,7 +86,7 @@ struct ActivityView: View {
     private func unusedSkillsCard(_ unused: UnusedSkillsSummary) -> some View {
         AtlasCard(fill: AtlasColor.inset) {
             VStack(alignment: .leading, spacing: AtlasSpace.s) {
-                Text("\(unused.count) \(unused.count == 1 ? "skill hasn’t" : "skills haven’t") been used in 90 days")
+                Text("\(unused.count) \(unused.count == 1 ? "skill" : "skills") with no confirmed use in 90 days")
                     .font(AtlasFont.label)
                 Text(unused.explanation).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -144,7 +144,7 @@ struct ActivityView: View {
     @ViewBuilder
     private func usageRows(_ rows: [ActivitySummary.SkillUsage], showFailures: Bool = false) -> some View {
         if rows.isEmpty {
-            Text("Nothing in the scanned history.").foregroundStyle(AtlasColor.muted)
+            Text("No uses recorded here.").foregroundStyle(AtlasColor.muted)
         }
         ForEach(rows) { row in
             Button { openSkill(row.id) } label: {
@@ -244,7 +244,7 @@ struct ActivityView: View {
         let ids = summary.skillsWithoutObservedUsage
         if !ids.isEmpty {
             DetailGroup(title: ActivitySummary.noObservedUsageLabel) {
-                Text("The scanned history shows no confirmed successful calls for \(ids.count) \(ids.count == 1 ? "skill" : "skills").")
+                Text("The scanned history has no confirmed uses for \(ids.count) \(ids.count == 1 ? "skill" : "skills").")
                     .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(ids.prefix(40).joined(separator: ", ") + (ids.count > 40 ? " …" : ""))
@@ -267,10 +267,10 @@ struct ActivityView: View {
 
     private func coverageText(_ item: ActivityCoverage) -> String {
         guard item.foundHistory else { return "No history on this Mac" }
-        var parts = ["\(item.files) files"]
+        var parts = ["\(item.files) \(item.files == 1 ? "file" : "files")"]
         if item.skippedTooLarge > 0 { parts.append("\(item.skippedTooLarge) too large") }
         if item.unreadable > 0 { parts.append("\(item.unreadable) unreadable") }
-        if item.malformedLines > 0 { parts.append("\(item.malformedLines) unreadable lines") }
+        if item.malformedLines > 0 { parts.append("\(item.malformedLines) unreadable \(item.malformedLines == 1 ? "line" : "lines")") }
         return parts.joined(separator: " · ")
     }
 }

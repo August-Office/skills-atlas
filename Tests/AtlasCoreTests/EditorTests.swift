@@ -13,6 +13,21 @@ struct EditorTests {
         #expect(manifest.description == "Use when: testing templates")
     }
 
+    @Test(arguments: ["First line\nSecond line", "Steps:\n---\nAsk for review.", "true"])
+    func descriptionsRoundTripThroughFrontmatter(_ description: String) throws {
+        let text = SkillTemplate.all[0].document(name: "example", description: description)
+        let manifest = try SkillManifest.read(Data(text.utf8), fallback: "")
+        #expect(manifest.description == description)
+    }
+
+    @Test(arguments: ["123", "true", "null"])
+    func yamlLikeNamesRemainText(_ name: String) throws {
+        let text = SkillTemplate.all[0].document(name: name, description: "A test skill.")
+        let manifest = try SkillManifest.read(Data(text.utf8), fallback: "")
+        #expect(manifest.name == name)
+        #expect(manifest.warning == nil)
+    }
+
     @Test func createsFromTemplateAndRecordsItInTheLibrary() async throws {
         let fixture = try TestHome()
         defer { fixture.cleanUp() }

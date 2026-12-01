@@ -234,12 +234,42 @@ actor AtlasTools {
             default: throw ToolFailure(message: "There's no tool called \(name).")
             }
             // Text only: with no output schema, structured content would send everything twice.
-            return CallTool.Result(content: [.text(text: Self.text(value), annotations: nil, _meta: nil)])
+            return CallTool.Result(content: [.text(text: Self.text(Self.redacted(value)), annotations: nil, _meta: nil)])
         } catch let failure as ToolFailure {
-            return CallTool.Result(content: [.text(text: failure.message, annotations: nil, _meta: nil)], isError: true)
+            return CallTool.Result(content: [.text(text: SecretRedactor.redact(failure.message).text, annotations: nil, _meta: nil)], isError: true)
         } catch {
-            return CallTool.Result(content: [.text(text: error.localizedDescription, annotations: nil, _meta: nil)], isError: true)
+            return CallTool.Result(content: [.text(text: SecretRedactor.redact(error.localizedDescription).text, annotations: nil, _meta: nil)], isError: true)
         }
+    }
+
+    /// Findings can quote a skill in their titles and explanations. Apply the same credential
+    /// policy to every outgoing string, including names, paths, and custom metadata keys.
+    private static func redacted(_ result: Value) -> Value {
+        var count = 0
+        func clean(_ text: String) -> String {
+            let result = SecretRedactor.redact(text)
+            count += result.count
+            return result.text
+        }
+        func visit(_ value: Value) -> Value {
+            switch value {
+            case .string(let text): return .string(clean(text))
+            case .array(let items): return .array(items.map(visit))
+            case .object(let fields):
+                var output: [String: Value] = [:]
+                for (key, field) in fields {
+                    output[clean(key)] = visit(field)
+                }
+                return .object(output)
+            default: return value
+            }
+        }
+        let sanitized = visit(result)
+        guard case .object(var fields) = sanitized else { return sanitized }
+        if let previous = fields["redactions"]?.intValue {
+            fields["redactions"] = .int(previous + count)
+        }
+        return .object(fields)
     }
 
     static func text(_ value: Value) -> String {
@@ -271,7 +301,7 @@ actor AtlasTools {
         if let cached, cached.project == project?.path, Date().timeIntervalSince(cached.at) < Self.freshness {
             return cached.catalog
         }
-        let catalog = await library.scan(project: project)
+        let catalog = await library.scan(project: project, allowLinkedManifests: false)
         cached = (project?.path, Date(), catalog)
         return catalog
     }
@@ -307,19 +337,16 @@ actor AtlasTools {
             let haystack = (skill.manifest.name + " " + skill.manifest.description).lowercased()
             return words.allSatisfy { haystack.contains($0) }
         }.sorted { ($0.manifest.name.lowercased(), $0.id) < ($1.manifest.name.lowercased(), $1.id) }
-        var redactions = 0
         let listed = matches.prefix(Self.maxListed).map { skill in
-            let description = SecretRedactor.redact(skill.manifest.description)
-            redactions += description.count
-            return SkillSummary(
-                id: skill.id, name: skill.manifest.name, description: description.text,
+            SkillSummary(
+                id: skill.id, name: skill.manifest.name, description: skill.manifest.description,
                 agents: skill.agents.map(\.rawValue),
                 scopes: Set(skill.locations.map(\.scope.rawValue)).sorted(),
                 sources: Set(skill.locations.compactMap(\.provenance)).sorted(),
                 copies: skill.locations.count, copiesDiffer: skill.hasDifferentPackages
             )
         }
-        return try Value(SkillList(total: matches.count, shown: listed.count, skills: Array(listed), redactions: redactions))
+        return try Value(SkillList(total: matches.count, shown: listed.count, skills: Array(listed), redactions: 0))
     }
 
     private func getSkill(_ arguments: [String: Value]) async throws -> Value {
@@ -327,29 +354,25 @@ actor AtlasTools {
         let catalog = try await catalog(arguments)
         let skill = try skill(named: query, in: catalog)
         let primary = skill.activeLocations[0]
-        let allFiles = (try? await library.inventory(folder: primary.folder))?.files.map(\.path) ?? []
+        let root = try currentFolder(for: primary)
+        let allFiles = (try? await library.inventory(folder: root))?.files.map(\.path) ?? []
         var redactions = 0
-        func clean(_ text: String) -> String {
-            let result = SecretRedactor.redact(text)
-            redactions += result.count
-            return result.text
-        }
         var body: String?
         var truncated = false
         if fileContents {
             // Redact the whole text first, so a key that straddles the cut can't survive as a
             // fragment too short to match, then cut at a character boundary.
-            var text = clean(try await library.instructions(for: primary.file).body)
+            let instructions = SecretRedactor.redact(try await library.packageInstructions(in: root).body)
+            var text = instructions.text
+            redactions = instructions.count
             truncated = text.utf8.count > Self.maxInstructionBytes
             if truncated { text = Self.prefix(text, utf8Bytes: Self.maxInstructionBytes) }
             try spend(text.utf8.count)
             body = text
         }
-        let description = clean(skill.manifest.description)
-        let metadata = skill.manifest.metadata.mapValues(clean)
         let detail = SkillDetail(
-            id: skill.id, name: skill.manifest.name, description: description,
-            author: skill.manifest.author, metadata: metadata,
+            id: skill.id, name: skill.manifest.name, description: skill.manifest.description,
+            author: skill.manifest.author, metadata: skill.manifest.metadata,
             copiesDiffer: skill.hasDifferentPackages,
             copies: skill.locations.map { location in
                 SkillCopy(
@@ -393,6 +416,15 @@ actor AtlasTools {
         return String(text[..<end])
     }
 
+    private func currentFolder(for location: SkillLocation) throws -> URL {
+        let root = location.resolvedFolder
+        guard location.folder.resolvingSymlinksInPath().standardizedFileURL.path == root.standardizedFileURL.path,
+              PackageFileReader.hasRegularManifest(root) else {
+            throw ToolFailure(message: "The package changed since Atlas listed it.")
+        }
+        return root
+    }
+
     private func readSkillFile(_ arguments: [String: Value]) async throws -> Value {
         guard let query = try string(arguments, "skill") else { throw ToolFailure(message: "Pass the skill's name as skill.") }
         guard let file = try string(arguments, "file") else { throw ToolFailure(message: "Pass a path inside the package as file.") }
@@ -409,7 +441,8 @@ actor AtlasTools {
             location = skill.activeLocations[0]
         }
         // Only paths the package inventory lists: no `..`, no links out of the package.
-        let inventory = try await library.inventory(folder: location.folder)
+        let root = try currentFolder(for: location)
+        let inventory = try await library.inventory(folder: root)
         guard let entry = inventory.entries.first(where: { $0.path == file }) else {
             throw ToolFailure(message: "\(file) isn't a file in \(skill.manifest.name). get_skill lists its files.")
         }
@@ -419,10 +452,9 @@ actor AtlasTools {
         guard !entry.isHidden else {
             throw ToolFailure(message: "\(file) is a hidden file. Atlas doesn't return hidden files; ask the person to open it if it's needed.")
         }
-        let root = location.folder.resolvingSymlinksInPath()
         let data: Data
         do {
-            data = try PackageFileReader.read(root: root, path: file, limit: Self.maxFileBytes)
+            data = try PackageFileReader.read(root: root, path: file, limit: Self.maxFileBytes, requirePhysicalPackage: true)
         } catch PackageFileReader.Failure.tooLarge(let size) {
             throw ToolFailure(message: "\(file) is \(ByteCountFormatter.string(fromByteCount: size, countStyle: .file)). Atlas returns files up to 256 KB.")
         } catch {
@@ -450,22 +482,20 @@ actor AtlasTools {
                 throw ToolFailure(message: "\(folder.path) has no SKILL.md.")
             }
             // A linked SKILL.md is reported by the review; its target is never read for a name.
-            let name = PackageFileReader.hasRegularManifest(folder) ? try? await library.inspect(folder: folder).name : nil
+            let name = try? await library.inspect(folder: folder, allowLinkedManifest: false).name
             target = (folder, name ?? folder.lastPathComponent)
         } else if let query = try string(arguments, "skill") {
             let skill = try skill(named: query, in: try await catalog(arguments))
-            target = (skill.activeLocations[0].folder, skill.manifest.name)
+            target = (try currentFolder(for: skill.activeLocations[0]), skill.manifest.name)
         } else {
             throw ToolFailure(message: "Pass a skill name as skill, or a folder as path.")
         }
         let review = try await library.securityReview(folder: target.folder)
-        var redactions = 0
         let findings = review.findings.map { finding in
             var evidence: String?
-            if fileContents, let text = finding.evidence {
-                let result = SecretRedactor.redact(text)
-                redactions += result.count
-                evidence = result.text
+            let hidden = finding.file?.split(separator: "/").contains { $0.hasPrefix(".") } == true
+            if fileContents, !hidden, let text = finding.evidence {
+                evidence = text
             }
             return ReviewFinding(
                 rule: finding.rule.rawValue, severity: Reports.name(finding.severity), title: finding.title,
@@ -475,7 +505,7 @@ actor AtlasTools {
         }
         return try Value(ReviewResult(
             skill: target.name, folder: target.folder.path, fingerprint: review.fingerprint, summary: review.summary,
-            findings: findings, evidenceOmitted: fileContents ? nil : Self.contentsOmitted, redactions: redactions,
+            findings: findings, evidenceOmitted: fileContents ? nil : Self.contentsOmitted, redactions: 0,
             checks: review.checks.map(\.title), notes: review.notes, limitations: SecurityReview.limitations
         ))
     }

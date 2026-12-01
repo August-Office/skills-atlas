@@ -19,6 +19,16 @@ private let schema = "https://schemas.agentskills.io/discovery/0.2.0/schema.json
 private let index = "https://example.com/.well-known/agent-skills/index.json"
 
 struct WellKnownAddressTests {
+    @Test func downloadsAndRedirectsRejectEmbeddedCredentials() throws {
+        let index = try #require(URL(string: "https://example.com/index.json"))
+        let embedded = try #require(URL(string: "https://user@example.com/skill.md"))
+        for policy in [RedirectPolicy.anyHTTPS, .hosts(["example.com"]), .sameOrigin] {
+            #expect(!policy.permits(from: index, to: embedded))
+        }
+        #expect(throws: AtlasError.self) { try WellKnownSource.resolve(embedded.absoluteString, against: index) }
+        #expect(URLSessionTransport(redirects: .anyHTTPS).session.configuration.urlCredentialStorage == nil)
+    }
+
     @Test func recognisesSitesAndIndexLinks() throws {
         for text in ["example.com", "https://example.com", "https://example.com/", " docs.example.com ",
                      "https://example.com/.well-known/agent-skills/index.json", "https://example.com/.well-known/agent-skills/"] {

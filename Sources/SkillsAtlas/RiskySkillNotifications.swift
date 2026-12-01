@@ -44,8 +44,9 @@ enum RiskySkillNotifications {
         let center = UNUserNotificationCenter.current()
         for candidate in candidates {
             let content = UNMutableNotificationContent()
-            content.title = "New skill needs a look"
-            content.body = "“\(candidate.skillName)”: \(candidate.findingTitle.prefix(1).lowercased() + candidate.findingTitle.dropFirst())."
+            content.title = "Review \(candidate.skillName)"
+            content.subtitle = "Critical finding"
+            content.body = candidate.findingTitle
             content.userInfo = ["skillID": candidate.skillID, "locationID": candidate.locationID]
             let request = UNNotificationRequest(
                 identifier: "risky-\(candidate.id)",

@@ -293,7 +293,7 @@ struct SkillVersionsView: View {
             defer { working = false }
             do {
                 let outcome = try await model.library.rollbackReportingLock(location: location, to: version)
-                var text = outcome.backup == nil ? "This copy already matched that version." : "Restored. The previous copy is listed above."
+                var text = outcome.backup == nil ? "This copy already matched that version." : "Version restored. You can find the previous copy in Earlier Versions."
                 if case .skipped = outcome.lock, let note = outcome.lock.note { text += " " + note }
                 message = text
                 history = await model.library.versionHistory(for: location)

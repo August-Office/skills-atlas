@@ -106,7 +106,7 @@ struct SkillInspector: View {
             case .add:
                 Text("Atlas shares this folder, including its supporting files, with your other Macs. Each one installs it for the same agents.")
             case .stop:
-                Text("Atlas removes this skill from iCloud Drive. Each Mac keeps the copy it has.")
+                Text("Atlas removes this skill from iCloud Drive. Each Mac keeps its local copy.")
             case .restore:
                 EmptyView()
             }
@@ -325,7 +325,7 @@ struct SkillInspector: View {
                         tab = .instructions
                     }
                     .buttonStyle(AtlasButtonStyle())
-                    .help("See line by line where the copies’ instructions differ")
+                    .help("Compare the copies’ instructions line by line")
                 }
                 .help("Agents may behave differently depending on which copy they load")
                 .padding(AtlasSpace.m)
@@ -452,7 +452,7 @@ struct SkillInspector: View {
             }
 
             ActivityScanButton(model: model)
-            Text("Atlas counts successful uses across all copies. Possible uses, such as Codex reading SKILL.md, are included and labelled.")
+            Text("Atlas counts successful uses across all copies. It labels indirect evidence, such as Codex reading SKILL.md, as a possible use.")
                 .font(AtlasFont.caption)
                 .foregroundStyle(AtlasColor.muted)
                 .fixedSize(horizontal: false, vertical: true)

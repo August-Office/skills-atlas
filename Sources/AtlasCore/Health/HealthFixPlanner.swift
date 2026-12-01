@@ -357,7 +357,7 @@ struct ManifestEditor {
 
         if rules.contains(.manifestMissingFrontmatter), frontmatter == nil {
             guard let name = validFolderName, let description = Self.description(fromBody: lines) else { return changes }
-            let block = ["---", "name: \(name)", "description: \(SkillTemplate.yamlScalar(description))", "---", ""]
+            let block = ["---", "name: \(SkillTemplate.yamlScalar(name))", "description: \(SkillTemplate.yamlScalar(description))", "---", ""]
             let ending = file.predominantEnding
             text = bom + block.map { $0 + ending }.joined() + file.text
             changes.append("Add a settings block with the name `\(name)` and a description from the instructions")
@@ -365,7 +365,22 @@ struct ManifestEditor {
         }
         guard let range = frontmatter else { return changes }
         var block = Array(lines[range])
-        let values = (try? SafeYAML.load(block.joined(separator: "\n"))) as? [String: Any] ?? [:]
+        // The line editor can preserve neighboring fields only if it recognizes every key.
+        // YAML also accepts quoted keys, flow mappings and explicitly marked complex keys.
+        let values: [String: Any]
+        if block.allSatisfy({ $0.trimmingCharacters(in: .whitespaces).isEmpty || $0.trimmingCharacters(in: .whitespaces).hasPrefix("#") }) {
+            values = [:]
+        } else {
+            guard let node = try? Yams.compose(yaml: block.joined(separator: "\n")),
+                  let mapping = node.mapping,
+                  mapping.allSatisfy({ key, _ in
+                      guard let mark = key.mark, mark.column == 1, block.indices.contains(mark.line - 1),
+                            let name = key.scalar?.string else { return false }
+                      return Self.topLevelKey(block[mark.line - 1]) == name
+                  }),
+                  let fields = SafeYAML.construct(node) as? [String: Any] else { return changes }
+            values = fields
+        }
 
         // Name: the specification requires it to match the folder, and the folder is what agents find.
         let nameRules: Set<FindingRule> = [.manifestMissingName, .manifestInvalidName, .manifestNameTooLong, .manifestNameMismatch]

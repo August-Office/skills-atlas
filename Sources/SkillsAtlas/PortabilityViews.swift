@@ -107,7 +107,7 @@ extension LibraryModel {
     func exportInventory() {
         let panel = NSSavePanel()
         panel.title = "Export Library Inventory"
-        panel.message = "Atlas writes a JSON file and a Markdown file with this name. They list skills, never their contents."
+        panel.message = "Save the inventory as JSON and Markdown. Both files list your skills and omit their contents."
         panel.prompt = "Export"
         panel.allowedContentTypes = [.json]
         panel.canCreateDirectories = true
@@ -144,7 +144,7 @@ extension LibraryModel {
     }
 
     func restoreBackup() {
-        guard let file = chooseFile("Review", message: "Choose a Skills Atlas backup. You review what it restores before anything changes.")
+        guard let file = chooseFile("Review", message: "Choose a Skills Atlas backup to review the skills you can restore.")
         else { return }
         Task {
             do { planRequest = .restore(try await library.prepareRestore(from: file)) }

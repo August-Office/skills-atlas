@@ -10,7 +10,7 @@ public struct SkillTemplate: Identifiable, Hashable, Sendable {
     let body: String
 
     public func document(name: String, description: String) -> String {
-        "---\nname: \(name)\ndescription: \(Self.yamlScalar(description))\n---\n\n" + body
+        "---\nname: \(Self.yamlScalar(name))\ndescription: \(Self.yamlScalar(description))\n---\n\n" + body
             .replacingOccurrences(of: "{{name}}", with: name)
     }
 
@@ -175,30 +175,33 @@ extension Library {
     /// Spec checks that matter while typing. Deeper checks live in the health analysis.
     public nonisolated func validate(text: String, folderName: String) -> [ManifestProblem] {
         var problems: [ManifestProblem] = []
-        let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-        guard let first = lines.first, isFrontmatterDelimiter(first), lines.count > 1 else {
-            return [ManifestProblem(message: "Start SKILL.md with YAML frontmatter between --- lines.", line: 1)]
+        let document = ManifestDocument(text)
+        guard let frontmatter = document.frontmatter else {
+            let opening = text.prefix { !$0.isNewline }
+            let message = isFrontmatterDelimiter(opening)
+                ? "Add a closing --- line after the YAML frontmatter."
+                : "Start SKILL.md with YAML frontmatter between --- lines."
+            return [ManifestProblem(message: message, line: 1)]
         }
-        let manifest: SkillManifest
+        let root: Node?
         do {
-            manifest = try SkillManifest.read(Data(text.utf8), fallback: "")
+            root = try Yams.compose(yaml: String(frontmatter))
         } catch {
-            return [ManifestProblem(message: error.localizedDescription, line: nil)]
+            return [ManifestProblem(message: "The frontmatter isn’t valid YAML. \(error)", line: nil)]
         }
-        let frontmatter = lines.dropFirst().prefix { !isFrontmatterDelimiter($0) }.joined(separator: "\n")
-        do { _ = try Yams.compose(yaml: frontmatter) } catch let error as YamlError {
-            problems.append(ManifestProblem(message: "The frontmatter isn’t valid YAML. \(error)", line: nil))
-        } catch {}
-        if manifest.name.isEmpty {
+        let fields = root.flatMap(SafeYAML.construct) as? [String: Any]
+        let name = (fields?["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let description = (fields?["description"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if name.isEmpty {
             problems.append(ManifestProblem(message: "Add a name.", line: 2))
-        } else if !isInstallableSkillName(manifest.name) {
+        } else if !isInstallableSkillName(name) {
             problems.append(ManifestProblem(message: "Use up to 64 lowercase letters, numbers, and single hyphens for the name.", line: 2))
-        } else if !folderName.isEmpty, manifest.name != folderName {
+        } else if !folderName.isEmpty, name != folderName {
             problems.append(ManifestProblem(message: "The name should match the folder name, “\(folderName)”.", line: 2))
         }
-        if manifest.description.isEmpty {
+        if description.isEmpty {
             problems.append(ManifestProblem(message: "Add a description that says when to use this skill.", line: nil))
-        } else if manifest.description.count > 1024 {
+        } else if description.count > 1024 {
             problems.append(ManifestProblem(message: "Keep the description under 1,024 characters.", line: nil))
         }
         return problems
@@ -238,7 +241,7 @@ extension Library {
             let line = lines[index]
             if isFrontmatterDelimiter(line) { break }
             if line.hasPrefix("name:") {
-                lines[index] = "name: \(name)" + (line.hasSuffix("\r") ? "\r" : "")
+                lines[index] = "name: \(SkillTemplate.yamlScalar(name))" + (line.hasSuffix("\r") ? "\r" : "")
                 break
             }
         }

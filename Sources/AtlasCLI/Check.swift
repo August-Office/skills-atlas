@@ -154,9 +154,7 @@ enum CheckRunner {
                 do {
                     let review = try await library.securityReview(folder: folder)
                     // A linked SKILL.md is a finding; its target is never read for a name.
-                    let name = PackageFileReader.hasRegularManifest(folder)
-                        ? (try? await library.inspect(folder: folder).name) ?? folder.lastPathComponent
-                        : folder.lastPathComponent
+                    let name = (try? await library.inspect(folder: folder, allowLinkedManifest: false).name) ?? folder.lastPathComponent
                     packages.append(CheckedPackage(
                         path: packagePath, name: name, fingerprint: review.fingerprint,
                         findings: review.findings.map { finding in

@@ -38,7 +38,7 @@ struct HealthFixSheet: View {
                 Text(subtitle).foregroundStyle(AtlasColor.muted)
                 if outcome == nil, let host = downloadHost {
                     Text(fixes == nil
-                         ? "Atlas downloads the script from \(host) to show it to you."
+                         ? "Atlas downloads the script from \(host) for this preview."
                          : "Script source · \(host)")
                         .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                 }
@@ -57,7 +57,7 @@ struct HealthFixSheet: View {
                     AtlasCard(fill: AtlasColor.inset) {
                         Text(request.pins.isEmpty
                              ? "Atlas couldn’t prepare a fix. Review the skill, remove the copy, or mark the item as reviewed."
-                             : "Atlas couldn’t prepare a local script to pin. Your skill is still the same.")
+                             : "Atlas couldn’t prepare a local copy of the script.")
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(AtlasSpace.l)
                     }
@@ -70,8 +70,8 @@ struct HealthFixSheet: View {
             }
             if outcome == nil {
                 Text(request.pins.isEmpty
-                     ? "Atlas tries each fix on a copy first and backs up each skill before changing it, so you can undo."
-                     : "Atlas checks the downloaded script and shows what it finds. Read the script before applying. Atlas backs up the skill so you can undo.")
+                     ? "Atlas tests each fix on a copy. Before applying it, Atlas backs up the skill so you can undo the change."
+                     : "Read the downloaded script and its findings before applying the fix. Atlas backs up the skill so you can undo the change.")
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -93,7 +93,7 @@ struct HealthFixSheet: View {
 
     private var subtitle: String {
         if let outcome {
-            if undone { return "Every skill is back the way it was." }
+            if undone { return "Atlas restored the skills from their backups." }
             let count = outcome.applied.count
             return "\(count) \(count == 1 ? "fix" : "fixes") applied. Agents read the fixed skills the next time they load them."
         }

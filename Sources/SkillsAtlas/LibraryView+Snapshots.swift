@@ -116,25 +116,24 @@ extension LibraryView {
             return
         }
         if only == "settings" {
-            // Each Settings tab, hosted in one window like the MCP mode: a snapshot run can't always
-            // open the Settings scene. The tab follows its stored preference, so changing that
-            // switches tabs in place.
-            NSApp.windows.filter(\.isVisible).forEach { $0.orderOut(nil) }
-            let tabs = SettingsTab.allCases.filter { $0 != .mcp }
-            UserDefaults.standard.set(tabs[0].rawValue, forKey: SettingsTab.key)
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 520),
-                                  styleMask: [.titled], backing: .buffered, defer: false)
-            window.contentView = NSHostingView(rootView: SettingsView(model: model))
-            window.center()
-            window.makeKeyAndOrderFront(nil)
-            await SnapshotCapture.settle(2)
-            for tab in tabs {
-                window.title = tab.title
+            // Open the app's Settings scene so AppKit installs the same tab toolbar people use.
+            let previous = NSApp.windows.filter(\.isVisible)
+            UserDefaults.standard.set(SettingsTab.general.rawValue, forKey: SettingsTab.key)
+            openSnapshotSettings()
+            for _ in 0..<50 {
+                if NSApp.windows.contains(where: { $0.isVisible && !previous.contains($0) && $0.canBecomeKey }) { break }
+                await SnapshotCapture.settle(0.1)
+            }
+            guard let settings = NSApp.windows.first(where: { $0.isVisible && !previous.contains($0) && $0.canBecomeKey }) else {
+                preconditionFailure("The Settings scene did not open")
+            }
+            previous.forEach { $0.orderOut(nil) }
+            settings.makeKeyAndOrderFront(nil)
+            for tab in SettingsTab.allCases {
                 UserDefaults.standard.set(tab.rawValue, forKey: SettingsTab.key)
                 await SnapshotCapture.settle(1)
                 SnapshotCapture.capture("settings-\(tab.rawValue)")
             }
-            window.orderOut(nil)
             NSApp.terminate(nil)
             return
         }
@@ -416,14 +415,16 @@ extension LibraryView {
             homeRequest = .showFeatured
             await SnapshotCapture.settle(1.2)
             SnapshotCapture.capture("home-featured")
-            // A Skills.sh search from Home's field scrolls to its results.
-            NSApp.appearance = NSAppearance(named: .aqua)
-            filter = .home
+            // A direct skill link renders a local result without depending on a directory response.
+            homeRequest = .searchSkillsSh
             await SnapshotCapture.settle(1)
-            directorySearch.query = "testing"
-            directorySearch.submit()
-            await SnapshotCapture.settle(5)
+            directorySearch.query = "https://skills.sh/example/skills/code-review"
+            _ = directorySearch.submitFromField()
+            await SnapshotCapture.settle(1)
             SnapshotCapture.capture("home-search-results")
+            filter = .favourites
+            await SnapshotCapture.settle(1)
+            SnapshotCapture.capture("library-empty-favourites")
             NSApp.terminate(nil)
             return
         }
@@ -464,15 +465,17 @@ extension LibraryView {
                 SnapshotCapture.prepareWindow(width: 920, height: height)
                 await SnapshotCapture.settle(1)
                 SnapshotCapture.capture("sidebar-\(Int(height))")
-                SnapshotCapture.scrollLeadingScrollView(toBottom: true)
+                let distance = SnapshotCapture.scrollLeadingScrollView(toBottom: true)
+                precondition(height != 560 || distance > 1, "The short sidebar fixture must scroll")
                 await SnapshotCapture.settle(1)
                 SnapshotCapture.capture("sidebar-\(Int(height))-scrolled")
-                SnapshotCapture.scrollLeadingScrollView(toBottom: false)
+                _ = SnapshotCapture.scrollLeadingScrollView(toBottom: false)
                 // The row under the pointer must be the one that gets selected.
                 await SnapshotCapture.settle(0.5)
                 SnapshotCapture.click(x: 100, yFromTop: 165)
                 await SnapshotCapture.settle(1)
-                SnapshotCapture.capture("sidebar-\(Int(height))-clicked-discover")
+                precondition(filter == .all, "Clicking the All Skills row must select it")
+                SnapshotCapture.capture("sidebar-\(Int(height))-clicked-all")
                 filter = .agent(.claude)
             }
             SnapshotCapture.prepareWindow(width: 920, height: 600)
@@ -485,7 +488,7 @@ extension LibraryView {
         if only == "narrow" {
             filter = .all
             model.selectedSkillID = model.skills.first?.id
-            for width in [920.0, 1000] {
+            for width in [1015.0, 1180] {
                 SnapshotCapture.prepareWindow(width: width, height: 600)
                 for tab in [InspectorTab.overview, .files] {
                     model.inspectorTab = tab

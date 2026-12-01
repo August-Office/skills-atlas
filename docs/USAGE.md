@@ -22,6 +22,15 @@ Press **⌥⌘K** in any app to search your library without switching to Atlas. 
 ## Menu bar
 
 The orb in the menu bar shows your library at a glance: how many skills and agents Atlas found, Health findings, available updates, the current project and, when it's on, iCloud sync. **Tidy Up…** opens the same review as on Home (see [Tidy up](#tidy-up)). A dot appears beside the orb when Health finds something critical. Choose a row to open that part of the library, switch projects from **Project**, or use the shortcuts at the bottom: Quick Find, New Skill, Connect Agents (Settings → MCP), Settings and Quit. Recently opened skills are listed too. Turn the item off with **Settings → General → Show in Menu Bar**.
+
+## Create and try a skill
+
+Press **⌘N** and enter a name such as `release-notes`. Give it a description that tells an agent when to use it, for example “Draft release notes when asked to summarize changes between two Git tags.” Choose the agent, destination and template, then click **Create and Edit**.
+
+In `SKILL.md`, write the steps the agent should follow. Keep the main instructions short enough to read each time the skill runs. Put a long style guide in the same package and link to it with a relative path such as `[Writing style](references/style.md)`. Agents can use the description to discover the skill and read supporting files when the task calls for them. [Agent Skills specification](https://agentskills.io/specification)
+
+Save with **⌘S**. Open **Health** to check the manifest and its file references. Start a new session in the agent you chose and try a request that matches the description. For a project skill, open the agent in that project.
+
 ## Install or remove a copy
 
 Choose **Install Skill** > **From a Folder…** and pick a folder with a `SKILL.md`, or choose **Install Copy** on a skill you already have. The review lists every file Atlas will copy, including hidden and executable files. Atlas leaves out `.git`, `.DS_Store` and `__MACOSX`. If the folder changes after you review it, Atlas asks you to review it again. Pick an agent, then choose **All My Projects** or the project you’ve opened. Atlas records where its copy came from and when you installed it. For copies installed elsewhere, Atlas shows when it first saw the folder and any dates macOS reports.
@@ -69,7 +78,7 @@ When a skill copy appears while Atlas is watching your folders and Health finds 
 
 **Library Tools → History** lists what Atlas changed: Health fixes, **Keep One Copy**, moves to Trash and installs. **Undo** on a row reverses the change after you relaunch Atlas, but only if nothing else changed the folders in the meantime.
 
-After you scan local agent history, **Activity** may suggest personal skills you haven't used in 90 days, with an honest note about which history Atlas read. **Review…** opens a sheet to move selected skills to the Trash. Built-in, plugin, project and recently installed skills aren't suggested.
+After you scan local agent history, **Activity** may suggest personal skills with no confirmed use in the past 90 days. The scan only counts uses from history your agents saved on this Mac. **Review…** opens a sheet to move selected skills to the Trash. Built-in, plugin, project and recently installed skills aren't suggested.
 
 ## Keep one copy of a skill
 

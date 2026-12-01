@@ -21,7 +21,7 @@ struct CollectionsView: View {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Collections").atlasHeading().accessibilityAddTraits(.isHeader)
-                    Text("Reusable sets of skills to apply to agents and projects, or share as a file.")
+                    Text("Group skills to install together or share as a file.")
                         .foregroundStyle(AtlasColor.muted)
                 }
                 Spacer()
@@ -61,7 +61,7 @@ struct CollectionsView: View {
         .confirmationDialog("Delete \(selected?.name ?? "Collection")?", isPresented: $confirmingDelete) {
             Button("Delete Collection", role: .destructive) { deleteSelected() }
         } message: {
-            Text("The skills themselves stay installed.")
+            Text("Your skills stay installed.")
         }
     }
 
@@ -140,7 +140,7 @@ struct CollectionsView: View {
                     }
                     .fixedSize()
                     .disabled(collection.items.isEmpty)
-                    .help("A manifest names skills by source and fingerprint. With skill files, Atlas bundles each package in a zip.")
+                    .help("Export the manifest to share a list of skills and their fingerprints. Choose With Skill Files to include the packages in a ZIP archive.")
                     Spacer()
                     Button("Delete Collection…", role: .destructive) { confirmingDelete = true }
                 }

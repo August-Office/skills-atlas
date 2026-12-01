@@ -50,6 +50,7 @@ struct HomeDashboard: View {
     @MainActor private static var entrancePlayed = false
     @State private var stage = HomeDashboard.entrancePlayed ? Entrance.done : 0
     @State private var focusField = 0
+    @State private var searchSubmissions = 0
     /// Bumped when a pasted Skills CLI command goes to Install From a Source.
     @State private var sourcesScrolls = 0
     @State private var orb = OrbState()
@@ -83,7 +84,7 @@ struct HomeDashboard: View {
                 if isEmptyLibrary {
                     welcome
                     discover
-                        .padding(.top, 48)
+                        .padding(.top, AtlasSpace.l)
                         .entrance(stage >= Entrance.third, rise: Entrance.rise)
                 } else {
                     header
@@ -95,7 +96,7 @@ struct HomeDashboard: View {
                     }
                     VStack(alignment: .leading, spacing: AtlasSpace.l) {
                         if model.hasLoaded { recent }
-                        discover.padding(.top, AtlasSpace.xl)
+                        discover.padding(.top, AtlasSpace.s)
                     }
                     .padding(.top, AtlasSpace.l)
                     .entrance(stage >= Entrance.third, rise: Entrance.rise)
@@ -108,14 +109,8 @@ struct HomeDashboard: View {
             .atlasPageEnd()
         }
         .background(AtlasColor.canvas)
-        // Results and the source field sit below the fold: bring them up when they're asked for.
-        .onChange(of: search.request?.id) { _, id in
-            if id != nil { scroll(proxy, to: .directory) }
-        }
-        // Again once results arrive: the list above them can still be settling when the search starts.
-        .onChange(of: search.hasResults) { _, loaded in
-            if loaded { scroll(proxy, to: .directory) }
-        }
+        // Keep the query in view after an explicit search, including when the network answers later.
+        .onChange(of: searchSubmissions) { scroll(proxy, to: .search) }
         .onChange(of: sourcesScrolls) { scroll(proxy, to: .sources) }
         // Initial too: the request often creates Home, so it's already set when Home first appears.
         .onChange(of: request, initial: true) { _, request in
@@ -126,7 +121,7 @@ struct HomeDashboard: View {
                 focusField += 1
                 scrollSoon(proxy, to: .search)
             case .showResults:
-                scrollSoon(proxy, to: .directory)
+                scrollSoon(proxy, to: .search)
             case .showSources:
                 scrollSoon(proxy, to: .sources)
             case .showFeatured:
@@ -144,7 +139,7 @@ struct HomeDashboard: View {
 
     private nonisolated static let space = "home"
 
-    private enum Section: Hashable { case search, featured, directory, sources }
+    private enum Section: Hashable { case search, featured, sources }
 
     /// For requests that arrive with Home: waits a moment so the page has laid out before scrolling.
     private func scrollSoon(_ proxy: ScrollViewProxy, to section: Section) {
@@ -155,7 +150,7 @@ struct HomeDashboard: View {
     }
 
     private func scroll(_ proxy: ScrollViewProxy, to section: Section) {
-        withAnimation(reduceMotion ? nil : .spring(duration: 0.5, bounce: 0)) {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
             proxy.scrollTo(section, anchor: .top)
         }
     }
@@ -271,15 +266,36 @@ struct HomeDashboard: View {
 
     private var updatesTile: DashboardTile.Model {
         let count = model.outdatedSkillIDs.count
+        let store = UpdatesStore.shared
+        let currentLibrary = store.matchesLibrary(model)
+        let detail: String
+        var value = "–"
+        if store.checking {
+            detail = "Checking…"
+        } else if currentLibrary && count > 0 {
+            value = count.formatted()
+            detail = "Ready to review"
+        } else if currentLibrary && store.candidates.isEmpty {
+            detail = "No eligible skills"
+        } else if currentLibrary && store.checkedAt != nil {
+            if store.candidates.allSatisfy({ store.wasUpdated($0) || store.status(for: $0)?.state == .upToDate }) {
+                value = "0"
+                detail = "Up to date"
+            } else {
+                detail = "Check incomplete"
+            }
+        } else {
+            detail = "Check for updates"
+        }
         return .init(id: "updates", title: "Updates", icon: "arrow.down.circle",
-                     value: count.formatted(), detail: count == 0 ? "None found" : "Ready to install",
-                     tone: count == 0 ? .quiet : .normal, help: "Open Updates") { openTool(.updates) }
+                     value: value, detail: detail, tone: currentLibrary && count > 0 ? .normal : .quiet,
+                     help: "Open Updates") { openTool(.updates) }
     }
 
     private var usesTile: DashboardTile.Model {
         guard let summary = model.activitySummary else {
             return .init(id: "uses", title: "Uses · 14 Days", icon: "chart.bar", value: "–",
-                         detail: "Scan agent history in Activity", tone: .quiet, help: "Open Activity") { openTool(.activity) }
+                         detail: "Scan agent history", tone: .quiet, help: "Open Activity") { openTool(.activity) }
         }
         let days = recentCalls(summary)
         let total = days.reduce(0) { $0 + $1.count }
@@ -346,15 +362,20 @@ struct HomeDashboard: View {
                 Button {
                     openSkill(entry.id)
                 } label: {
-                    HStack(spacing: AtlasSpace.s) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(entry.skill.displayName).font(AtlasFont.rowTitle).lineLimit(1)
-                            Text(entry.detail)
-                                .font(AtlasFont.caption)
-                                .foregroundStyle(AtlasColor.muted)
-                                .lineLimit(1)
+                    HStack(spacing: AtlasSpace.m) {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: AtlasSpace.m) {
+                                Text(entry.skill.displayName).font(AtlasFont.rowTitle).fixedSize()
+                                Spacer(minLength: AtlasSpace.s)
+                                Text(entry.detail).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                                    .fixedSize()
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(entry.skill.displayName).font(AtlasFont.rowTitle).lineLimit(1)
+                                Text(entry.detail).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        Spacer(minLength: 2)
                         Text(AtlasClock.relative(entry.date))
                             .font(AtlasFont.caption)
                             .foregroundStyle(AtlasColor.muted)
@@ -365,7 +386,7 @@ struct HomeDashboard: View {
                             .foregroundStyle(AtlasColor.muted)
                             .accessibilityHidden(true)
                     }
-                    .padding(.vertical, AtlasSpace.s)
+                    .frame(minHeight: 36)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(AtlasRowButtonStyle())
@@ -380,28 +401,23 @@ struct HomeDashboard: View {
     // MARK: Discover
 
     /// The second job, as its own section: find something new. Search Skills.sh first, then the
-    /// curated collections, the results and the other places to install from.
+    /// results, the curated collections and the other places to install from.
     private var discover: some View {
         VStack(alignment: .leading, spacing: AtlasSpace.l) {
             if !isEmptyLibrary {
-                VStack(alignment: .leading, spacing: AtlasSpace.xs) {
+                VStack(alignment: .leading, spacing: AtlasSpace.m) {
                     Text("Discover")
                         .atlasHeading()
                         .accessibilityAddTraits(.isHeader)
-                    Text("Find skills on Skills.sh, in collections, or from a link.")
-                        .font(AtlasFont.caption)
-                        .foregroundStyle(AtlasColor.muted)
-                }
-                VStack(alignment: .leading, spacing: AtlasSpace.m) {
                     searchField
                     topics
                 }
+                .padding(.top, AtlasSpace.s)
                 .id(Section.search)
             }
+            DirectoryView(search: search, model: model, openLibrarySkill: openSkill)
             FeaturedCollectionsSection(model: model) { sourcesScrolls += 1 }
                 .id(Section.featured)
-            DirectoryView(search: search, model: model, openLibrarySkill: openSkill)
-                .id(Section.directory)
             DiscoverSourcesSection(model: model, openLibrarySkill: openSkill)
                 .id(Section.sources)
         }
@@ -409,7 +425,7 @@ struct HomeDashboard: View {
 
     private var searchField: some View {
         HomeSearchField(text: $search.query, canSubmit: search.canSubmit, focusTrigger: focusField) {
-            if search.submitFromField() { sourcesScrolls += 1 }
+            if search.submitFromField() { sourcesScrolls += 1 } else { searchSubmissions += 1 }
         }
     }
 
@@ -433,6 +449,7 @@ struct HomeDashboard: View {
                 Button(topic) {
                     search.query = topic
                     search.submit()
+                    searchSubmissions += 1
                 }
                 .help("Search Skills.sh for \(topic.lowercased()) skills")
             }
@@ -555,7 +572,7 @@ private struct DashboardTile: View {
                 Text(tile.detail)
                     .font(AtlasFont.caption)
                     .foregroundStyle(detailColor)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 if let trend = tile.trend {
                     Sparkline(values: trend)
@@ -564,12 +581,12 @@ private struct DashboardTile: View {
                 }
             }
             .padding(AtlasSpace.l)
-            .frame(maxWidth: .infinity, minHeight: 132, maxHeight: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: 112, maxHeight: .infinity, alignment: .topLeading)
             .contentShape(Rectangle())
         }
         .buttonStyle(TileButtonStyle())
         .help(tile.help)
-        .accessibilityLabel("\(tile.title): \(tile.value), \(tile.detail)")
+        .accessibilityLabel(tile.value == "–" ? "\(tile.title), \(tile.detail)" : "\(tile.title): \(tile.value), \(tile.detail)")
     }
 
     private var figureColor: Color {
@@ -641,21 +658,40 @@ private struct HomeSearchField: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(AtlasColor.muted)
                 .accessibilityHidden(true)
-            TextField("Search Skills.sh, or paste a link or npx skills add command", text: $text)
+            TextField("Search Skills.sh", text: $text)
                 .textFieldStyle(.plain)
                 .font(AtlasFont.body)
                 .focused($focused)
                 .onSubmit { if canSubmit { submit() } }
                 .onExitCommand { text = "" }
                 .accessibilityLabel("Search Skills.sh")
+                .help("Search by name or topic, or paste a Skills.sh link or skills add command.")
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                    focused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(AtlasColor.muted)
+                .accessibilityLabel("Clear search")
+                .help("Clear search (Esc)")
+            }
+            Button("Search", action: submit)
+                .buttonStyle(AtlasButtonStyle(prominent: canSubmit))
+                .disabled(!canSubmit)
+                .accessibilityLabel("Submit Skills.sh search")
         }
-        .padding(.horizontal, AtlasSpace.l)
+        .padding(.leading, AtlasSpace.l)
+        .padding(.trailing, AtlasSpace.xs)
         .frame(height: 40)
         .background(AtlasColor.canvas, in: shape)
         .overlay(shape.strokeBorder(focused ? AtlasColor.focus : AtlasColor.border).allowsHitTesting(false))
         .animation(AtlasMotion.press, value: focused)
         .contentShape(shape)
-        .onTapGesture { focused = true }
         // Initial too: a request can arrive while the library is loading, before the field exists.
         .onChange(of: focusTrigger, initial: true) { if focusTrigger > 0 { focused = true } }
     }

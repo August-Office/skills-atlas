@@ -179,7 +179,7 @@ struct DiscoverSourcesSection: View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Install From a Source").font(AtlasFont.label).accessibilityAddTraits(.isHeader)
-                Text("Paste a GitHub or git link, a website that publishes skills (example.com), or a Skills CLI command (npx skills add owner/repo), or choose a ZIP file or folder. Atlas reads the command without running it, and downloads a skill only when you review it.")
+                Text("Paste a Git repository URL, a website that publishes skills, or a Skills CLI command. You can also choose a ZIP file or folder. Atlas reads pasted commands without running them. Choose Review to download a skill before installing it.")
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -218,7 +218,7 @@ struct DiscoverSourcesSection: View {
             Button("List Skills") { Task { await browser.listAddress() } }
                 .buttonStyle(AtlasButtonStyle(prominent: true))
                 .disabled(!browser.canSubmit)
-                .help("Read the list of skills from this link, website or command. GitHub sources and websites use one request. Atlas never runs the command.")
+                .help("See which skills this source contains before choosing one to review.")
             Button("Choose ZIP…") { Task { await browser.choose(zip: true) } }
                 .buttonStyle(AtlasButtonStyle())
                 .disabled(browser.isBusy)
@@ -323,7 +323,7 @@ struct DiscoverSourcesSection: View {
         return HStack(alignment: .firstTextBaseline, spacing: 10) {
             Label {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("From a Skills CLI command. Atlas didn’t run it.").font(AtlasFont.caption).foregroundStyle(AtlasColor.ink)
+                    Text("Atlas read these choices from your command without running it.").font(AtlasFont.caption).foregroundStyle(AtlasColor.ink)
                     Text(parts.joined(separator: " · "))
                         .font(AtlasFont.caption)
                         .foregroundStyle(AtlasColor.muted)

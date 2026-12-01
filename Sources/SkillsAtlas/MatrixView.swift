@@ -24,10 +24,17 @@ struct AvailabilityMatrixView: View {
                 controls(matrix)
                 let rows = filteredRows(matrix)
                 if rows.isEmpty {
-                    ContentUnavailableView(onlyDifferences ? "No Differences" : "No Skills",
-                                           systemImage: onlyDifferences ? "checkmark.seal" : "square.grid.3x3",
-                                           description: Text(onlyDifferences ? "Every copy matches across scopes." : "Nothing matches."))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    let filtered = agent != nil || !search.trimmingCharacters(in: .whitespaces).isEmpty
+                    if matrix.rows.isEmpty {
+                        ContentUnavailableView("No Skills to Compare", systemImage: "square.grid.3x3",
+                                               description: Text("Add a personal or project skill to see it here."))
+                    } else if filtered {
+                        ContentUnavailableView("No Matching Skills", systemImage: "magnifyingglass",
+                                               description: Text("Try changing the filters."))
+                    } else {
+                        ContentUnavailableView("No Differences", systemImage: "checkmark.seal",
+                                               description: Text("The copies Atlas compared all match."))
+                    }
                 } else {
                     table(matrix, rows: rows)
                 }

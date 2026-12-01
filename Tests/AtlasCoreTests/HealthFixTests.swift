@@ -84,6 +84,16 @@ struct HealthFixTests {
         #expect(try Data(contentsOf: folder.appending(path: "SKILL.md")) == Data(original.utf8))
     }
 
+    @Test func preservesQuotedSettingsNextToAFieldThatNeedsRepair() async throws {
+        let home = try Home()
+        defer { home.fixture.cleanUp() }
+        let manifest = "---\nname: Wrong Name\n'disable-model-invocation': true\ndescription: Test repairs.\n---\nInstructions.\n"
+        let folder = try home.skill(".claude/skills/example", manifest: manifest)
+        let (_, fixes) = try await home.fixes()
+        _ = await home.library.applyHealthFixes(fixes)
+        #expect(try Self.text(folder.appending(path: "SKILL.md")).contains("'disable-model-invocation': true"))
+    }
+
     @Test func removesInvisibleCharactersAndHiddenComments() async throws {
         let home = try Home()
         defer { home.fixture.cleanUp() }

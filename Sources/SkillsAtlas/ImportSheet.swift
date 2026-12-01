@@ -227,7 +227,7 @@ struct ImportSheet: View {
                     Text(abbreviatedPath(location.folder))
                         .font(AtlasFont.mono)
                         .textSelection(.enabled)
-                    Text("Atlas backs up this copy before reinstalling its local files. The backup appears in Versions.")
+                    Text("Atlas backs up this copy before reinstalling. You can restore it from Versions.")
                         .font(AtlasFont.caption)
                         .foregroundStyle(AtlasColor.muted)
                 }
@@ -319,7 +319,7 @@ struct ImportSheet: View {
                 AtlasDivider()
                 VStack(alignment: .leading, spacing: AtlasSpace.s) {
                     if let linkedPlan, let place = destinations[linkedPlan.real.agent] {
-                        Label("One copy goes in \(abbreviatedPath(place.deletingLastPathComponent())). The other \(linkedPlan.links.count == 1 ? "folder links" : "\(linkedPlan.links.count) folders link") to it, so every agent reads the same files and an update changes them all.",
+                        Label("One copy goes in \(abbreviatedPath(place.deletingLastPathComponent())). The other \(linkedPlan.links.count == 1 ? "folder links" : "\(linkedPlan.links.count) folders link") to it. Each agent sees updates to that copy.",
                               systemImage: "link")
                             .font(AtlasFont.caption)
                             .foregroundStyle(AtlasColor.muted)
@@ -375,7 +375,7 @@ struct ImportSheet: View {
             Group {
                 if linked.contains(agent) {
                     Label("Linked", systemImage: "link")
-                        .help("This folder is a link to the one copy")
+                        .help("This folder links to the shared copy.")
                 } else if installed.contains(agent) {
                     Label("Installed", systemImage: "checkmark.circle")
                 } else if existing.contains(agent) {
@@ -384,10 +384,10 @@ struct ImportSheet: View {
                 } else if let linkedPlan, !installing {
                     if linkedPlan.real.agent == agent {
                         Label("Copy", systemImage: "folder")
-                            .help("The one real copy goes in this folder")
+                            .help("Atlas saves the shared copy in this folder.")
                     } else if linkedPlan.links.contains(where: { $0.agent == agent }) {
                         Label("Link", systemImage: "link")
-                            .help("This folder gets a link to the copy, not a copy of its own")
+                            .help("Atlas creates a link to the shared copy in this folder.")
                     }
                 }
             }
@@ -475,7 +475,7 @@ struct ImportSheet: View {
            })?.fingerprint {
             await model.recordInstall(
                 folder: URL(fileURLWithPath: firstTarget),
-                skillName: firstName ?? installedSkill.displayName,
+                skillName: firstName,
                 fingerprint: fingerprint,
                 skillID: installedSkill.id,
                 otherFolders: created.filter { $0.path != firstTarget }
@@ -547,7 +547,7 @@ struct ImportSheet: View {
                 Label("Atlas couldn’t review this package: \(message)", systemImage: "exclamationmark.triangle")
                     .fixedSize(horizontal: false, vertical: true)
                 if !isReinstall {
-                    Text("You can still install it. Read its files first.")
+                    Text("Read the package files before deciding whether to install.")
                         .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                 }
             case .reviewed(let review):

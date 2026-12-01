@@ -86,7 +86,10 @@ skill contents. The server limits that:
   Google API keys, Stripe live keys, PEM private keys and JWTs become `[redacted <kind>]`, and each
   result reports a `redactions` count. Obvious placeholders (containing `EXAMPLE`, `YOUR`, `REPLACE`,
   `PLACEHOLDER`, `DUMMY` or `XXXX`) are left alone.
-- **Hidden files** (`.env` and the like) are never returned.
+- **Hidden files** (`.env` and the like) are never returned. Reviews can name a hidden file and
+  report a finding, but omit its text excerpts.
+- **Linked skill folders** work when they contain a regular `SKILL.md`. The server skips manifests
+  that are themselves links and refuses to return file contents if a cached physical folder becomes a link.
 - **Per session**, the server returns at most 100 skill files and sets of instructions, and 20 MB of
   text, counting `read_skill_file` and the instructions in `get_skill` together. After that the agent is
   told to ask you. Long instructions are redacted before they're cut at 256 KB, so a key can't survive

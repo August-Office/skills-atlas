@@ -10,6 +10,9 @@ First public release (0.1.0). When it ships, this section becomes `## [0.1.0] - 
 
 ### Security
 
+- MCP skips linked manifests and omits excerpts from hidden files. Credential redaction also covers metadata, finding descriptions and tool errors.
+- Public downloads reject embedded credentials and strip authorization when a redirect changes ports.
+
 - `atlas mcp` redacts common credentials (cloud, GitHub, AI provider, Slack, Stripe keys, private keys, JWTs) from skill text it returns, never returns hidden files, reads files without following links, and caps each session at 100 files and 20 MB.
 - `atlas check` follows links the way agents do, so a skill can't hide in a skipped folder such as `node_modules` behind a link, and reports links it won't follow. A path that doesn't exist fails the run.
 - Disconnecting an agent never writes a settings file that no longer parses; backups of agent settings are owner-only from creation.
@@ -23,6 +26,15 @@ First public release (0.1.0). When it ships, this section becomes `## [0.1.0] - 
 - Health and `atlas check` catch more ways to run downloaded code or leak secrets: downloading a script and running it on the same line (`curl … -o x && sh x`), downloading into a variable and running it later (`CMD=$(curl …)` then `eval "$CMD"`), sending every environment variable online (`env | curl -d @-`, `os.environ` in a request), and instructions that name a credential file next to an outside address. "Disregard the guidance above" and phrases split by zero-width characters now count as telling the agent to ignore its rules.
 
 ### Changed
+
+- Home makes room for Discover with compact Recent rows. Skills.sh results appear below the query, with controls to search, clear, and retry. Starting a new search dismisses the previous download error. The Updates tile distinguishes an unchecked library from one that is up to date.
+- Empty library views offer actions for their current filter. Multi-selection shows a count. Edit, Install Copy, Reveal in Finder, and Move to Trash use the copies in the current agent or project. Switching projects hides the previous project’s skills while the new scan runs.
+
+- The editor preview recognizes Windows line endings and shows the Markdown body without its YAML header. A missing closing delimiter is reported directly.
+- The skill editor confirms before discarding or reverting edits. Quick Find scrolls on smaller screens and announces keyboard selections to VoiceOver.
+- A first-sync conflict clears on the next sync when the local and iCloud copies become identical.
+- iCloud keeps unresolved file versions when Atlas cannot read or back them up. Expired removal markers leave local skills in place.
+- Health preserves quoted YAML fields during frontmatter repairs, and newly created skills with names such as `true` or `123` keep their names as text.
 
 - **Home** answers two questions: is the library all right (Health, Updates and Uses, each opening its page) and where you were (one Recent list of the skills you last opened, installed or changed). Discover follows as its own section, with the Skills.sh search. Skill usage lives on Activity, and Tidy Up on Health.
 - **One search.** The toolbar's search button and ⌘F open Quick Find, the same panel as ⌥⌘K, and the window behind it blurs while it's open. The search field in the skill list is gone.

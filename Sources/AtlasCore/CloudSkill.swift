@@ -115,9 +115,14 @@ struct CloudSkill {
             case .typeDirectory:
                 entries.append(Entry(path: path, contents: nil, executeBits: nil))
             case .typeRegular:
-                let size = (attributes[.size] as? NSNumber)?.intValue ?? 0
-                guard size <= Self.maxContentBytes - bytes else { throw Self.tooLarge }
-                let content = try Data(contentsOf: file)
+                let content: Data
+                do {
+                    content = try PackageFileReader.read(root: root, path: path, limit: Self.maxContentBytes - bytes)
+                } catch PackageFileReader.Failure.tooLarge {
+                    throw Self.tooLarge
+                } catch {
+                    throw AtlasError("iCloud sync couldn’t read a regular file at \(path).")
+                }
                 bytes += content.count
                 let execute = (attributes[.posixPermissions] as? NSNumber)?.intValue ?? 0
                 entries.append(Entry(path: path, contents: content, executeBits: execute & 0o111))
@@ -312,26 +317,23 @@ struct CloudSkillStore {
         let version: NSFileVersion?
     }
 
-    /// The current version of `filename` and every unresolved conflicting version. Versions that
-    /// can't be read as a skill are left out.
-    func conflictingVersions(filename: String) throws -> [FileVersion] {
-        try coordinate(reading: folder.appending(path: filename)) { url in
-            let current = FileVersion(skill: try CloudSkill(data: Data(contentsOf: url)),
-                                      modified: NSFileVersion.currentVersionOfItem(at: url)?.modificationDate, version: nil)
-            let others = (NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? []).compactMap { other -> FileVersion? in
-                guard let data = try? Data(contentsOf: other.url), let skill = try? CloudSkill(data: data) else { return nil }
-                return FileVersion(skill: skill, modified: other.modificationDate, version: other)
+    /// Keep the versions locked from enumeration through backup and selection. A version that
+    /// cannot be read or backed up must remain unresolved for a later attempt.
+    func resolveVersions(filename: String, choosing: ([FileVersion]) throws -> FileVersion) throws {
+        try coordinate(writing: folder.appending(path: filename), options: .forMerging) { url in
+            let conflicts = NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? []
+            guard !conflicts.isEmpty else { return }
+            func snapshot(at url: URL, version: NSFileVersion?, modified: Date?) throws -> FileVersion {
+                guard let data = readSmallFile(url, limit: CloudSkill.maxEncodedBytes) else {
+                    throw AtlasError("Atlas couldn’t read an iCloud version. It kept all versions for another sync.")
+                }
+                return try FileVersion(skill: CloudSkill(data: data), modified: modified, version: version)
             }
-            return [current] + others
-        }
-    }
-
-    /// Makes `chosen` the file's contents and marks every conflicting version resolved.
-    func keep(_ chosen: FileVersion, filename: String) throws {
-        try coordinate(writing: folder.appending(path: filename), options: .forReplacing) { url in
+            let current = try snapshot(at: url, version: nil, modified: NSFileVersion.currentVersionOfItem(at: url)?.modificationDate)
+            let others = try conflicts.map { try snapshot(at: $0.url, version: $0, modified: $0.modificationDate) }
+            let chosen = try choosing([current] + others)
             if let version = chosen.version { try version.replaceItem(at: url, options: []) }
-            for other in NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? [] { other.isResolved = true }
-            try NSFileVersion.removeOtherVersionsOfItem(at: url)
+            for conflict in conflicts { conflict.isResolved = true }
         }
     }
 
@@ -362,7 +364,15 @@ struct CloudSkillStore {
         }
     }
 
-    func remove(_ key: CloudSkillKey) throws { try remove(filename: key.filename) }
+    /// A first-format file may receive another Mac's edit while migration is saving its backup.
+    func remove(_ key: CloudSkillKey, ifMatching digest: String) throws {
+        try coordinate(writing: folder.appending(path: key.filename), options: .forDeleting) { url in
+            guard try readSnapshot(at: url).digest == digest else {
+                throw AtlasError("The iCloud copy changed during migration. Try syncing again.")
+            }
+            try FileManager.default.removeItem(at: url)
+        }
+    }
 
     /// Removes `filename`, or its placeholder when it hasn't downloaded. Nothing there is fine.
     func remove(filename: String) throws {
@@ -383,13 +393,15 @@ struct CloudSkillStore {
         }
     }
 
-    /// The marker for `name`, or nil while it's downloading or when it can't be read.
-    func readRemoval(for name: String) -> CloudRemoval? {
+    /// The marker for `name`, or nil while it is downloading.
+    func readRemoval(for name: String) throws -> CloudRemoval? {
         let url = folder.appending(path: Self.removalFilename(name))
-        guard (try? isDownloaded(url)) == true else { return nil }
-        return try? coordinate(reading: url) { url in
-            guard let data = readSmallFile(url, limit: 64 * 1024) else { return nil }
-            return try? CloudSkill.decoder().decode(CloudRemoval.self, from: data)
+        guard try isDownloaded(url) else { return nil }
+        return try coordinate(reading: url) { url in
+            guard let data = readSmallFile(url, limit: 64 * 1024) else {
+                throw AtlasError("Atlas couldn’t read the iCloud removal marker.")
+            }
+            return try CloudSkill.decoder().decode(CloudRemoval.self, from: data)
         }
     }
 

@@ -164,6 +164,9 @@ final class LibraryModel {
     private(set) var hasLoadedPluginCache = false
     private(set) var recentlyOpened = UserDefaults.standard.dictionary(forKey: "recentSkillViews") as? [String: Date] ?? [:]
     private(set) var project: URL?
+    /// The project represented by the published skills while another project is being scanned.
+    private var scannedProject: URL?
+    var hasLoadedProject: Bool { hasLoaded && scannedProject == project }
     private(set) var iCloudEnabled = UserDefaults.standard.bool(forKey: "iCloudSyncEnabled")
     private(set) var iCloudWorking = false { didSet { updateICloudSyncing() } }
     /// What the interface shows as "Syncing…": a pass that has run for half a second. Most passes
@@ -379,8 +382,12 @@ final class LibraryModel {
     }
 
     func edit(_ location: SkillLocation) {
+        edit(file: location.file, name: location.manifest.name)
+    }
+
+    func edit(file: URL, name: String) {
         Task {
-            do { editing = EditorRequest(location: location, document: try await library.edit(location.file)) }
+            do { editing = EditorRequest(file: file, name: name, document: try await library.edit(file)) }
             catch { notification = error.localizedDescription }
         }
     }
@@ -461,6 +468,7 @@ final class LibraryModel {
             } else {
                 AtlasPerf.mark("reload: catalog unchanged, nothing published")
             }
+            if scannedProject != snapshot { scannedProject = snapshot }
             if !hasLoaded {
                 AtlasPerf.mark("hasLoaded")
                 hasLoaded = true
@@ -1008,8 +1016,9 @@ final class LibraryModel {
 }
 
 struct EditorRequest: Identifiable {
-    var id: String { location.id }
-    let location: SkillLocation
+    var id: String { file.path }
+    let file: URL
+    let name: String
     let document: EditableSkill
 }
 

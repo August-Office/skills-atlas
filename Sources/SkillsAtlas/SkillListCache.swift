@@ -6,6 +6,7 @@ import Foundation
 final class VisibleSkills: Sendable {
     let skills: [Skill]
     let ids: [String]
+    let idSet: Set<String>
     /// The agent set most skills in the list share.
     let usualAgents: [Agent]
 
@@ -13,6 +14,7 @@ final class VisibleSkills: Sendable {
     init(_ skills: [Skill], agentSets: [[Agent]]) {
         self.skills = skills
         ids = skills.map(\.id)
+        idSet = Set(ids)
         var counts: [[Agent]: Int] = [:]
         for agents in agentSets { counts[agents, default: 0] += 1 }
         usualAgents = counts.max { $0.value < $1.value }?.key ?? []
@@ -58,7 +60,7 @@ final class SkillListCache {
     private var libraryOnlyVersion = -1
 
     func visible(model: LibraryModel, filter: LibraryFilter, search: String, recentOnly: Bool, sort: LibrarySort) -> VisibleSkills {
-        guard filter.showsSkills else { return .empty }
+        guard filter.showsSkills, !filter.isProject || model.hasLoadedProject else { return .empty }
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         // Favourites only matter to the Favourites list, so other lists don't rebuild when one changes.
         let favourites = filter == .favourites ? model.favourites : []
@@ -84,6 +86,7 @@ final class SkillListCache {
 
     /// How many skills a filter holds. Counted once per catalog or favourites change, not once per render.
     func count(for filter: LibraryFilter, model: LibraryModel) -> Int {
+        if filter.isProject && !model.hasLoadedProject { return 0 }
         let key = CountKey(version: model.skillsVersion, favourites: model.favourites)
         if key != countKey {
             countKey = key

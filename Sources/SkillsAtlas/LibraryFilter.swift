@@ -12,6 +12,20 @@ enum LibraryFilter: Hashable {
         if case .agent = self { true } else { false }
     }
 
+    var isProject: Bool {
+        if case .project = self { true } else { false }
+    }
+
+    /// The copies the list is showing for a row action.
+    func includesLocation(_ location: SkillLocation) -> Bool {
+        switch self {
+        case .agent(let agent): location.scope != .cache && location.agents.contains(agent)
+        case .project: location.scope == .project
+        case .cache: location.scope == .cache
+        default: true
+        }
+    }
+
     var title: String {
         switch self {
         case .home: "Home"
@@ -50,9 +64,7 @@ enum LibraryFilter: Hashable {
         case .all: !skill.isCacheOnly
         case .favourites: favourites.contains(skill.id)
         case .variants: skill.hasDifferentPackages && !skill.isCacheOnly
-        case .cache: skill.locations.contains { $0.scope == .cache }
-        case .agent(let agent): skill.locations.contains { $0.scope != .cache && $0.agents.contains(agent) }
-        case .project: skill.locations.contains { $0.scope == .project }
+        case .cache, .agent, .project: skill.locations.contains(where: includesLocation)
         }
     }
 }

@@ -21,19 +21,23 @@ enum SnapshotCapture {
         window.makeKeyAndOrderFront(nil)
     }
 
-    /// Scrolls the sidebar's scroll view, the one inside the window's leading 260 pt.
-    static func scrollLeadingScrollView(toBottom: Bool) {
-        guard let root = NSApp.windows.first(where: { $0.isVisible && $0.sheetParent == nil })?.contentView else { return }
+    /// Finds the sidebar by its position in the window, including when the sidebar is resized.
+    static func scrollLeadingScrollView(toBottom: Bool) -> CGFloat {
+        guard let root = NSApp.windows.first(where: { $0.isVisible && $0.sheetParent == nil })?.contentView else { preconditionFailure("Missing snapshot window") }
         func scrollViews(in view: NSView) -> [NSScrollView] {
             (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrollViews(in:))
         }
         let all = scrollViews(in: root)
-        guard let scroll = all.first(where: { $0.convert($0.bounds, to: nil).maxX <= 260 }),
-              let document = scroll.documentView else { return }
+        guard let scroll = all.first(where: { view in
+            let frame = view.convert(view.bounds, to: root)
+            return abs(frame.minX - root.bounds.minX) <= 2 && frame.width < root.bounds.width / 2
+        }), let document = scroll.documentView else { preconditionFailure("Missing sidebar scroll view") }
         let bottom = max(0, document.frame.height - scroll.contentView.bounds.height)
         let y = document.isFlipped ? (toBottom ? bottom : 0) : (toBottom ? 0 : bottom)
+        let start = scroll.contentView.bounds.minY
         scroll.contentView.scroll(to: NSPoint(x: scroll.contentView.bounds.minX, y: y))
         scroll.reflectScrolledClipView(scroll.contentView)
+        return abs(scroll.contentView.bounds.minY - start)
     }
 
     /// Clicks at a point measured from the window's top-left corner, to check where click areas are.
@@ -118,7 +122,7 @@ enum SnapshotCapture {
 
 extension SnapshotFixture {
     /// A library that reads only the fixture home and keeps its state in a fresh scratch folder.
-    /// Saved preferences are cleared by scripts/snapshots.sh before each run (`defaults delete`).
+    /// The screenshot script gives each fixture launch its own preferences folder.
     /// Returns nil when `ATLAS_SNAPSHOT_FIXTURE` is not set.
     static func makeLibrary() -> Library? {
         guard let home = FixtureMode.home else { return nil }

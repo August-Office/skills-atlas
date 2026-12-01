@@ -9,7 +9,7 @@ public protocol HTTPTransport: Sendable {
 }
 
 /// Which redirects a transport follows. Redirects never leave HTTPS, and an `Authorization`
-/// header is dropped whenever one changes host.
+/// header is dropped whenever one changes origin.
 public enum RedirectPolicy: Sendable {
     /// Only to these hosts.
     case hosts(Set<String>)
@@ -20,13 +20,13 @@ public enum RedirectPolicy: Sendable {
     case anyHTTPS
 
     func permits(from source: URL?, to url: URL) -> Bool {
-        guard url.scheme?.lowercased() == "https" else { return false }
-        let host = url.host()?.lowercased()
+        guard url.scheme?.lowercased() == "https", let host = url.host()?.lowercased(), !host.isEmpty,
+              url.user == nil, url.password == nil else { return false }
         switch self {
-        case .hosts(let hosts): return hosts.contains(host ?? "")
+        case .hosts(let hosts): return hosts.contains(host)
         case .sameOrigin:
-            return host != nil && host == source?.host()?.lowercased()
-                && (source?.port ?? 443) == (url.port ?? 443) && url.user == nil && url.password == nil
+            return source?.scheme?.lowercased() == "https" && host == source?.host()?.lowercased()
+                && (source?.port ?? 443) == (url.port ?? 443)
         case .anyHTTPS: return true
         }
     }
@@ -43,7 +43,7 @@ public struct URLSessionTransport: HTTPTransport {
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = resourceTimeout ?? timeout * 4
         configuration.httpCookieStorage = nil
-        if case .sameOrigin = redirects { configuration.urlCredentialStorage = nil }
+        configuration.urlCredentialStorage = nil
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         session = URLSession(configuration: configuration, delegate: Redirects(policy: redirects), delegateQueue: nil)
@@ -56,8 +56,8 @@ public struct URLSessionTransport: HTTPTransport {
 
     public func send(_ request: URLRequest, limit: Int) async throws -> (Data, HTTPURLResponse) {
         try FixtureMode.requireNetwork()
-        guard request.url?.scheme?.lowercased() == "https" else {
-            throw AtlasError("Atlas only downloads over HTTPS.")
+        guard let url = request.url, RedirectPolicy.anyHTTPS.permits(from: nil, to: url) else {
+            throw AtlasError("Atlas needs an HTTPS download URL without embedded credentials.")
         }
         let (bytes, response) = try await session.bytes(for: request)
         guard let response = response as? HTTPURLResponse else {
@@ -86,9 +86,9 @@ public struct URLSessionTransport: HTTPTransport {
             guard let url = request.url, policy.permits(from: task.originalRequest?.url, to: url) else {
                 return completionHandler(nil)
             }
-            // Never carry credentials to another host.
+            // Ports are part of the origin, even when the DNS name stays the same.
             var next = request
-            if url.host?.lowercased() != task.originalRequest?.url?.host?.lowercased() {
+            if !RedirectPolicy.sameOrigin.permits(from: task.originalRequest?.url, to: url) {
                 next.setValue(nil, forHTTPHeaderField: "Authorization")
             }
             completionHandler(next)

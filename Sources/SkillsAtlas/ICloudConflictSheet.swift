@@ -19,7 +19,7 @@ struct ICloudConflictSheet: View {
         VStack(alignment: .leading, spacing: AtlasSpace.l) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Resolve iCloud Conflicts").atlasHeading().accessibilityAddTraits(.isHeader)
-                Text("These skills changed on this Mac and on another Mac since they last synced, so Atlas kept both. Compare them and keep one. The other is saved in Earlier Versions on this Mac.")
+                Text("Compare the copy on this Mac with the one in iCloud. Choose which to sync. Atlas saves the other in Earlier Versions on this Mac.")
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -46,9 +46,9 @@ struct ICloudConflictSheet: View {
                 Button("Done") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 if let selected {
-                    Button("Keep iCloud’s") { resolve(selected, keep: .iCloud) }
+                    Button("Keep iCloud Copy") { resolve(selected, keep: .iCloud) }
                         .help("Install the iCloud copy on this Mac. This Mac’s copy is saved in Earlier Versions.")
-                    Button("Keep This Mac’s") { resolve(selected, keep: .thisMac) }
+                    Button("Keep This Mac’s Copy") { resolve(selected, keep: .thisMac) }
                         .help("Upload this Mac’s copy to iCloud. The iCloud copy is saved in Earlier Versions.")
                 }
             }
@@ -157,11 +157,11 @@ struct ICloudConflictSheet: View {
 extension ICloudConflict {
     /// The wording everywhere that offers Resolve…: Home, Health and the iCloud popover.
     static func headline(count: Int) -> String {
-        count == 1 ? "1 skill changed here and on another Mac" : "\(count) skills changed here and on another Mac"
+        count == 1 ? "1 skill has conflicting copies" : "\(count) skills have conflicting copies"
     }
 
     static func explanation(count: Int) -> String {
-        "Atlas kept both copies and stopped syncing \(count == 1 ? "it" : "them") until you choose one."
+        "Atlas kept both copies. To resume syncing, choose a version\(count == 1 ? "" : " for each skill")."
     }
 
     static let resolveHelp = "Compare this Mac’s copy with iCloud’s and keep one"

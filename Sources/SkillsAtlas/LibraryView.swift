@@ -33,6 +33,10 @@ struct LibraryView: View {
     @Namespace var sidebarSelection
     @State var cache = SkillListCache()
 
+    #if DEBUG
+    @Environment(\.openSettings) var openSnapshotSettings
+    #endif
+
     var currentFilter: LibraryFilter { filter ?? .home }
 
     /// The list for the current filter, query and sort. Cached, so a render that changes none of
@@ -120,7 +124,7 @@ struct LibraryView: View {
         .sheet(item: $model.removing) { RemoveSkillSheet(request: $0, model: model) }
         .sheet(item: $model.bulkRemoval) { BulkRemoveSheet(request: $0, model: model) }
         .sheet(item: $model.editing) { SkillEditorView(request: $0, model: model) }
-        .sheet(isPresented: $model.creatingSkill) { NewSkillSheet(model: model) }
+        .sheet(isPresented: $model.creatingSkill, onDismiss: model.runAfterSheet) { NewSkillSheet(model: model) }
         .sheet(item: $model.planRequest) { PlanReviewSheet(request: $0, model: model) }
         .sheet(isPresented: $model.showingCollections, onDismiss: model.runAfterSheet) { CollectionsView(model: model) }
         .sheet(isPresented: $model.showingMatrix) { AvailabilityMatrixView(model: model) }
@@ -213,7 +217,7 @@ struct LibraryView: View {
             HealthView(model: model, openSkill: { openLibrary(skillID: $0, tab: $1, locationID: $2) },
                        openUpdates: { filter = .updates })
         default:
-            if skills.isEmpty && !model.loading {
+            if skills.isEmpty {
                 // Nothing to choose, so no inspector beside it: the empty state takes the page.
                 libraryList(skills)
             } else {
@@ -348,21 +352,22 @@ struct LibraryView: View {
     /// Delete key and the bulk panel's button. One selected skill keeps the per-copy sheet.
     func reviewBulkRemoval(_ skills: [Skill]) {
         guard currentFilter.showsSkills, currentFilter != .cache else { return }
-        let chosen = skills.filter { model.multiSelection.contains($0.id) }
-        if chosen.count > 1 {
-            var projectOnly = false
-            if case .project = currentFilter { projectOnly = true }
-            model.bulkRemoval = BulkRemovalRequest(skills: chosen, agent: currentAgent, projectOnly: projectOnly)
-        } else if let skill = skills.first(where: { $0.id == model.selectedSkillID }) {
-            // Nothing to remove (built in, a plugin's, or inside a linked folder): say so with the
-            // system beep rather than ignoring the key. The context menu gives the reason.
-            guard skill.locations.contains(where: \.canRemove) else { NSSound.beep(); return }
-            if let agent = currentAgent {
-                // Even for one skill, the Delete key in an agent view only offers that agent's copies.
-                model.bulkRemoval = BulkRemovalRequest(skills: [skill], agent: agent, projectOnly: false)
-            } else {
-                model.reviewRemoval(of: skill)
-            }
+        let ids = model.multiSelection
+        let chosen = skills.filter { ids.isEmpty ? $0.id == model.selectedSkillID : ids.contains($0.id) }
+        reviewRemoval(chosen)
+    }
+
+    private func reviewRemoval(_ chosen: [Skill]) {
+        guard let first = chosen.first else { return }
+        if currentFilter == .cache { return }
+        let request = BulkRemovalRequest(skills: chosen, agent: currentAgent, projectOnly: currentFilter.isProject)
+        guard chosen.contains(where: { skill in
+            skill.locations.contains { currentFilter.includesLocation($0) && $0.canRemove }
+        }) else { NSSound.beep(); return }
+        if chosen.count > 1 || currentFilter.isAgent || currentFilter.isProject {
+            model.bulkRemoval = request
+        } else {
+            model.reviewRemoval(of: first)
         }
     }
 
@@ -377,38 +382,32 @@ struct LibraryView: View {
 
     private func libraryList(_ skills: [Skill]) -> some View {
         @Bindable var model = model
+        let visible = self.visible
+        let showScope = currentFilter == .all && (!skills.isEmpty || recentOnly)
+        let showSort = skills.count > 1
 
         return VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 12) {
-                // The screen's name is in the toolbar, and search lives there too (⌥⌘K), so the list
-                // keeps only its scope switch and its sort.
-                HStack(spacing: AtlasSpace.s) {
-                    recentSwitch
-                    Spacer(minLength: AtlasSpace.s)
-                    Menu {
-                        Picker("Sort By", selection: $sortOrder) {
-                            ForEach(LibrarySort.allCases) { Text($0.title).tag($0.rawValue) }
+            if showScope || showSort || currentFilter == .cache {
+                VStack(alignment: .leading, spacing: AtlasSpace.m) {
+                    if showScope || showSort {
+                        HStack(spacing: AtlasSpace.s) {
+                            recentSwitch
+                            Spacer(minLength: AtlasSpace.s)
+                            if showSort { sortMenu }
                         }
-                        .pickerStyle(.inline)
-                    } label: {
-                        Label("Sort", systemImage: "arrow.up.arrow.down")
-                            .labelStyle(.iconOnly)
                     }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .help("Sort skills")
+                    if currentFilter == .cache { PluginCacheSummary(model: model) }
                 }
-                if currentFilter == .cache {
-                    PluginCacheSummary(model: model)
-                }
+                .padding(AtlasSpace.l)
+                AtlasDivider()
             }
-            .padding(AtlasSpace.l)
-
-            AtlasDivider()
             if currentFilter == .cache && !model.hasLoadedPluginCache {
                 AtlasProgress("Scanning plugin cache…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if !model.hasLoaded && model.loading {
+            } else if currentFilter.isProject && !model.hasLoadedProject {
+                AtlasProgress("Scanning project…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if !model.hasLoaded {
                 AtlasProgress("Scanning this Mac…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if skills.isEmpty {
@@ -417,10 +416,7 @@ struct LibraryView: View {
                 } description: {
                     Text(emptyLibraryDetail)
                 } actions: {
-                    if currentFilter == .all || currentFilter.isAgent {
-                        Button("Install from a Folder…") { model.chooseImport() }
-                            .buttonStyle(AtlasButtonStyle())
-                    }
+                    emptyLibraryActions
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -428,9 +424,10 @@ struct LibraryView: View {
                     // Never hand the table an ID it doesn't contain: AppKit would clear it mid-update.
                     let selection = Binding<Set<String>>(
                         get: {
-                            let visible = model.multiSelection.filter { id in skills.contains { $0.id == id } }
-                            if visible.count > 1 { return visible }
-                            return skills.contains { $0.id == model.selectedSkillID } ? [model.selectedSkillID!] : []
+                            let selected = model.multiSelection.intersection(visible.idSet)
+                            if selected.count > 1 { return selected }
+                            guard let id = model.selectedSkillID, visible.idSet.contains(id) else { return [] }
+                            return [id]
                         },
                         set: { ids in
                             if ids.count > 1 {
@@ -449,7 +446,10 @@ struct LibraryView: View {
                             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                             // Spacing and the avatar column separate rows; lines between them only added noise.
                             .listRowSeparator(.hidden)
-                            .contextMenu { SkillRowMenu(skill: skill, model: model) }
+                            .contextMenu {
+                                SkillRowMenu(skill: skill, model: model, filter: currentFilter,
+                                            remove: { reviewRemoval([skill]) })
+                            }
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
@@ -483,6 +483,8 @@ struct LibraryView: View {
                     AtlasProgress("Scanning")
                 } else if let summary = model.removalSummary {
                     Label(summary, systemImage: "checkmark.circle")
+                } else if model.multiSelection.count > 1 {
+                    Text("\(model.multiSelection.count) of \(skills.count) selected")
                 } else {
                     Text("\(skills.count) \(skills.count == 1 ? "skill" : "skills")")
                 }
@@ -528,21 +530,56 @@ struct LibraryView: View {
         .background(AtlasColor.canvas)
     }
 
+    private var sortMenu: some View {
+        Menu {
+            Picker("Sort By", selection: $sortOrder) {
+                ForEach(LibrarySort.allCases) { Text($0.title).tag($0.rawValue) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Label("Sort Skills", systemImage: "arrow.up.arrow.down").labelStyle(.iconOnly)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .accessibilityValue((LibrarySort(rawValue: sortOrder) ?? .name).title)
+        .help("Sort skills")
+    }
+
+    @ViewBuilder
+    private var emptyLibraryActions: some View {
+        let hasSkills = cache.count(for: .all, model: model) > 0
+        HStack {
+            if hasSkills {
+                Button("Show All Skills") { openLibrary() }
+            }
+            if (currentFilter == .all && !hasSkills) || currentFilter.isAgent || currentFilter.isProject {
+                Button("Install from a Folder…") { model.chooseImport() }
+            }
+            if !hasSkills && !currentFilter.isAgent && !currentFilter.isProject {
+                Button("Find on Skills.sh") {
+                    filter = .home
+                    homeRequest = .searchSkillsSh
+                }
+            }
+        }
+        .buttonStyle(AtlasButtonStyle())
+    }
+
     private var emptyLibraryDetail: String {
         switch currentFilter {
         case .favourites: "Choose Add to Favourites on a skill to keep it here."
-        case .all where recentOnly: "Skills installed or first seen in the last two weeks appear here."
+        case .all where recentOnly: "New skills appear here for two weeks after installation."
         case .variants: "All copies of each skill match, including their supporting files."
         case .cache: "Codex hasn’t cached any plugin skills on this Mac."
-        case .agent(let agent): "Install a skill for \(agent.name) or add a project in the sidebar."
-        case .project: "This project has no skill folders yet. Install a skill and choose this project."
-        default: "Install a skill from a folder, or find one on Home."
+        case .agent(let agent): "To install a skill for \(agent.name), select the agent in the install window."
+        case .project: "To install a skill here, select this project in the install window."
+        default: "Choose a folder containing SKILL.md or search the skills directory."
         }
     }
 
     private var emptyLibraryTitle: String {
         switch currentFilter {
-        case .all where recentOnly: "Nothing New"
+        case .all where recentOnly: "No Recently Added Skills"
         case .home, .activity, .recentChanges, .updates, .health, .all: "No Skills Yet"
         case .favourites: "No Favourites"
         case .variants: "No Different Versions"

@@ -38,8 +38,8 @@ struct PluginCacheReviewSheet: View {
                 Label("No cached plugin versions found.", systemImage: "shippingbox")
             } else {
                 Text(removable.isEmpty
-                     ? "There’s nothing to clean up. Atlas keeps versions that Codex may still need."
-                     : "These older versions have a newer copy in the cache and nothing reads from them, so they’re safe to move to Trash. Each includes all its skills and supporting files.")
+                     ? "Atlas found no unused versions to remove."
+                     : "Choose the older versions to move to Trash, including their skills and supporting files. Atlas lists a version for removal only when a newer one exists and no agent or project uses it.")
                 if versions.count > 8 {
                     AtlasSearchField(prompt: "Find a plugin", accessibilityTitle: "Find a Plugin", text: $search, focus: $searchFocused)
                         .disabled(moving)
@@ -84,7 +84,7 @@ struct PluginCacheReviewSheet: View {
                 }.frame(maxHeight: 72)
             }
             if !protected.isEmpty && !loading {
-                Text(copiedCommand.map { "Copied the uninstall command for " + $0 + ". Running it removes the plugin and its cache." } ?? "If you no longer use a plugin, its menu can copy the Codex command to uninstall it along with its cache.")
+                Text(copiedCommand.map { "Copied the uninstall command for " + $0 + ". Running it removes the plugin and its cache." } ?? "To uninstall a plugin and remove its cache, open its menu and choose Copy Plugin Uninstall Command.")
                     .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
             }
             Divider()
@@ -214,8 +214,8 @@ struct PluginCacheSummary: View {
                 }
                 Label {
                     Text(removable.isEmpty
-                         ? "Nothing to clean up. Every cached version is current, in use, or one Atlas can’t verify, so it stays."
-                         : "\(removable.count) older \(removable.count == 1 ? "version has" : "versions have") a newer copy in the cache and no agent or project reads from \(removable.count == 1 ? "it" : "them"). Moving them to Trash is safe, and you can put them back from Trash.")
+                         ? "Atlas keeps current versions, versions still in use and any version it can’t verify."
+                         : "\(removable.count) older \(removable.count == 1 ? "version has" : "versions have") a newer copy in the cache and no agent or project reads from \(removable.count == 1 ? "it" : "them"). You can restore \(removable.count == 1 ? "it" : "them") from Trash.")
                 } icon: {
                     Image(systemName: removable.isEmpty ? "checkmark.shield" : "arrow.3.trianglepath")
                 }

@@ -53,9 +53,9 @@ struct MCPSettingsView: View {
         Form {
             Section {
                 Text("""
-                    Agents connected to Atlas can search every skill on this Mac, read a skill’s files, \
-                    review a folder before you install it and run health checks. The server only reads: \
-                    installing, updating and removing skills stay here, behind a review.
+                    Connected agents can search your library, review a skill folder before installation and run health checks. \
+                    You can also let them read skill files. \
+                    Review installs, updates and removals in the app.
                     """)
                 .foregroundStyle(AtlasColor.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -73,15 +73,15 @@ struct MCPSettingsView: View {
                 } header: {
                     Text("Agents")
                 } footer: {
-                    Text("Atlas adds one entry, named \(MCPClient.serverName), and backs up the file first. Restart the agent to load the server.")
+                    Text("Atlas backs up the agent’s settings before adding the \(MCPClient.serverName) entry. Restart the agent to load it.")
                         .foregroundStyle(AtlasColor.muted)
                 }
                 Section {
                     Toggle("Let Agents Read Skill Files", isOn: $allowFileContents)
                 } footer: {
                     Text(allowFileContents
-                         ? "Agents can read a skill’s instructions and the text files in its package."
-                         : "Agents see names, descriptions, locations and review results, but no instructions or file contents. Reconnect each agent to apply.")
+                         ? "Agents can read skill instructions and package text files. Reconnect each agent after changing this setting."
+                         : "Agents can see names, descriptions, locations and findings. Reconnect each agent to turn off access to instructions and file contents.")
                         .foregroundStyle(AtlasColor.muted)
                 }
                 Section {

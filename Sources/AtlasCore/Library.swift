@@ -82,14 +82,15 @@ public actor Library {
         activityIndex = ActivityIndex(file: stateDirectory.appending(path: "activity.json"))
     }
 
-    public func scan(project: URL? = nil, includePluginCache: Bool = false, iCloudEnabled: Bool = false) -> Catalog {
-        scan(project: project, includePluginCache: includePluginCache, iCloudEnabled: iCloudEnabled) { _ in true }
+    public func scan(project: URL? = nil, includePluginCache: Bool = false, iCloudEnabled: Bool = false,
+                     allowLinkedManifests: Bool = true) -> Catalog {
+        scan(project: project, includePluginCache: includePluginCache, iCloudEnabled: iCloudEnabled, allowLinkedManifests: allowLinkedManifests) { _ in true }
     }
 
     /// Scans only the roots `including` accepts. Callers that scan many project scopes use it to
     /// skip the personal roots they already have, which otherwise made each scope a full rescan.
     func scan(project: URL?, includePluginCache: Bool = false, iCloudEnabled: Bool = false,
-              including: (SkillRoot) -> Bool) -> Catalog {
+              allowLinkedManifests: Bool = true, including: (SkillRoot) -> Bool) -> Catalog {
         var issues: [ScanIssue] = []
         var history = History()
         var canSave = true
@@ -134,8 +135,9 @@ public actor Library {
                     continue
                 }
                 do {
-                    let readable = try readableManifest(file)
-                    let data = try Data(contentsOf: readable)
+                    let readable = allowLinkedManifests ? try readableManifest(file) : folder.resolvingSymlinksInPath().appending(path: "SKILL.md")
+                    let data = try PackageFileReader.read(root: readable.deletingLastPathComponent(),
+                                                          path: readable.lastPathComponent, limit: PackageFileReader.manifestLimit)
                     let cached = scannedManifests[file.path]
                     let manifest: SkillManifest
                     if let cached, cached.digest == SHA256.hash(data: data) {
@@ -219,12 +221,18 @@ public actor Library {
         return Catalog(skills: SkillGrouping.group(locations), issues: issues)
     }
 
-    public func inspect(folder: URL) throws -> SkillManifest {
-        try loadManifest(folder, file: folder.appending(path: "SKILL.md"))
+    public func inspect(folder: URL, allowLinkedManifest: Bool = true) throws -> SkillManifest {
+        if allowLinkedManifest { return try loadManifest(folder, file: folder.appending(path: "SKILL.md")) }
+        return try SkillManifest.read(PackageFileReader.manifestData(in: folder), fallback: folder.lastPathComponent)
     }
 
     public func instructions(for file: URL) throws -> SkillInstructions {
         try SkillInstructions.read(Data(contentsOf: readableManifest(file)))
+    }
+
+    /// Uses the physical location recorded during a scan. A subsequent symlink can't redirect the read.
+    public func packageInstructions(in resolvedFolder: URL) throws -> SkillInstructions {
+        try SkillInstructions.read(PackageFileReader.manifestData(in: resolvedFolder, requirePhysicalPackage: true))
     }
 
     /// Everything in a package, including hidden files, plus what Atlas leaves out.
@@ -442,7 +450,7 @@ public actor Library {
             // resolvingSymlinksInPath leaves a dangling link unresolved.
             throw AtlasError("SKILL.md is a link to a file that no longer exists.")
         }
-        guard info.st_mode & S_IFMT == S_IFREG, info.st_size <= 2_000_000
+        guard info.st_mode & S_IFMT == S_IFREG, info.st_size <= PackageFileReader.manifestLimit
         else { throw AtlasError("SKILL.md must be a regular text file under 2 MB.") }
         return resolved
     }

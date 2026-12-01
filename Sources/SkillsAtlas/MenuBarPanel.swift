@@ -149,7 +149,7 @@ struct MenuBarPanel: View {
             model.tidyingUp = true
         }
         .disabled(model.presentsSheet || model.tidyUpPlan?.isEmpty != false)
-        .help("Fix the problems Atlas can fix safely and keep one copy of skills saved more than once")
+        .help("Review suggested fixes and skills you can reduce to a single copy.")
         MenuBarRow(icon: LibraryFilter.updates.icon, title: "Updates", detail: updatesDetail.text,
                    detailTint: updatesDetail.attention ? AtlasColor.warning : nil, chevron: true) { show(.updates) }
         projectRow

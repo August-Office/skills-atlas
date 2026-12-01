@@ -245,7 +245,7 @@ struct NoFindingsView: View {
             Label("No issues found by these checks in \(subject).", systemImage: "checkmark.circle")
                 .font(AtlasFont.rowTitle)
             if listsChecks {
-                Text("That means none of these patterns matched. It doesn’t mean the skill is safe.")
+                Text("These checks look for known patterns. Read the scripts before letting an agent run them.")
                     .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                 // Reference, folded like Health's: the same remembered choice opens both.
                 DisclosureGroup("What These \(SecurityCheck.all.count) Checks Cover", isExpanded: $showChecks) {

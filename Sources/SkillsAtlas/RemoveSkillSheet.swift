@@ -234,7 +234,7 @@ struct ICloudRemovalChoice: View {
             .pickerStyle(.radioGroup)
             .labelsHidden()
             Text(everyMac
-                 ? "Atlas removes \(count == 1 ? "it" : "them") from iCloud, and your other Macs move their copies to the Trash on their next sync. A Mac where a skill changed keeps it."
+                 ? "Atlas removes \(count == 1 ? "this skill" : "these skills") from iCloud. At the next sync, your other Macs keep copies with local changes and move matching copies to the Trash."
                  : "Your other Macs keep \(count == 1 ? "it" : "them"). Bring \(count == 1 ? "it" : "them") back here from iCloud Sync → Removed from This Mac.")
                 .fixedSize(horizontal: false, vertical: true)
         }

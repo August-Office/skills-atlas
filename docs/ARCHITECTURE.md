@@ -305,7 +305,7 @@ After an update or a rollback replaces a copy in `~/.agents/skills/<name>` or `<
 
 ## Screenshot checks
 
-`scripts/snapshots.sh` renders the app's screens and compares them with the PNGs in `Tests/Snapshots`. It builds the debug app and runs the debug snapshot modes (`ATLAS_SNAPSHOTS`, `ATLAS_SNAPSHOT_ONLY`; see `LibraryView+Snapshots.swift`) for home, quickfind, highlight, health, activity, narrow and sidebar. Modes that draw both appearances run once. Narrow and sidebar draw one, so they run twice with `ATLAS_SNAPSHOT_APPEARANCE=light` and `dark`. The animated modes (orb, breath) and the ones that need the network or a project folder (routes, command, portability, promo) are left out. Tour repeats other modes, so it is left out too.
+`scripts/snapshots.sh` renders the app's screens and compares them with the PNGs in `Tests/Snapshots`. It builds the debug app and runs the debug snapshot modes (`ATLAS_SNAPSHOTS`, `ATLAS_SNAPSHOT_ONLY`; see `LibraryView+Snapshots.swift`) for home, quickfind, highlight, health, activity, iCloud, narrow, sidebar and settings. The current references were reviewed on macOS 27.0.1 with a Retina display. Native controls and window chrome can differ on the macOS 15 CI runner. Modes that draw both appearances run once. Narrow, sidebar and settings draw one, so they run twice with `ATLAS_SNAPSHOT_APPEARANCE=light` and `dark`. The animated modes (orb, breath) and the ones that need the network or a project folder (routes, command, portability, promo) are left out. Tour repeats other modes, so it is left out too.
 
 Nothing reads the real home folder. `ATLAS_SNAPSHOT_FIXTURE` points at a copy of `Tests/Fixtures/SnapshotLibrary`, which holds a fake `home/` with a few skills for Claude Code and `.agents/skills`, plus a Claude transcript for the Activity screens. In that mode (debug builds only, see `FixtureMode.swift`):
 
@@ -314,9 +314,9 @@ Nothing reads the real home folder. `ATLAS_SNAPSHOT_FIXTURE` points at a copy of
 - Every network request fails: the shared transport, Skills.sh and avatars all check `FixtureMode.requireNetwork()`.
 - Animations are off. `atlasReduceMotion` reads as on, which keeps the orb at rest, and a root transaction disables SwiftUI animations.
 
-The script copies the fixture to `/private/tmp/skills-atlas-fixture` and sets one modification time on it, because the inspector shows folder paths and file dates. It also runs `defaults delete SkillsAtlas` before each render, which clears the debug app's saved preferences (including its Quick Find shortcut).
+The script copies the fixture to `/private/tmp/skills-atlas-fixture` and sets one modification time on it, because the inspector shows folder paths and file dates. The runner gives the fixture executable a temporary name and clears its preferences domain between launches. The regular debug app keeps its settings.
 
-`scripts/snapshot-diff.swift` does the comparison. Baselines are stored at half of 1x so the set stays near 5 MB. A render is scaled to the same size, cut into 4 by 4 pixel blocks, and a block counts as changed when its mean colour difference is over 7%. A screen fails when more than 1% of its blocks changed, or its size differs by more than 2 pixels. Failures write `<name>-diff.png` (the render with changed blocks in red) under `.build/snapshots/diffs`. A few frames that depend on the pointer position or on the failed Skills.sh search are dropped before comparing (the `ignored` list in the script).
+`scripts/snapshot-diff.swift` does the comparison. Baselines are stored at half of 1x so the set stays near 5 MB. A render is scaled to the same size, cut into 4 by 4 pixel blocks, and a block counts as changed when its mean colour difference is over 7%. A screen fails when more than 1% of its blocks changed, or its size differs by more than 2 pixels. Failures write `<name>-diff.png` (the render with changed blocks in red) under `.build/snapshots/diffs`. The comparison skips two Quick Find frames whose empty selection depends on the pointer position. The Skills.sh result uses a local fixture link.
 
 ```sh
 ./scripts/snapshots.sh                 # build, render, compare; non-zero on a regression
