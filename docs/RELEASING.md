@@ -72,7 +72,8 @@ The public repository `August-Office/homebrew-tap` holds the cask in `Casks/`. S
 
 ## Cutting a release
 
-1. Update `VERSION` (semantic version, e.g. `0.2.0`; a suffix such as `0.2.0-beta.1` makes a pre-release).
+1. Update `VERSION` (semantic version, e.g. `0.2.0`; a suffix such as `0.2.0-beta.1` makes a pre-release)
+   and `AtlasVersion.current` in `Sources/AtlasCore/AtlasVersion.swift` to match. A test fails when they differ.
 2. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [0.2.0] - YYYY-MM-DD` and start a new empty
    `## [Unreleased]` above it. The section becomes the release notes and the in-app update notes.
 3. Merge those changes to `main` through a pull request, wait for CI, then tag the merged commit:
