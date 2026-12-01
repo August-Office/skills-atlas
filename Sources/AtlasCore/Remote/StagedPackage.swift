@@ -37,7 +37,7 @@ public final class StagedPackage: Sendable {
         let file = folder.appending(path: "SKILL.md")
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
               attributes[.type] as? FileAttributeType == .typeRegular,
-              let size = attributes[.size] as? NSNumber, size.intValue <= 2_000_000
+              let size = attributes[.size] as? NSNumber, size.intValue <= PackageFileReader.manifestLimit
         else { throw AtlasError("The package needs a SKILL.md file under 2 MB at its top level.") }
         let data = try Data(contentsOf: file)
         let manifest = try SkillManifest.read(data, fallback: folder.lastPathComponent)

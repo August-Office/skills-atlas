@@ -16,6 +16,9 @@ enum LibraryFilter: Hashable {
         if case .project = self { true } else { false }
     }
 
+    /// Lists scoped to one agent or project, where row actions act on that scope's copies.
+    var isScoped: Bool { isAgent || isProject }
+
     /// The copies the list is showing for a row action.
     func includesLocation(_ location: SkillLocation) -> Bool {
         switch self {

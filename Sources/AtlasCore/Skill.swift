@@ -378,8 +378,8 @@ struct SkillRoot {
     var skillSwitches: SkillSwitches?
 }
 
-func isInstallableSkillName(_ name: String) -> Bool {
-    name.count <= 64 && name.wholeMatch(of: /[a-z0-9]+(-[a-z0-9]+)*/) != nil
+public func isInstallableSkillName(_ name: String) -> Bool {
+    name.count <= ManifestValidator.maxNameLength && name.wholeMatch(of: /[a-z0-9]+(-[a-z0-9]+)*/) != nil
 }
 
 /// Claude Code keeps account-synced skills under these names, so a copy can't use them.

@@ -13,8 +13,8 @@ public enum ManifestValidator {
         "repository", "category", "keywords", "title", "icon", "mode", "triggers", "dependencies", "requires",
         "platforms", "globs", "always-apply", "alwaysApply",
     ] + SkillManifest.publicationDateKeys + SkillManifest.updateDateKeys)
-    static let maxNameLength = 64
-    static let maxDescriptionLength = 1024
+    public static let maxNameLength = 64
+    public static let maxDescriptionLength = 1024
     static let maxCompatibilityLength = 500
     static let recommendedBodyLines = 500
 

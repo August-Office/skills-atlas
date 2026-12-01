@@ -21,7 +21,7 @@ public struct LocalFolderSource: SkillSource {
         let skills = folders.map { url -> RemoteSkill in
             var skill = RemoteSkill(id: url.path, name: url.lastPathComponent, origin: .local(url),
                                     provenance: ProvenanceRecord(kind: .local, repository: url.path))
-            if let data = readSmallFile(url.appending(path: "SKILL.md"), limit: 2_000_000),
+            if let data = readSmallFile(url.appending(path: "SKILL.md"), limit: PackageFileReader.manifestLimit),
                let manifest = try? SkillManifest.read(data, fallback: skill.name) {
                 skill.apply(manifest)
             }

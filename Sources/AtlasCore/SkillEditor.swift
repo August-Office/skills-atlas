@@ -167,7 +167,7 @@ extension Library {
         if !overwriteExternalChanges, current != skill.baseline {
             throw AtlasError("SKILL.md changed on disk since you opened it. Review the other changes before saving.")
         }
-        guard skill.text.utf8.count <= 2_000_000 else { throw AtlasError("SKILL.md must be under 2 MB.") }
+        guard skill.text.utf8.count <= PackageFileReader.manifestLimit else { throw AtlasError("SKILL.md must be under 2 MB.") }
         try Data(skill.text.utf8).write(to: skill.file, options: .atomic)
         return try edit(skill.file)
     }

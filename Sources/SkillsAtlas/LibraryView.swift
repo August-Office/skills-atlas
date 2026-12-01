@@ -358,14 +358,12 @@ struct LibraryView: View {
     }
 
     private func reviewRemoval(_ chosen: [Skill]) {
-        guard let first = chosen.first else { return }
-        if currentFilter == .cache { return }
-        let request = BulkRemovalRequest(skills: chosen, agent: currentAgent, projectOnly: currentFilter.isProject)
+        guard currentFilter != .cache, let first = chosen.first else { return }
         guard chosen.contains(where: { skill in
             skill.locations.contains { currentFilter.includesLocation($0) && $0.canRemove }
         }) else { NSSound.beep(); return }
-        if chosen.count > 1 || currentFilter.isAgent || currentFilter.isProject {
-            model.bulkRemoval = request
+        if chosen.count > 1 || currentFilter.isScoped {
+            model.bulkRemoval = BulkRemovalRequest(skills: chosen, agent: currentAgent, projectOnly: currentFilter.isProject)
         } else {
             model.reviewRemoval(of: first)
         }
@@ -552,10 +550,10 @@ struct LibraryView: View {
             if hasSkills {
                 Button("Show All Skills") { openLibrary() }
             }
-            if (currentFilter == .all && !hasSkills) || currentFilter.isAgent || currentFilter.isProject {
+            if (currentFilter == .all && !hasSkills) || currentFilter.isScoped {
                 Button("Install from a Folder…") { model.chooseImport() }
             }
-            if !hasSkills && !currentFilter.isAgent && !currentFilter.isProject {
+            if !hasSkills && !currentFilter.isScoped {
                 Button("Find on Skills.sh") {
                     filter = .home
                     homeRequest = .searchSkillsSh

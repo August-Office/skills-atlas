@@ -17,7 +17,10 @@ public struct PackageEntry: Identifiable, Hashable, Sendable {
     /// Where a symbolic link points, as written in the link.
     public let linkTarget: String?
 
-    public var isHidden: Bool { path.split(separator: "/").contains { $0.hasPrefix(".") } }
+    public var isHidden: Bool { Self.isHidden(path: path) }
+
+    /// Whether any component of a package-relative path starts with a dot.
+    public static func isHidden(path: String) -> Bool { path.split(separator: "/").contains { $0.hasPrefix(".") } }
     public var name: String { String(path.split(separator: "/").last ?? "") }
 }
 

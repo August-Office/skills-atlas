@@ -63,7 +63,7 @@ public struct SkillHistorySource: Sendable {
         if !pathKnown {
             let tree = try await client.tree(reference)
             let manifests = tree.tree.filter { $0.type == "blob" && ($0.path == "SKILL.md" || $0.path.hasSuffix("/SKILL.md")) }
-            let blob = file.flatMap { readSmallFile($0, limit: 2_000_000) }.map(GitHash.blob)
+            let blob = file.flatMap { readSmallFile($0, limit: PackageFileReader.manifestLimit) }.map(GitHash.blob)
             let exact = manifests.filter { $0.sha == blob }
             let matches = exact.count == 1 ? exact : manifests.filter {
                 $0.path == name + "/SKILL.md" || $0.path.hasSuffix("/" + name + "/SKILL.md")

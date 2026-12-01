@@ -166,7 +166,7 @@ public struct DirectoryPackage: Sendable {
                 }
             }
         }
-        guard let body = files.first(where: { $0.path == "SKILL.md" })?.contents, body.utf8.count <= 2_000_000 else {
+        guard let body = files.first(where: { $0.path == "SKILL.md" })?.contents, body.utf8.count <= PackageFileReader.manifestLimit else {
             throw AtlasError("The skill download needs a SKILL.md under 2 MB.")
         }
         let document = Data(body.utf8)

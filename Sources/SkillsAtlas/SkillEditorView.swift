@@ -173,7 +173,6 @@ struct SkillEditorView: View {
     private nonisolated static func validate(_ source: String, folderName: String, library: Library) async -> [ManifestProblem] {
         library.validate(text: source, folderName: folderName)
     }
-
 }
 
 /// Creates a new skill from a template.
@@ -199,7 +198,8 @@ struct NewSkillSheet: View {
     }
 
     private var trimmedSummary: String { summary.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var nameIsValid: Bool { name.wholeMatch(of: /[a-z0-9]+(-[a-z0-9]+)*/) != nil && name.count <= 64 }
+    private var nameIsValid: Bool { isInstallableSkillName(name) }
+    private var summaryIsTooLong: Bool { trimmedSummary.count > ManifestValidator.maxDescriptionLength }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -226,7 +226,7 @@ struct NewSkillSheet: View {
             if !name.isEmpty && !nameIsValid {
                 Text("Use up to 64 lowercase letters, numbers, and single hyphens.").font(AtlasFont.caption)
             }
-            if trimmedSummary.count > 1024 {
+            if summaryIsTooLong {
                 Text("Keep the description to 1,024 characters or fewer.").font(AtlasFont.caption)
             }
             if let error { Label(error, systemImage: "exclamationmark.triangle") }
@@ -239,7 +239,7 @@ struct NewSkillSheet: View {
                 Button("Create and Edit") { Task { await create() } }
                     .buttonStyle(AtlasButtonStyle(prominent: true))
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!nameIsValid || trimmedSummary.isEmpty || trimmedSummary.count > 1024 || !availableAgents.contains(agent) || working)
+                    .disabled(!nameIsValid || trimmedSummary.isEmpty || summaryIsTooLong || working)
             }
             .buttonStyle(AtlasButtonStyle())
         }

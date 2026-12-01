@@ -176,7 +176,7 @@ public struct ZipSource: SkillSource {
         for entry in archive.entries where !entry.isDirectory && (entry.path == "SKILL.md" || entry.path.hasSuffix("/SKILL.md")) {
             let folder = entry.path == "SKILL.md" ? "" : String(entry.path.dropLast("/SKILL.md".count))
             var skill = remoteSkill(folder: folder, hash: hash)
-            if entry.size <= 2_000_000, let data = try? archive.contents(of: entry),
+            if entry.size <= PackageFileReader.manifestLimit, let data = try? archive.contents(of: entry),
                let manifest = try? SkillManifest.read(data, fallback: skill.name) {
                 skill.apply(manifest)
             }

@@ -272,20 +272,20 @@ struct HomeDashboard: View {
         var value = "–"
         if store.checking {
             detail = "Checking…"
-        } else if currentLibrary && count > 0 {
+        } else if !currentLibrary {
+            detail = "Check for updates"
+        } else if count > 0 {
             value = count.formatted()
             detail = "Ready to review"
-        } else if currentLibrary && store.candidates.isEmpty {
+        } else if store.candidates.isEmpty {
             detail = "No eligible skills"
-        } else if currentLibrary && store.checkedAt != nil {
-            if store.candidates.allSatisfy({ store.wasUpdated($0) || store.status(for: $0)?.state == .upToDate }) {
-                value = "0"
-                detail = "Up to date"
-            } else {
-                detail = "Check incomplete"
-            }
-        } else {
+        } else if store.checkedAt == nil {
             detail = "Check for updates"
+        } else if store.candidates.allSatisfy({ store.wasUpdated($0) || store.status(for: $0)?.state == .upToDate }) {
+            value = "0"
+            detail = "Up to date"
+        } else {
+            detail = "Check incomplete"
         }
         return .init(id: "updates", title: "Updates", icon: "arrow.down.circle",
                      value: value, detail: detail, tone: currentLibrary && count > 0 ? .normal : .quiet,

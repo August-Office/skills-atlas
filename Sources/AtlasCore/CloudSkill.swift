@@ -234,7 +234,7 @@ struct CloudSkill {
 
     /// The skill's manifest, checked against the name the file is stored under.
     func manifest(named name: String) throws -> SkillManifest {
-        guard let data = entries.first(where: { $0.path == "SKILL.md" })?.contents, data.count <= 2_000_000 else {
+        guard let data = entries.first(where: { $0.path == "SKILL.md" })?.contents, data.count <= PackageFileReader.manifestLimit else {
             throw AtlasError("An iCloud skill needs a regular SKILL.md under 2 MB.")
         }
         let manifest = try SkillManifest.read(data, fallback: name)

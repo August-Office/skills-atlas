@@ -104,8 +104,8 @@ struct MarkdownDocument: View {
         for row in source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
             let raw = String(row)
             let line = raw.trimmingCharacters(in: .whitespaces)
-            if code != nil {
-                if line.hasPrefix(fence), let lines = code {
+            if let lines = code {
+                if line.hasPrefix(fence) {
                     blocks.append(.code(lines.joined(separator: "\n")))
                     code = nil
                 } else {

@@ -45,7 +45,7 @@ public struct GitHubSource: SkillSource {
                 var skill = remoteSkill(folder: folder, tree: tree.sha(of: folder))
                 let fetch = index < manifestLimit
                 group.addTask {
-                    if fetch, let data = try? await client.raw(reference, ref: ref, path: folder.isEmpty ? "SKILL.md" : folder + "/SKILL.md", limit: 2_000_000),
+                    if fetch, let data = try? await client.raw(reference, ref: ref, path: folder.isEmpty ? "SKILL.md" : folder + "/SKILL.md", limit: PackageFileReader.manifestLimit),
                        GitHash.blob(data) == blob, let manifest = try? SkillManifest.read(data, fallback: skill.name) {
                         skill.apply(manifest)
                     }
