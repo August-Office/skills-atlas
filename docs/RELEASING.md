@@ -113,7 +113,7 @@ REQUIRE_UNIVERSAL=1 REQUIRE_UPDATE_KEY=1 ./scripts/build-app.sh
 
 `build-app.sh` signs Sparkle's helpers inside out, signs the app with the hardened runtime and
 [`packaging/SkillsAtlas.entitlements`](../packaging/SkillsAtlas.entitlements), notarises it and staples
-the ticket. `make-dmg.sh` signs, notarises and staples the DMG. Check the result with:
+the ticket. `make-dmg.sh` signs, notarises and staples the DMG. Its window background is `packaging/dmg/background.tiff`; regenerate it with `./scripts/make-dmg-background.sh` after changing the horizon or the window size. Check the result with:
 
 ```sh
 spctl --assess --type execute -vv ".build/Skills Atlas.app"

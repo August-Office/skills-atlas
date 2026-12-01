@@ -4,7 +4,14 @@
 #   ./scripts/make-dmg.sh [path/to/Skills Atlas.app]
 #
 #   DMG_OUTPUT=path.dmg       Default: .build/SkillsAtlas-<version>.dmg
-#   DMG_BACKGROUND=file.png   Optional Finder background image (shown when the volume opens).
+#   REQUIRE_DMG_LAYOUT=1     Fail when Finder can't lay out the window (the release workflow sets it).
+#   DMG_BACKGROUND=file       Finder background (.tiff or .png). Default: packaging/dmg/background.tiff,
+#                             the app's horizon. Regenerate it with ./scripts/make-dmg-background.sh.
+#
+# The window is 900 x 440 points of content (Finder won't make it much narrower) with the app at
+# x 300 and Applications at x 600, both centred on y 170. The bounds add 28 points for the title bar.
+# The background draws its arrow between them from the same numbers
+# (scripts/dmg-background.swift), so change them together.
 #
 # Signs the DMG with DEVELOPER_ID_APPLICATION and notarises and staples it when notary credentials
 # exist (see scripts/lib/common.sh). Without them the DMG is unsigned, which is fine for local tests.
@@ -37,36 +44,56 @@ ditto "$app" "$stage/$app_name.app"
 ln -s /Applications "$stage/Applications"
 
 note "Creating $volume"
-if [[ -n "${DMG_BACKGROUND:-}" ]]; then
-    [[ -f "$DMG_BACKGROUND" ]] || fail "DMG_BACKGROUND $DMG_BACKGROUND not found"
+background="${DMG_BACKGROUND:-packaging/dmg/background.tiff}"
+if [[ -f "$background" ]]; then
+    ext="${background##*.}"
+    [[ "$ext" == tiff || "$ext" == png ]] || fail "DMG_BACKGROUND must be a .tiff or .png file"
     mkdir "$stage/.background"
-    cp "$DMG_BACKGROUND" "$stage/.background/background.png"
+    cp "$background" "$stage/.background/background.$ext"
     # Lay out the window in a writable image, then convert it.
     hdiutil create -quiet -volname "$volume" -srcfolder "$stage" -fs HFS+ -format UDRW -ov "$work/rw.dmg"
     mounted="$(hdiutil attach "$work/rw.dmg" -nobrowse -noverify -noautoopen | awk -F'\t' '/\/Volumes\// { print $NF }')"
-    osascript <<APPLESCRIPT || warn "couldn't lay out the Finder window; the DMG still works"
+    if ! width="$(osascript <<APPLESCRIPT
 tell application "Finder"
     tell disk "$volume"
         open
         set current view of container window to icon view
         set toolbar visible of container window to false
         set statusbar visible of container window to false
-        set bounds of container window to {200, 120, 760, 480}
+        try
+            set pathbar visible of container window to false
+        end try
+        set bounds of container window to {200, 120, 1100, 588}
         set viewOptions to the icon view options of container window
         set arrangement of viewOptions to not arranged
         set icon size of viewOptions to 112
-        set background picture of viewOptions to file ".background:background.png"
-        set position of item "$app_name.app" of container window to {150, 170}
-        set position of item "Applications" of container window to {410, 170}
+        set background picture of viewOptions to file ".background:background.$ext"
+        set position of item "$app_name.app" of container window to {300, 170}
+        set position of item "Applications" of container window to {600, 170}
+        set actual to bounds of container window
         close
     end tell
 end tell
+return ((item 3 of actual) - (item 1 of actual)) as text
 APPLESCRIPT
+)"; then
+        [[ "${REQUIRE_DMG_LAYOUT:-0}" != 1 ]] || fail "couldn't lay out the Finder window"
+        warn "couldn't lay out the Finder window; the DMG still works but opens without its background"
+    elif ! [[ "$width" =~ ^[0-9]+$ ]] || (( width < 880 || width > 920 )); then
+        # The background is drawn for 900 points. Finder may land a few points off, which nobody sees;
+        # more than 20 puts the horizon visibly off-centre.
+        [[ "${REQUIRE_DMG_LAYOUT:-0}" != 1 ]] || fail "Finder made the window $width points wide instead of 900"
+        warn "Finder made the window $width points wide instead of 900, so the horizon is off-centre"
+    else
+        note "Finder window: $width points wide"
+    fi
     sync
     hdiutil detach "$mounted" -quiet
     mounted=""
     hdiutil convert -quiet "$work/rw.dmg" -format ULFO -o "$work/final.dmg"
 else
+    [[ -z "${DMG_BACKGROUND:-}" ]] || fail "DMG_BACKGROUND $DMG_BACKGROUND not found"
+    warn "$background not found, so the DMG window has no background"
     hdiutil create -quiet -volname "$volume" -srcfolder "$stage" -fs HFS+ -format ULFO -ov "$work/final.dmg"
 fi
 

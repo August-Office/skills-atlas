@@ -158,7 +158,7 @@ jobs:
           if [[ "$SIGNED" == true ]]; then require_notarization=1; fi
           mkdir -p dist
           dmg="$PWD/dist/SkillsAtlas-$VERSION.dmg"
-          DMG_OUTPUT="$dmg" REQUIRE_NOTARIZATION="$require_notarization" ./scripts/make-dmg.sh
+          DMG_OUTPUT="$dmg" REQUIRE_NOTARIZATION="$require_notarization" REQUIRE_DMG_LAYOUT=1 ./scripts/make-dmg.sh
           echo "sha256=$(shasum -a 256 "$dmg" | awk '{ print $1 }')" >> "$GITHUB_OUTPUT"
 
       - name: Verify signatures and notarisation
