@@ -6,6 +6,16 @@ All notable changes to Skills Atlas are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-01
+
+### Changed
+
+- The installer opens a designed window: Skills Atlas on the left, Applications on the right, and
+  the orb horizon from the bottom of every page in the app rising along the bottom edge.
+- Installing with Homebrew takes three commands: `brew tap august-office/tap`,
+  `brew trust august-office/tap`, then `brew install --cask skills-atlas`. Recent Homebrew versions
+  only load casks from taps you trust.
+
 ## [0.1.0] - 2026-12-01
 
 First public release.
