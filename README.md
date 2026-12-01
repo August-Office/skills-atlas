@@ -1,6 +1,15 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<p align="center">
+  <img src="assets/icon.svg" width="128" height="128" alt="">
+</p>
 
-# Skills Atlas
+<h1 align="center">Skills Atlas</h1>
+
+<p align="center">
+  <a href="https://github.com/August-Office/skills-atlas/releases/latest">Download</a> ·
+  <a href="#install">Homebrew</a> ·
+  <a href="docs/USAGE.md">Using Atlas</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
 
 Skills Atlas shows which coding agents can read a skill on your Mac. Search for a skill, open its
 `SKILL.md`, and compare the copies in your agent and project folders.
