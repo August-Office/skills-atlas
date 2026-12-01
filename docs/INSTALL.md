@@ -19,8 +19,13 @@ choose **Open**, then **Open** again. Each release lists the DMG's SHA-256; chec
 Skills Atlas is in the August Office tap:
 
 ```sh
-brew install --cask august-office/tap/skills-atlas
+brew tap august-office/tap
+brew trust august-office/tap
+brew install --cask skills-atlas
 ```
+
+Recent Homebrew versions only load casks from taps you trust, so `brew trust` is needed once.
+Older versions don't have the command; skip that line.
 
 `brew uninstall --cask --zap skills-atlas` also removes Atlas's settings and install history. It never
 touches your skills.

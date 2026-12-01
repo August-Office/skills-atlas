@@ -40,7 +40,8 @@ Requires macOS 14 Sonoma or later, on Apple silicon or Intel.
 
 - **Download:** get the DMG from [Releases](https://github.com/August-Office/skills-atlas/releases), open it
   and drag Skills Atlas to Applications.
-- **Homebrew:** `brew install --cask august-office/tap/skills-atlas`. See [docs/INSTALL.md](docs/INSTALL.md).
+- **Homebrew:** `brew tap august-office/tap`, `brew trust august-office/tap`, then
+  `brew install --cask skills-atlas`. See [docs/INSTALL.md](docs/INSTALL.md).
 - **Build from source:**
 
   ```sh
