@@ -30,7 +30,8 @@ You need a paid Apple Developer Program membership.
 ### 3. The `release` environment and its secrets
 
 Create **Settings → Environments → release**. Under **Deployment branches and tags**, allow only tags
-matching `v*`, and add yourself as a **required reviewer** so every release run waits for approval.
+matching `v*`. If your plan allows it, add yourself as a **required reviewer** so every release run waits
+for approval. GitHub offers required reviewers on private repositories only on paid plans.
 Then add these environment secrets. The names must match exactly.
 
 | Secret | Value |

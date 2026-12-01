@@ -16,6 +16,6 @@ swift package resolve
 .build/artifacts/sparkle/Sparkle/bin/generate_keys -x sparkle-private-key.txt   # export for CI
 ```
 
-Store the exported private key as the `SPARKLE_ED_PRIVATE_KEY` repository secret, then delete
+Store the exported private key as the `SPARKLE_ED_PRIVATE_KEY` secret in the `release` environment, then delete
 `sparkle-private-key.txt`. Never commit it. Losing the private key means existing installs can't
 verify new updates, so keep a backup in a password manager. See [docs/RELEASING.md](../../docs/RELEASING.md).

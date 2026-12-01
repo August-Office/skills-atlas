@@ -6,19 +6,18 @@ All notable changes to Skills Atlas are documented here. The format is based on
 
 ## [Unreleased]
 
-First public release (0.1.0). When it ships, this section becomes `## [0.1.0] - YYYY-MM-DD`.
+## [0.1.0] - 2026-12-01
+
+First public release.
 
 ### Security
 
-- MCP skips linked manifests and omits excerpts from hidden files. Credential redaction also covers metadata, finding descriptions and tool errors.
-- Public downloads reject embedded credentials and strip authorization when a redirect changes ports.
-
-- `atlas mcp` redacts common credentials (cloud, GitHub, AI provider, Slack, Stripe keys, private keys, JWTs) from skill text it returns, never returns hidden files, reads files without following links, and caps each session at 100 files and 20 MB.
+- `atlas mcp` redacts common credentials (cloud, GitHub, AI provider, Slack, Stripe keys, private keys, JWTs) from everything it returns, including metadata, finding text and error messages. It never returns hidden files or evidence quoted from them, skips a skill whose `SKILL.md` is a link, reads files without following links, and caps each session at 100 files and 20 MB.
+- Downloads refuse URLs with a username or password in them, and a redirect to another host or port drops the `Authorization` header.
 - `atlas check` follows links the way agents do, so a skill can't hide in a skipped folder such as `node_modules` behind a link, and reports links it won't follow. A path that doesn't exist fails the run.
 - Disconnecting an agent never writes a settings file that no longer parses; backups of agent settings are owner-only from creation.
 - File previews refuse symbolic links anywhere inside a skill's folder, so a planted link can't show a file from outside it.
-
-- Collection and backup archives are now extracted with Atlas's strict ZIP reader instead of `ditto`, so an entry that inflates past its declared size, or a Windows-made entry the size check skipped, can no longer fill the disk.
+- Atlas extracts collection and backup archives with its own strict ZIP reader instead of `ditto`, so an entry that inflates past its declared size, or a Windows-made entry the size check skipped, can no longer fill the disk.
 - Links in a skill's instructions open only for `https`, `http` and `mailto`. A `file:` link or another app's URL scheme shows as plain text, and **Open** refuses a `SKILL.md` that links to anything other than a Markdown file.
 - Installed files get plain permissions (0644, or 0755 when executable); setuid, setgid, sticky and group/other write bits are dropped.
 - The GitHub token is attached only to HTTPS requests for api.github.com.
@@ -27,16 +26,12 @@ First public release (0.1.0). When it ships, this section becomes `## [0.1.0] - 
 
 ### Changed
 
-- Home makes room for Discover with compact Recent rows. Skills.sh results appear below the query, with controls to search, clear, and retry. Starting a new search dismisses the previous download error. The Updates tile distinguishes an unchecked library from one that is up to date.
-- Empty library views offer actions for their current filter. Multi-selection shows a count. Edit, Install Copy, Reveal in Finder, and Move to Trash use the copies in the current agent or project. Switching projects hides the previous project’s skills while the new scan runs.
-
-- The editor preview recognizes Windows line endings and shows the Markdown body without its YAML header. A missing closing delimiter is reported directly.
-- The skill editor confirms before discarding or reverting edits. Quick Find scrolls on smaller screens and announces keyboard selections to VoiceOver.
-- A first-sync conflict clears on the next sync when the local and iCloud copies become identical.
-- iCloud keeps unresolved file versions when Atlas cannot read or back them up. Expired removal markers leave local skills in place.
-- Health preserves quoted YAML fields during frontmatter repairs, and newly created skills with names such as `true` or `123` keep their names as text.
-
-- **Home** answers two questions: is the library all right (Health, Updates and Uses, each opening its page) and where you were (one Recent list of the skills you last opened, installed or changed). Discover follows as its own section, with the Skills.sh search. Skill usage lives on Activity, and Tidy Up on Health.
+- **Home** answers two questions: is the library all right (Health, Updates and Uses, each opening its page) and where you were (one compact Recent list of the skills you last opened, installed or changed). The Updates tile tells a library nobody has checked apart from one that's up to date. Discover follows as its own section: Skills.sh results appear under the search box with Search, Clear and Retry, and a new search clears the last download error. Skill usage lives on Activity, and Tidy Up on Health.
+- An empty library view offers the actions that fit its filter, and selecting several skills shows how many. Edit, Install Copy, Reveal in Finder and Move to Trash act on the copy in the agent or project you're looking at. Switching projects hides the last project's skills while the new one scans.
+- The skill editor asks before it throws away or reverts your edits. Its preview handles Windows line endings, leaves out the YAML header, and says so when the closing `---` is missing.
+- Quick Find scrolls on smaller screens, and VoiceOver reads out the row you move to with the arrow keys.
+- iCloud keeps every conflicting version when Atlas can't read or back one up, and tries again on the next sync. A first-sync conflict clears by itself once the two copies match, and an expired removal marker leaves this Mac's skill alone.
+- Health keeps quoted YAML fields as they are when it repairs frontmatter, and a new skill named `true` or `123` keeps that name as text.
 - **One search.** The toolbar's search button and ⌘F open Quick Find, the same panel as ⌥⌘K, and the window behind it blurs while it's open. The search field in the skill list is gone.
 - The sidebar starts with the Skills Atlas mark, and the toolbar names the screen you're on.
 - **Move to Trash…** is on every skill's context menu, with ⌘⌫ and Backspace in the skill list. When none of a skill's copies can be removed (built in, part of a plugin, synced from your account, or inside a linked folder), the item is disabled and says why, and Backspace beeps.

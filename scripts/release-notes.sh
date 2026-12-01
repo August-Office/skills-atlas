@@ -8,7 +8,7 @@ notes="$(awk -v version="$version" '
     /^## \[/ { if (found) exit; found = index($0, "## [" version "]") == 1; next }
     found { print }
 ' CHANGELOG.md)"
-if [[ -z "${notes//[[:space:]]/}" ]]; then
+if ! grep -q "[^[:space:]]" <<<"$notes"; then
     printf 'error: CHANGELOG.md has no "## [%s]" section\n' "$version" >&2
     exit 1
 fi
