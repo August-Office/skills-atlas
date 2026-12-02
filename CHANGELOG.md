@@ -32,6 +32,8 @@ All notable changes to Skills Atlas are documented here. The format is based on
   button instead of three. **Copy Prompt for an Agent** hands over problems Atlas won't fix.
 - Every finding has something to do about it: **Looks OK**, **Ask an Agent**, **Remove…**, or a command that
   turns its Claude Code plugin off, on the Security tab and in Health.
+- Health checks about three times as fast as in 0.1.1, and opening the app uses a third of the processor
+  time (measured on one library of 169 skills). What Health finds is unchanged by this.
 - Less text on screen: background sits behind ⓘ tips, Health rows are shorter, and sidebar tools and
   Undo have tooltips.
 - The inspector no longer suggests reinstalling linked, plugin or synced copies.

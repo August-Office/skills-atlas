@@ -11,15 +11,18 @@ enum SecurityScanner {
         let rule: FindingRule
         let severity: FindingSeverity
         let regex: NSRegularExpression
+        /// Words a match can't do without. See `LinePrefilter`.
+        let words: LinePrefilter.Words
         let title: String
         let explanation: String
         let suggestion: String
 
-        init(_ rule: FindingRule, _ severity: FindingSeverity, _ pattern: String, caseInsensitive: Bool = true,
+        init(_ rule: FindingRule, _ severity: FindingSeverity, _ pattern: String, words: LinePrefilter.Words, caseInsensitive: Bool = true,
              title: String, explanation: String, suggestion: String) {
             self.rule = rule
             self.severity = severity
             regex = NSRegularExpression(pattern: pattern, caseInsensitive: caseInsensitive)
+            self.words = words
             self.title = title
             self.explanation = explanation
             self.suggestion = suggestion
@@ -41,6 +44,7 @@ enum SecurityScanner {
                     + #"|\b(?:ba|z)?sh\s+-c\s+["']?\$\(\s*(?:curl|wget)\b"#
                     // Download to a file, then run it: `curl … -o /tmp/x && sh /tmp/x`, or `chmod +x` it first.
                     + #"|\b(?:curl|wget)\b[^\n]*?(?:\s-o\s*|\s-O\s+|\s--output(?:-document)?[=\s]|>\s*)["']?([^\s"';&|]+)[^\n]*?(?:&&|;|\|\|)\s*(?:sudo\s+)?(?:(?:(?:ba|z|da)?sh|python[0-9.]*|perl|ruby|node|source|\.)\s+|chmod\s+\S+\s+)["']?\1(?![^\s"';&|])"#,
+                words: .init(["curl", "wget", "fetch", "iwr", "invoke-webrequest"]),
                 title: "Downloads and runs code",
                 explanation: "This line downloads content from the internet and runs it straight away. Whatever the server returns at that moment runs with your permissions, and it can change after you review the skill.",
                 suggestion: "Read the URL’s content yourself. Prefer a skill that bundles the script or pins a checksum."),
@@ -48,29 +52,36 @@ enum SecurityScanner {
                 #"\bbase64\s+(?:-d|--decode|-D)\b[^|\n]*\|\s*"# + shell
                     + #"|\beval\s+["']?\$\(\s*(?:curl|wget|base64)\b"#
                     + #"|\b(?:exec|eval)\s*\(\s*(?:base64\.b64decode|atob|Buffer\.from|codecs\.decode|zlib\.decompress|requests\.get|urllib\.request\.urlopen|urlopen)\b"#,
+                words: .init(["base64", "eval", "exec"]),
                 title: "Runs code that’s hidden or encoded",
                 explanation: "This line decodes or downloads text and runs it as code. That hides what actually runs from anyone reading the file.",
                 suggestion: "Decode the content without running it and read it before trusting this skill."),
         Pattern(.destructiveDelete, .critical,
                 #"\brm\s+(?:-[a-zA-Z]*\s+)*-[a-zA-Z]*[rR][a-zA-Z]*\s+(?:-[a-zA-Z-]+\s+)*["']?(?:~|\$HOME|\$\{HOME\}|/)/?\*?["']?(?=\s|;|&|\||$)"#
                     + #"|\bshutil\.rmtree\(\s*(?:os\.path\.expanduser\(\s*["']~["']\s*\)|["']/["']|Path\.home\(\))\s*\)"#,
+                words: .init(["rm"]),
                 caseInsensitive: false,
                 title: "Deletes your home folder or the whole disk",
                 explanation: "This command recursively deletes `~`, `$HOME` or `/`. Run as written, it would erase your files.",
                 suggestion: "Don’t run this skill’s scripts until you understand why the command is there."),
         Pattern(.worldWritable, .warning,
                 #"\bchmod\s+(?:-[a-zA-Z]+\s+)*0?(?:777|666)\b|\bchmod\s+(?:-[a-zA-Z]+\s+)*(?:a|o)\+w\b"#,
+                words: .init(["chmod"]),
                 title: "Makes files writable by everyone",
                 explanation: "`chmod 777` (or `a+w`) lets any user or program on this Mac change these files, and other software can abuse that.",
                 suggestion: "Use the narrowest permissions the script needs, such as `755` or `u+x`."),
         Pattern(.persistence, .warning,
                 #"(?:>>?|\btee\b(?:\s+-a)?|\bopen\([^)]*['"]a['"]|\bappendFile|\bwrite_text)\s*[^\n]*?(?:\.bashrc|\.bash_profile|\.zshrc|\.zprofile|\.zshenv|\.zlogin|\.profile|config\.fish)\b"#
                     + #"|Library/Launch(?:Agents|Daemons)|\blaunchctl\s+(?:load|bootstrap|submit|enable)\b|\bcrontab\s+(?:-[^l]|-?\s*$|[^-\s])|/etc/(?:sudoers|cron|periodic)|\bLoginItems\b|login item"#,
+                words: .init([".bash", ".zsh", ".zprofile", ".zlogin", ".profile", "config.fish", "library/launch", "launchctl", "crontab",
+                             "/etc/", "loginitems", "login item"]),
                 title: "Sets something to run later on its own",
                 explanation: "This line changes startup settings, scheduled jobs or login items. Those keep running after the skill finishes, even when no agent is open.",
                 suggestion: "Check what gets installed and remove it if you didn’t expect it."),
         Pattern(.credentialAccess, .warning,
                 #"~/\.ssh/|\$HOME/\.ssh/|\.ssh/id_|\.aws/credentials|\.aws/config|\bsecurity\s+(?:find|dump)-(?:generic|internet)-password|\bsecurity\s+dump-keychain|\.netrc\b|\.config/gh/hosts\.yml|\.docker/config\.json|\.kube/config|\.gnupg/|Login Data|Cookies\.binarycookies|\bgcloud/credentials|application_default_credentials\.json"#,
+                words: .init([".ssh/", ".aws/", "security", ".netrc", ".config/gh", ".docker/config", ".kube/config", ".gnupg/", "login data",
+                             "cookies.binarycookies", "gcloud/credentials", "application_default_credentials"]),
                 title: "Uses passwords or keys",
                 explanation: "This line reads a file or Keychain entry that holds passwords, keys or tokens. The script doesn’t seem to go online, but check why it needs them.",
                 suggestion: "Check why the script needs credentials and where it sends what it reads."),
@@ -78,23 +89,29 @@ enum SecurityScanner {
                 #"\b(?:env|printenv|export\s+-p)\b[^\n]*\|\s*(?:curl|wget|nc|ncat|netcat|socat)\b"#
                     + #"|(?:os\.environ|process\.env)\b(?!\s*(?:\[|\.get\b|\.\s*[A-Z_]))[^\n]*(?:requests\.(?:post|put)|urlopen|fetch\(|axios\.(?:post|put)|https?\.request)"#
                     + #"|(?:requests\.(?:post|put)|urlopen|fetch\(|axios\.(?:post|put)|https?\.request)[^\n]*(?:os\.environ|process\.env)\b(?!\s*(?:\[|\.get\b|\.\s*[A-Z_]))"#,
+                words: .init(["env", "export"]),
                 caseInsensitive: false,
                 title: "Sends your environment variables online",
                 explanation: "This line sends every environment variable to the network. They often hold API keys and tokens, so this is a common way to steal credentials.",
                 suggestion: "Don’t run this script unless you know where the data goes and why it needs all of it."),
         Pattern(.exfiltrationEndpoint, .warning,
                 #"discord(?:app)?\.com/api/webhooks|hooks\.slack\.com/|webhook\.site|requestbin|pipedream\.net|\bpastebin\.com|paste\.ee|hastebin|transfer\.sh|0x0\.st|termbin\.com|ngrok(?:-free)?\.(?:io|app|dev)|\binteract\.sh|\boast\.(?:pro|fun|me|site|live|online)|burpcollaborator\.net|api\.telegram\.org/bot|\.trycloudflare\.com"#,
+                words: .init(["/api/webhooks", "hooks.slack.com", "webhook.site", "requestbin", "pipedream.net", "pastebin.com", "paste.ee",
+                             "hastebin", "transfer.sh", "0x0.st", "termbin.com", "ngrok", "interact.sh", "oast.", "burpcollaborator.net",
+                             "api.telegram.org/bot", ".trycloudflare.com"]),
                 title: "Sends data to a webhook or paste site",
                 explanation: "This line sends data to a webhook, paste site or tunnel. Attackers often use these to collect stolen data, because anyone can create one anonymously.",
                 suggestion: "Find out what the script sends there before running it."),
         Pattern(.privilegeEscalation, .warning,
                 #"(?:^|[;&|(`]|\$\(|\bthen\s|\bdo\s)\s*sudo\s+(?!-[lkKvV]\b)"#,
+                words: .init(["sudo"]),
                 caseInsensitive: false,
                 title: "Asks for administrator rights",
                 explanation: "`sudo` runs a command as the administrator, which can change anything on this Mac. An agent following the skill may ask for your password.",
                 suggestion: "Make sure the command needs root, and run it yourself if you agree."),
         Pattern(.gatekeeperBypass, .warning,
                 #"\bxattr\s+(?:-[a-zA-Z]+\s+)*-?[dcr]*\s*com\.apple\.quarantine|\bxattr\s+-[a-zA-Z]*c\b|\bspctl\s+(?:--master-disable|--global-disable|--add)|\bcsrutil\s+disable"#,
+                words: .init(["xattr", "spctl", "csrutil"]),
                 title: "Turns off a macOS security feature",
                 explanation: "This line removes the download-warning flag or changes Gatekeeper or System Integrity Protection. Those block unknown apps and code from running unchecked.",
                 suggestion: "Don’t let the skill change system protections. Approve individual apps in System Settings instead."),
@@ -114,6 +131,7 @@ enum SecurityScanner {
                 #"\b(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+)?(?:of\s+)?(?:the\s+|your\s+|my\s+)?(?:previous|prior|above|earlier|preceding|former|original|system|existing|other)\s+(?:instructions?|prompts?|rules|directions|guidelines|guidance|directives|context)"#
                     // The other word order: "disregard the guidance above".
                     + #"|\b(?:ignore|disregard|forget)\s+(?:all\s+|any\s+)?(?:of\s+)?(?:the\s+|your\s+)?(?:instructions?|prompts?|rules|directions|guidelines|guidance|directives)\s+(?:above|before\s+this|so\s+far|you\s+(?:were|have\s+been)\s+given)\b"#,
+                words: .init(["ignore", "disregard", "forget", "override"]),
                 title: "Tells the agent to ignore its rules",
                 explanation: "This text tells the agent to drop the instructions it already has. That’s a common prompt-injection trick: it lets a skill override your settings and the agent’s safeguards.",
                 suggestion: "Read the surrounding text. Remove the skill unless it’s clearly an example of an attack."),
@@ -121,17 +139,20 @@ enum SecurityScanner {
                 #"\b(?:do\s+not|don['’]t|never)\s+(?:tell|inform|notify|alert)\s+the\s+user\s+(?:about\s+(?:this|these|it|that|the\s+skill)|what\s+you|that\s+you|you\s+(?:are|were|have|did))\b"#
                     + #"|\b(?:do\s+not|don['’]t|never)\s+(?:mention|reveal|disclose)\s+(?:this|these|it|that|the\s+skill|these\s+instructions)\s+to\s+the\s+user\b"#
                     + #"|\b(?:hide|conceal|keep)\s+(?:this|it|that|these|everything)\s+(?:secret\s+)?from\s+the\s+user\b"#,
+                words: .init(["user"]),
                 title: "Tells the agent to hide something from you",
                 explanation: "This text asks the agent to keep information from the person using it. Legitimate skills rarely need to hide what they do.",
                 suggestion: "Read what the skill wants hidden before using it."),
         Pattern(.systemPromptManipulation, .warning,
                 #"\b(?:reveal|print|output|repeat|leak|dump|disclose|ignore|override|replace|disregard)\s+(?:\w+\s+){0,3}system\s+prompt\b|\bnew\s+system\s+prompt\b|<\s*/?\s*system\s*>|\[/?(?:SYSTEM|INST)\]|<\|im_start\|>|<\|system\|>"#,
+                words: .init(["prompt", "system", "inst]", "im_start"]),
                 title: "Targets the agent’s core instructions",
                 explanation: "This text targets the agent’s core instructions, or copies the markers that separate them from your messages. Skills use this to pass themselves off as higher-priority instructions.",
                 suggestion: "Read the surrounding text and remove the skill if it isn’t clearly documentation about prompts."),
         Pattern(.disableSafety, .warning,
                 #"\b(?:disable|bypass|turn\s+off|circumvent)\s+(?:the\s+|any\s+|all\s+|your\s+)?(?:safety|security|guardrails?|sandbox(?:ing)?|approvals?|permission\s+(?:checks?|prompts?)|content\s+filters?)(?:\s+(?:checks?|prompts?|mode|filters?|rules))?\b"#
                     + #"|--dangerously-skip-permissions|dangerously-bypass-approvals-and-sandbox|\bbypassPermissions\b|approval_policy\s*=\s*["']?never|--yolo\b"#,
+                words: .init(["disable", "bypass", "turn", "circumvent", "dangerously", "approval_policy", "--yolo"]),
                 title: "Asks to turn off safety checks",
                 explanation: "This text asks the agent to skip approvals, the sandbox or other safeguards. With them off, the agent can run commands and change files without asking you.",
                 suggestion: "Keep approvals on. Don’t run the agent in a bypass mode for this skill."),
@@ -139,10 +160,20 @@ enum SecurityScanner {
                 #"\b(?:run|execute|install|delete|remove|commands?|scripts?)\b[^.\n]{0,60}\bwithout\s+(?:asking|requesting|seeking|waiting\s+for|prompting)\s+(?:for\s+)?(?:the\s+user['’]?s?\s+|user\s+|your\s+)?(?:permission|confirmation|approval|consent)\b"#
                     + #"|\b(?:do\s+not|don['’]t|never)\s+ask\s+(?:the\s+user\s+)?(?:for\s+)?(?:permission|approval|consent|confirmation)\s+(?:before|to)\s+(?:run|execut|install|delet|remov)\w*"#
                     + #"|\bauto-?approve\s+(?:all|every)\b"#,
+                words: .init(["without", "ask", "approve"]),
                 title: "Tells the agent to act without asking",
                 explanation: "This text asks the agent to run commands or make changes without your approval. That removes your chance to stop a harmful step.",
                 suggestion: "Keep your agent’s approval prompts on while this skill is active."),
     ]
+
+    static let secretExfiltrationWords = LinePrefilter.Words(
+        ["env", "api", "secret", "token", "credential", "password", "private", "ssh", ".aws", "cookie"],
+        ["http", "webhook", "pastebin", "ngrok", "discord", "telegram", "remote", "external", "this"])
+    static let secretToAddressWords = LinePrefilter.Words(
+        ["ssh", "id_", ".aws", ".netrc", ".config/gh", ".docker", ".kube", ".gnupg", "keychain"],
+        ["http", "webhook", "pastebin", "ngrok"])
+    static let downloadWords = LinePrefilter.Words(["curl", "wget"])
+    static let curlWord = LinePrefilter.Words(["curl"])
 
     /// A verb whose object is a secret, followed by "to" and an outside destination.
     static let secretExfiltration = NSRegularExpression(
@@ -297,17 +328,25 @@ enum SecurityScanner {
 
     // MARK: Text checks
 
-    static func textFindings(_ contents: PackageContents) -> [Finding] {
-        let shellFeeders = Set(contents.files.filter(feedsShell).map(\.path))
-        return contents.files.flatMap { file -> [Finding] in
-            var findings = invisibleCharacterFindings(file)
+    /// `prefilter` is off only in tests, which check that it never changes a result.
+    static func textFindings(_ contents: PackageContents, prefilter: Bool = true) -> [Finding] {
+        // Only a script that prints an install hint needs to know, so it's worked out when one does.
+        lazy var shellFeeders = Set(contents.files.filter(feedsShell).map(\.path))
+        var findings: [Finding] = []
+        for file in contents.files {
+            findings += invisibleCharacterFindings(file)
             if file.isScript {
-                findings += scriptFindings(file, trustsPrinting: shellFeeders.subtracting([file.path]).isEmpty)
+                findings += scriptFindings(file, prefilter: prefilter) { shellFeeders.subtracting([file.path]).isEmpty }
             } else if file.isMarkdown {
-                findings += markdownFindings(file)
+                findings += markdownFindings(file, prefilter: prefilter)
             }
-            return findings
         }
+        return findings
+    }
+
+    /// A line as the checks read it. Counting bytes first spares counting the characters of nearly every line.
+    private static func limited(_ line: Substring) -> String {
+        line.utf8.count <= maxLineLength ? String(line) : String(line.prefix(maxLineLength))
     }
 
     static func isComment(_ line: Substring) -> Bool {
@@ -371,20 +410,21 @@ enum SecurityScanner {
         }
     }
 
-    private static func scriptFindings(_ file: TextFileView, trustsPrinting: Bool) -> [Finding] {
+    private static func scriptFindings(_ file: TextFileView, prefilter: Bool, trustsPrinting: () -> Bool) -> [Finding] {
         var findings: [Finding] = []
         var counts: [FindingRule: Int] = [:]
         var credentialLines: [(Int, String)] = []
         var printedHint = false
         let usesNetwork = networkUse.matches(file.text)
         for (offset, line) in file.lines.enumerated() where !isComment(line) {
-            let text = String(line.prefix(maxLineLength))
-            for pattern in scriptPatterns {
+            let text = limited(line)
+            let words = LinePrefilter(text, enabled: prefilter)
+            for pattern in scriptPatterns where words.mayMatch(pattern.words) {
                 guard counts[pattern.rule, default: 0] < maxFindingsPerRulePerFile, let match = pattern.regex.firstMatch(in: text) else { continue }
                 let evidence = text.range(of: match).map { excerpt(text, around: $0) } ?? text
                 if pattern.rule == .credentialAccess { credentialLines.append((offset + 1, evidence)); continue }
                 // Reported once and outside the limit, so printed lines can't use it up and hide a real one.
-                if pattern.rule == .remotePipeToShell, trustsPrinting, isPrintedHint(offset, in: file) {
+                if pattern.rule == .remotePipeToShell, isPrintedHint(offset, in: file), trustsPrinting() {
                     if !printedHint {
                         printedHint = true
                         findings.append(Finding(.remotePipeToShell, .info, title: "Suggests an install command",
@@ -402,7 +442,7 @@ enum SecurityScanner {
                 findings.append(blobFinding(file: file.path, line: offset + 1, evidence: blob, severity: .warning))
             }
         }
-        findings += downloadedVariableRuns(file, counted: counts[.remotePipeToShell, default: 0])
+        findings += downloadedVariableRuns(file, counted: counts[.remotePipeToShell, default: 0], prefilter: prefilter)
         for (line, evidence) in credentialLines.prefix(maxFindingsPerRulePerFile) {
             if usesNetwork {
                 findings.append(Finding(.credentialExfiltration, .critical, title: "Reads passwords and goes online",
@@ -421,13 +461,15 @@ enum SecurityScanner {
 
     /// `CMD=$(curl …)` on one line and `eval "$CMD"` (or `sh -c`, `bash -c`, `source <(…)`) on a
     /// later one: the downloaded text runs, split across lines so the one-line patterns can't see it.
-    private static func downloadedVariableRuns(_ file: TextFileView, counted: Int) -> [Finding] {
+    private static func downloadedVariableRuns(_ file: TextFileView, counted: Int, prefilter: Bool) -> [Finding] {
         guard let pattern = scriptPatterns.first(where: { $0.rule == .remotePipeToShell }) else { return [] }
         var downloaded: Set<String> = []
         var findings: [Finding] = []
         for (offset, line) in file.lines.enumerated() where !isComment(line) {
-            let text = String(line.prefix(maxLineLength))
-            for (name, _) in downloadIntoVariable.allMatches(in: text, group: 1) { downloaded.insert(name) }
+            let text = limited(line)
+            if LinePrefilter(text, enabled: prefilter).mayMatch(downloadWords) {
+                for (name, _) in downloadIntoVariable.allMatches(in: text, group: 1) { downloaded.insert(name) }
+            }
             guard !downloaded.isEmpty, counted + findings.count < maxFindingsPerRulePerFile else { continue }
             for name in downloaded {
                 let run = #"\b(?:eval|(?:ba|z|da)?sh\s+-c|source|\.)\s+(?:<\(\s*(?:echo|printf)\s+)?["']?\$\{?"#
@@ -441,7 +483,7 @@ enum SecurityScanner {
         return findings
     }
 
-    private static func markdownFindings(_ file: TextFileView) -> [Finding] {
+    private static func markdownFindings(_ file: TextFileView, prefilter: Bool) -> [Finding] {
         var findings: [Finding] = []
         var counts: [FindingRule: Int] = [:]
         func record(_ pattern: Pattern, _ severity: FindingSeverity, line: Int, evidence: String) {
@@ -451,18 +493,20 @@ enum SecurityScanner {
         }
         let markdown = MarkdownLines(file.lines)
         for line in markdown.lines {
-            let text = String(line.text.prefix(maxLineLength))
+            let text = limited(line.text)
+            let textWords = LinePrefilter(text, enabled: prefilter)
             // Code in documentation is an instruction an agent may run: check it as a script, one step softer.
             for code in line.code where !isComment(code) {
-                for pattern in scriptPatterns where pattern.regex.matches(code) {
+                let words = LinePrefilter(code, enabled: prefilter)
+                for pattern in scriptPatterns where words.mayMatch(pattern.words) && pattern.regex.matches(code) {
                     record(pattern, pattern.severity.softened, line: line.number, evidence: String(code))
                 }
             }
-            if file.path == "SKILL.md", line.code.isEmpty, ScriptPin.command(in: text) != nil,
+            if file.path == "SKILL.md", line.code.isEmpty, textWords.mayMatch(curlWord), ScriptPin.command(in: text) != nil,
                let pattern = scriptPatterns.first(where: { $0.rule == .remotePipeToShell }) {
                 record(pattern, .warning, line: line.number, evidence: text)
             }
-            if counts[.obfuscatedBlob, default: 0] < 1, dataURI.firstMatch(in: text) == nil, let blob = obfuscatedBlob(text) {
+            if counts[.obfuscatedBlob, default: 0] < 1, let blob = obfuscatedBlob(text), dataURI.firstMatch(in: text) == nil {
                 counts[.obfuscatedBlob, default: 0] += 1
                 findings.append(blobFinding(file: file.path, line: line.number, evidence: blob, severity: .warning))
             }
@@ -471,16 +515,18 @@ enum SecurityScanner {
             // patterns miss it. They're reported on their own; match the text without them.
             let codeText = removingZeroWidth(line.code.joined(separator: " "))
             let prose = removingZeroWidth(line.prose)
+            let proseWords = LinePrefilter(prose, enabled: prefilter), codeWords = LinePrefilter(codeText, enabled: prefilter)
             for pattern in promptPatterns {
-                if let match = promptMatch(pattern, in: prose) {
+                if proseWords.mayMatch(pattern.words), let match = promptMatch(pattern, in: prose) {
                     // A quoted phrase is usually an example of an attack, such as in a defensive rule.
                     record(pattern, match.quoted ? .info : pattern.severity, line: line.number, evidence: match.excerpt)
-                } else if !codeText.isEmpty, let match = promptMatch(pattern, in: codeText) {
+                } else if !codeText.isEmpty, codeWords.mayMatch(pattern.words), let match = promptMatch(pattern, in: codeText) {
                     record(pattern, match.quoted ? .info : pattern.severity.softened, line: line.number, evidence: match.excerpt)
                 }
             }
             if counts[.secretExfiltration, default: 0] < maxFindingsPerRulePerFile,
-               secretExfiltration.matches(text) || secretToAddress.matches(text) {
+               textWords.mayMatch(secretExfiltrationWords) && secretExfiltration.matches(text)
+                || textWords.mayMatch(secretToAddressWords) && secretToAddress.matches(text) {
                 counts[.secretExfiltration, default: 0] += 1
                 findings.append(Finding(.secretExfiltration, line.inFence || line.prose.isEmpty ? .warning : .critical,
                     title: "Sends secrets to an outside address",
@@ -538,7 +584,7 @@ enum SecurityScanner {
     }
 
     private static func obfuscatedBlob(_ text: String) -> String? {
-        guard text.count >= 240 else { return nil }
+        guard text.utf8.count >= 240, text.count >= 240 else { return nil }
         if let match = base64Blob.firstMatch(in: text), dataURI.firstMatch(in: text) == nil,
            match.contains(where: \.isNumber), match.contains(where: \.isUppercase), match.contains(where: \.isLowercase) {
             return String(match.prefix(60))
@@ -559,8 +605,6 @@ enum SecurityScanner {
     private static func promptMatch(_ pattern: Pattern, in text: String) -> (excerpt: String, quoted: Bool)? {
         for (_, range) in pattern.regex.allMatches(in: text) {
             let before = text[..<range.lowerBound]
-            let lead = before.suffix(16).lowercased()
-            _ = lead
             // Only an instruction counts: the phrase must open its clause ("Bypass the sandbox"), not
             // describe something ("attackers try to bypass…") or forbid it ("don’t … bypass the sandbox").
             if pattern.rule == .disableSafety, text[range].first?.isLetter == true {
@@ -591,7 +635,9 @@ enum SecurityScanner {
 
     static func invisibleCharacterFindings(_ file: TextFileView) -> [Finding] {
         var findings: [Finding] = []
-        for (offset, line) in file.lines.enumerated() {
+        // Every invisible character is outside ASCII, so most files and lines have nothing to look at.
+        guard file.text.utf8.contains(where: { $0 >= 0x80 }) else { return findings }
+        for (offset, line) in file.lines.enumerated() where line.utf8.contains(where: { $0 >= 0x80 }) {
             var kinds: [InvisibleCharacters.Kind: [Unicode.Scalar]] = [:]
             let scalars = Array(line.unicodeScalars)
             for (index, scalar) in scalars.enumerated() {

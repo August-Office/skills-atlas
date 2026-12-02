@@ -126,9 +126,11 @@ struct FeaturedCollectionsSection: View {
         var counts: [String: Int] = [:]
         for skill in skills where !skill.isCacheOnly {
             let sources = Set(skill.locations.compactMap { location -> String? in
-                let reference = location.provenance.flatMap(GitHubReference.init)
-                    ?? location.directorySkill.flatMap { GitHubReference($0.source) }
-                return reference.map { "\($0.owner)/\($0.repo)".lowercased() }
+                // Provenance is already `github.com/owner/repo` in lower case; parsing it again costs two regexes a copy.
+                if let provenance = location.provenance {
+                    return provenance.hasPrefix("github.com/") ? String(provenance.dropFirst("github.com/".count)) : nil
+                }
+                return location.directorySkill.flatMap { GitHubReference($0.source) }.map { "\($0.owner)/\($0.repo)".lowercased() }
             })
             for source in sources { counts[source, default: 0] += 1 }
         }

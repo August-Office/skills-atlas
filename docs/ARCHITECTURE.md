@@ -164,7 +164,11 @@ A `curl … | sh` that a script only prints to standard error, such as an instal
 
 `HealthReport.agentOwned` holds warnings and notes whose every copy is built-in or account-synced. They're left out of `items`, so out of the counts, `atlas health` and `--fail-on`; critical ones stay.
 
+Before running a pattern on a line, `LinePrefilter` checks that the line has the words the pattern can't match without, letters compared without case. It may only skip lines that can't match, so a line holding a character that folds to ASCII letters (`ſ`, `K`, ligatures) is never skipped. When you add or change a pattern, list words that every one of its alternatives needs. `LinePrefilterTests` compares results with and without it for every pattern, and `ATLAS_PREFILTER=1 ./scripts/test.sh -c release --filter realLibrary` does so for every skill on the Mac.
+
 ## Performance baseline
+
+On 2026-12-02 (169 skills, Apple silicon, release builds, medians): `atlas health` 574 ms, 1,852 ms in 0.1.1 with 131 skills found; `atlas list` 219 ms, 207 ms in 0.1.1. The app's processor time in the 14 s after opening: 2.9 s, 9.0 s in 0.1.1. Footprint 108 MB, 110 MB in 0.1.1.
 
 Measured on 2026-11-24 with `ATLAS_BENCHMARK=1 ./scripts/test.sh -c release --filter Benchmarks`, on a real library of 295 skills and 597 copies, including the Codex plugin cache:
 

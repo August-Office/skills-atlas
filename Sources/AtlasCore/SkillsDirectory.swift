@@ -44,7 +44,11 @@ public struct DirectorySkill: Decodable, Identifiable, Sendable {
 
     private static func validRoute(_ parts: [String]) -> Bool {
         (2...3).contains(parts.count) && parts.allSatisfy { part in
-            part != "." && part != ".." && part.wholeMatch(of: /[A-Za-z0-9_.-]{1,128}/) != nil
+            // 1 to 128 of A-Z a-z 0-9 _ . -, checked as bytes: a scan asks this for every copy.
+            part != "." && part != ".." && (1...128).contains(part.utf8.count) && part.utf8.allSatisfy { byte in
+                (0x30...0x39).contains(byte) || (0x41...0x5A).contains(byte) || (0x61...0x7A).contains(byte)
+                    || byte == 0x5F || byte == 0x2E || byte == 0x2D
+            }
         }
     }
 }

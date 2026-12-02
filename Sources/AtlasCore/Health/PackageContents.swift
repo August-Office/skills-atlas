@@ -14,24 +14,21 @@ struct PackageContents: Sendable {
     struct TextFile: Sendable {
         let path: String
         let text: String
-        let isExecutable: Bool
-        var lines: [Substring] { text.split(separator: "\n", omittingEmptySubsequences: false) }
-        var name: String { String(path.split(separator: "/").last ?? "") }
-        var fileExtension: String {
-            let name = self.name
-            guard let dot = name.lastIndex(of: "."), dot != name.startIndex else { return "" }
-            return name[name.index(after: dot)...].lowercased()
-        }
+        // Worked out once: every check reads them.
+        let lines: [Substring]
+        let isMarkdown: Bool
+        let isScript: Bool
 
-        var isMarkdown: Bool {
-            path == "SKILL.md" || ["md", "mdx", "markdown", "txt", "rst", "prompt"].contains(fileExtension)
-        }
-
-        var isScript: Bool {
-            if isMarkdown { return false }
-            if PackageContents.scriptExtensions.contains(fileExtension) { return true }
-            if text.hasPrefix("#!") { return true }
-            return isExecutable || (path.hasPrefix("scripts/") && fileExtension.isEmpty)
+        init(path: String, text: String, isExecutable: Bool) {
+            self.path = path
+            self.text = text
+            lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+            let name = path.split(separator: "/").last ?? ""
+            let dot = name.lastIndex(of: ".")
+            let fileExtension = dot.map { $0 == name.startIndex ? "" : name[name.index(after: $0)...].lowercased() } ?? ""
+            isMarkdown = path == "SKILL.md" || ["md", "mdx", "markdown", "txt", "rst", "prompt"].contains(fileExtension)
+            isScript = !isMarkdown && (PackageContents.scriptExtensions.contains(fileExtension) || text.hasPrefix("#!")
+                || isExecutable || (path.hasPrefix("scripts/") && fileExtension.isEmpty))
         }
     }
 
