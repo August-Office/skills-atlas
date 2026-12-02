@@ -402,7 +402,16 @@ final class LibraryModel {
 
     func refreshAgentStatuses() async {
         agentStatuses = await library.agentStatuses()
-        askableAgents = await library.askableAgents()
+        await refreshAskableAgents()
+    }
+
+    /// Looks for the agents' commands again, so one installed while Atlas is open can be asked.
+    func refreshAskableAgents() async {
+        #if DEBUG
+        if SnapshotCapture.folder != nil { return } // showSampleLoads decides
+        #endif
+        let found = await library.askableAgents()
+        if found != askableAgents { askableAgents = found }
     }
 
     /// Agents Atlas can ask which skills they loaded, and what they last said. Kept for this launch:

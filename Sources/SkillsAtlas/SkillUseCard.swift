@@ -29,6 +29,7 @@ struct SkillUseCard: View {
                 }
                 if !askable.isEmpty { check }
             }
+            .task(id: skill.id) { await model.refreshAskableAgents() }
         }
     }
 
