@@ -28,8 +28,8 @@ All notable changes to Skills Atlas are documented here. The format is based on
   and Keep One Copy never picks them.
 - Health says a broken settings block stops some agents, since current Claude Code and Codex still read
   one broken by a colon.
-- Health lists the same problem once, with the skills under it and **Fix All…**, and has one **Tidy Up…**
-  button instead of three. **Copy Prompt for an Agent** hands over problems Atlas won't fix.
+- Health is one list: each problem once, with a line per skill under it that opens its details, aligned
+  actions, **Fix All…**, and one **Tidy Up…** button instead of three. **Copy Prompt for an Agent** hands over problems Atlas won't fix.
 - Every finding has something to do about it: **Looks OK**, **Ask an Agent**, **Remove…**, or a command that
   turns its Claude Code plugin off, on the Security tab and in Health.
 - Health checks about three times as fast as in 0.1.1, and opening the app uses a third of the processor

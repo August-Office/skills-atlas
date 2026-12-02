@@ -10,7 +10,9 @@ enum SnapshotCapture {
     static let folder: URL? = ProcessInfo.processInfo.environment["ATLAS_SNAPSHOTS"]
         .map { URL(fileURLWithPath: $0, isDirectory: true) }
 
+    /// `ATLAS_SNAPSHOT_HEIGHT` shows more of a long page than a screen's worth.
     static func prepareWindow(width: CGFloat = 1240, height: CGFloat = 800, resize: Bool = true) {
+        let height = ProcessInfo.processInfo.environment["ATLAS_SNAPSHOT_HEIGHT"].flatMap(Double.init).map { CGFloat($0) } ?? height
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.sheetParent == nil }) else { return }
         if resize {
             // The library window can't go below its minimum, so ask for what it will actually be.
