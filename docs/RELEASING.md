@@ -140,7 +140,7 @@ git commit -am "skills-atlas 0.1.0" && git push
 brew install --cask august-office/tap/skills-atlas     # smoke test
 ```
 
-People tap and trust `august-office/tap`, then run `brew install --cask skills-atlas` (see
+People run `brew install --cask august-office/tap/skills-atlas` (see
 [INSTALL.md](INSTALL.md#homebrew)). Because the cask sets
 `auto_updates true`, installed copies update through Sparkle; the tap only needs to keep up for new
 installs.

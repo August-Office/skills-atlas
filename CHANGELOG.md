@@ -6,6 +6,11 @@ All notable changes to Skills Atlas are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- Installing with Homebrew takes one command again: `brew install --cask august-office/tap/skills-atlas`.
+  It trusts only this cask, so you no longer need to trust the whole tap.
+
 ## [0.1.1] - 2026-12-01
 
 ### Changed
