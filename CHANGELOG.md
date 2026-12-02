@@ -6,6 +6,8 @@ All notable changes to Skills Atlas are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-02
+
 ### Added
 
 - **Welcome Tour** opens once for everyone, new or updating: five short steps built from your own library.
