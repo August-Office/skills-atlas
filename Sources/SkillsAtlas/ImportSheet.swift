@@ -35,7 +35,7 @@ struct ImportSheet: View {
     /// The real copy a linked install made, so a retry after a failure links to it instead of making another.
     @State private var realCopy: (agent: Agent, name: String)?
     /// Set when the install finished while affected agents are running, or with notes to read, so the sheet stays to say so.
-    @State private var finished: (agents: Set<Agent>, running: [RunningAgent])?
+    @State private var finished: (agents: Set<Agent>, running: [RunningAgent], skillID: String?)?
 
     private var project: URL? { inProject ? model.project : nil }
 
@@ -101,6 +101,9 @@ struct ImportSheet: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     RestartReminder(agents: finished.agents, model: model, known: finished.running)
+                    if let skill = model.skills.first(where: { $0.id == finished.skillID }) {
+                        SkillFirstUse(skill: skill, model: model)
+                    }
                 }
                 AtlasDivider()
                 HStack {
@@ -132,7 +135,7 @@ struct ImportSheet: View {
             Button("Cancel", role: .cancel) {}
             Button("\(action) Anyway", role: .destructive) { Task { await install() } }
         } message: {
-            Text("Atlas found \(criticalCount) critical \(criticalCount == 1 ? "pattern" : "patterns") in this skill. Read the findings and the files they point to before an agent uses it.")
+            Text("Atlas found \(criticalCount) critical \(criticalCount == 1 ? "pattern" : "patterns") in this skill. Read the findings before an agent uses it.")
         }
         .task(id: destinationKey) {
             guard !isReinstall else { return }
@@ -227,7 +230,7 @@ struct ImportSheet: View {
                     Text(abbreviatedPath(location.folder))
                         .font(AtlasFont.mono)
                         .textSelection(.enabled)
-                    Text("Atlas backs up this copy before reinstalling. You can restore it from Versions.")
+                    Text("This copy is backed up first.")
                         .font(AtlasFont.caption)
                         .foregroundStyle(AtlasColor.muted)
                 }
@@ -319,7 +322,7 @@ struct ImportSheet: View {
                 AtlasDivider()
                 VStack(alignment: .leading, spacing: AtlasSpace.s) {
                     if let linkedPlan, let place = destinations[linkedPlan.real.agent] {
-                        Label("One copy goes in \(abbreviatedPath(place.deletingLastPathComponent())). The other \(linkedPlan.links.count == 1 ? "folder links" : "\(linkedPlan.links.count) folders link") to it. Each agent sees updates to that copy.",
+                        Label("One copy goes in \(abbreviatedPath(place.deletingLastPathComponent())). The other \(linkedPlan.links.count == 1 ? "folder links" : "\(linkedPlan.links.count) folders link") to it.",
                               systemImage: "link")
                             .font(AtlasFont.caption)
                             .foregroundStyle(AtlasColor.muted)
@@ -485,7 +488,7 @@ struct ImportSheet: View {
         guard failures.isEmpty else { return }
         let reached = Set(plan.filter { installed.contains($0.agent) }.flatMap { $0.serves + $0.alsoReadBy })
         let running = await model.runningAgents(affecting: reached)
-        if running.isEmpty, notes.isEmpty { dismiss() } else { finished = (reached, running) }
+        if running.isEmpty, notes.isEmpty { dismiss() } else { finished = (reached, running, installedSkill?.id) }
     }
 
     // MARK: Security review

@@ -8,6 +8,8 @@ struct SecurityReviewSummary: View {
     /// Folder to read excerpts from, or nil when the reviewed files are gone (a staged download).
     var excerptFolder: URL?
     var compact = false
+    /// Off for a copy only its agent can change, so format findings don't say how to edit it.
+    var editable = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -29,7 +31,7 @@ struct SecurityReviewSummary: View {
                             ForEach(findings) { FindingRow(finding: $0, folder: excerptFolder) }
                         } else {
                             DetailGroup(title: category.title, icon: category.icon) {
-                                ForEach(findings) { FindingRow(finding: $0, folder: excerptFolder) }
+                                ForEach(findings) { FindingRow(finding: $0, folder: excerptFolder, advises: editable || category != .manifest) }
                             }
                         }
                     }
@@ -50,14 +52,19 @@ struct SecurityReviewSummary: View {
 struct FindingRow: View {
     let finding: Finding
     let folder: URL?
+    /// Leaves out the badge, title and advice, for a row that already shows them.
+    var compact = false
+    var advises = true
     @State private var excerpt: FileExcerpt?
     @State private var showingExcerpt = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            SeverityBadge(severity: finding.severity)
+            if !compact { SeverityBadge(severity: finding.severity) }
             VStack(alignment: .leading, spacing: 3) {
-                Text(finding.title).font(AtlasFont.label).fixedSize(horizontal: false, vertical: true)
+                if !compact {
+                    Text(atlasMessage: finding.title).font(AtlasFont.label).fixedSize(horizontal: false, vertical: true)
+                }
                 if let signer = finding.signer {
                     Label(signer, systemImage: "signature")
                         .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
@@ -88,7 +95,7 @@ struct FindingRow: View {
                 if showingExcerpt, let excerpt { ExcerptView(excerpt: excerpt) }
                 Text(atlasMessage: finding.explanation).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
-                if !finding.suggestion.isEmpty {
+                if !compact, advises, !finding.suggestion.isEmpty {
                     Text(atlasMessage: finding.suggestion).font(AtlasFont.caption).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -245,7 +252,7 @@ struct NoFindingsView: View {
             Label("No issues found by these checks in \(subject).", systemImage: "checkmark.circle")
                 .font(AtlasFont.rowTitle)
             if listsChecks {
-                Text("These checks look for known patterns. Read the scripts before letting an agent run them.")
+                Text("These checks can’t catch everything. Read scripts before an agent runs them.")
                     .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                 // Reference, folded like Health's: the same remembered choice opens both.
                 DisclosureGroup("What These \(SecurityCheck.all.count) Checks Cover", isExpanded: $showChecks) {

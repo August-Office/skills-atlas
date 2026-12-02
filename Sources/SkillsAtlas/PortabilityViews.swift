@@ -54,7 +54,7 @@ struct PortabilityCommands: Commands {
 
     @ViewBuilder
     private var portabilityCommands: some View {
-        Button("Collections…") { model.showingCollections = true }
+        Button("Collections…") { if !model.presentsSheet { model.showingCollections = true } }
             .keyboardShortcut("k", modifiers: [.command, .shift])
         Button("Import Collection…") { model.importCollection() }
         Button("Compare Skills Across Projects…") { model.showingMatrix = true }

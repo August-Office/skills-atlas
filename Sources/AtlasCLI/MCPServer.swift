@@ -343,6 +343,7 @@ actor AtlasTools {
                 agents: skill.agents.map(\.rawValue),
                 scopes: Set(skill.locations.map(\.scope.rawValue)).sorted(),
                 sources: Set(skill.locations.compactMap(\.provenance)).sorted(),
+                installedBy: skill.installers.map(\.name),
                 copies: skill.locations.count, copiesDiffer: skill.hasDifferentPackages
             )
         }
@@ -379,7 +380,7 @@ actor AtlasTools {
                     folder: location.folder.path, scope: location.scope.rawValue,
                     agents: location.agents.map(\.rawValue), availability: location.availability.rawValue,
                     source: location.provenance, fingerprint: location.fingerprint, linked: location.linked,
-                    editedSinceInstall: location.hasLocalModifications
+                    editedSinceInstall: location.hasLocalModifications, installedBy: location.installer?.name
                 )
             },
             files: Array(allFiles.prefix(Self.maxFilesListed)),
@@ -544,6 +545,8 @@ struct SkillSummary: Codable {
     let agents: [String]
     let scopes: [String]
     let sources: [String]
+    /// Display names of who installed the skill's active copies. Empty when no record says.
+    let installedBy: [String]
     let copies: Int
     let copiesDiffer: Bool
 }
@@ -565,6 +568,8 @@ struct SkillCopy: Codable {
     let fingerprint: String?
     let linked: Bool
     let editedSinceInstall: Bool
+    /// Who installed this copy, when an install record or managed folder says. Omitted otherwise.
+    let installedBy: String?
 }
 
 struct SkillDetail: Codable {

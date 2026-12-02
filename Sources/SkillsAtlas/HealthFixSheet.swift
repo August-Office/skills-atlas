@@ -56,8 +56,8 @@ struct HealthFixSheet: View {
                 if fixes.isEmpty {
                     AtlasCard(fill: AtlasColor.inset) {
                         Text(request.pins.isEmpty
-                             ? "Atlas couldn’t prepare a fix. Review the skill, remove the copy, or mark the item as reviewed."
-                             : "Atlas couldn’t prepare a local copy of the script.")
+                             ? "This one needs a person. Open the skill to edit it, or choose Looks OK."
+                             : "Atlas couldn’t save a copy of this script.")
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(AtlasSpace.l)
                     }
@@ -70,8 +70,8 @@ struct HealthFixSheet: View {
             }
             if outcome == nil {
                 Text(request.pins.isEmpty
-                     ? "Atlas tests each fix on a copy. Before applying it, Atlas backs up the skill so you can undo the change."
-                     : "Read the downloaded script and its findings before applying the fix. Atlas backs up the skill so you can undo the change.")
+                     ? "Each skill is backed up first, so you can undo this."
+                     : "Read the downloaded script and its findings first. The skill is backed up, so you can undo this.")
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -173,6 +173,7 @@ struct HealthFixSheet: View {
             if let outcome {
                 if !undone, !outcome.applied.isEmpty {
                     Button("Undo") { Task { await undo(outcome) } }
+                        .help("Restore the skills as they were before the fix")
                         .buttonStyle(AtlasButtonStyle())
                         .disabled(working)
                 }

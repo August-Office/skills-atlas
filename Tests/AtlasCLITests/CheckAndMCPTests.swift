@@ -233,13 +233,21 @@ struct MCPServerTests {
         try workspace.skill(".claude/skills/pdf-tools", name: "pdf-tools", body: "# PDF\n\nUse scripts/merge.py.")
         try workspace.write("print('merge')\n", ".claude/skills/pdf-tools/scripts/merge.py")
         try workspace.skill(".agents/skills/notes", name: "notes", in: workspace.home)
+        try workspace.skill(".cursor/skills-cursor/loop", name: "loop", in: workspace.home)
         let (client, server, session) = try await connect(workspace)
         defer { session.finish() }
+
+        let loop = try json(try await client.callTool(name: "get_skill", arguments: ["skill": "loop"]).content)
+        #expect((loop["copies"] as? [[String: Any]])?.first?["installedBy"] as? String == "Cursor")
+        let notes = try json(try await client.callTool(name: "get_skill", arguments: ["skill": "notes"]).content)
+        #expect((notes["copies"] as? [[String: Any]])?.first?.keys.contains("installedBy") == false)
+        let summaries = try json(try await client.callTool(name: "list_skills").content)["skills"] as? [[String: Any]]
+        #expect(summaries?.first { $0["name"] as? String == "loop" }?["installedBy"] as? [String] == ["Cursor"])
 
         let listed = try json(try await client.callTool(name: "list_skills", arguments: ["query": "pdf"]).content)
         #expect(listed["total"] as? Int == 1)
         let all = try json(try await client.callTool(name: "list_skills").content)
-        #expect(Set((all["skills"] as? [[String: Any]])?.compactMap { $0["name"] as? String } ?? []) == ["pdf-tools", "notes"])
+        #expect(Set((all["skills"] as? [[String: Any]])?.compactMap { $0["name"] as? String } ?? []) == ["pdf-tools", "notes", "loop"])
 
         let detail = try json(try await client.callTool(name: "get_skill", arguments: ["skill": "PDF-TOOLS"]).content)
         #expect((detail["files"] as? [String])?.contains("scripts/merge.py") == true)

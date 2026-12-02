@@ -97,6 +97,20 @@ struct RunnerTests {
         #expect(review["copies"] as? Int == 2 && review["copiesDiffer"] as? Bool == true)
     }
 
+    @Test func listNamesWhoInstalledEachSkill() async throws {
+        let home = try Home()
+        defer { home.cleanUp() }
+        try home.skill("home/.cursor/skills-cursor/loop", name: "loop")
+        try home.skill("home/.cursor/skills/mine", name: "mine")
+        let text = await home.run(["list"])
+        #expect(text.out.contains("INSTALLED BY"))
+        let json = await home.run(["list", "--json"])
+        let object = try #require(JSONSerialization.jsonObject(with: Data(json.out.utf8)) as? [String: Any])
+        let skills = try #require(object["skills"] as? [[String: Any]])
+        #expect(skills.first { $0["name"] as? String == "loop" }?["installedBy"] as? [String] == ["Cursor"])
+        #expect(skills.first { $0["name"] as? String == "mine" }?["installedBy"] as? [String] == [])
+    }
+
     @Test func listWarningsNameTheFolder() async throws {
         let home = try Home()
         defer { home.cleanUp() }

@@ -24,7 +24,7 @@ struct LibraryInspectorPane: View {
                     .id(selection.id)
             } else {
                 ContentUnavailableView("Choose a Skill", systemImage: "doc.text.magnifyingglass",
-                                       description: Text("Select a skill to read its instructions and see where it lives."))
+                                       description: Text("Choose a skill to see what it does."))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(AtlasColor.canvas)
             }

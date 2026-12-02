@@ -62,13 +62,20 @@ extension Library {
     public func installationDetails(
         for locations: [SkillLocation], project: URL? = nil
     ) -> [String: SkillInstallationDetails] {
+        let history = locations.contains { $0.installedAt != nil } ? (try? loadHistory()) : nil
+        return installationDetails(for: locations, project: project, history: history)
+    }
+
+    /// For callers that already hold the history, such as a scan.
+    func installationDetails(
+        for locations: [SkillLocation], project: URL?, history: History?
+    ) -> [String: SkillInstallationDetails] {
         let recordedFolders = Set(skillsCLIEntries(project: project).map {
             $0.folder.resolvingSymlinksInPath().standardizedFileURL.path
         })
         let originals = Dictionary(locations.lazy.filter { !$0.linked }.map {
             ($0.resolvedFolder.standardizedFileURL.path, $0)
         }, uniquingKeysWith: { first, _ in first })
-        let history = locations.contains { $0.installedAt != nil } ? (try? loadHistory()) : nil
         var details: [String: SkillInstallationDetails] = [:]
         for location in locations {
             let agent = location.agents.count == 1 ? location.agents.first : nil

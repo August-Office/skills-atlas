@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Runs a trusted system tool (never anything from a package) with a deadline and an output cap.
@@ -83,5 +84,78 @@ enum ProcessRunner {
             throw AtlasError("\(executable.lastPathComponent) produced more output than Atlas accepts.")
         }
         return Result(status: status, output: output.value, errorOutput: String(decoding: errors.value, as: UTF8.self))
+    }
+
+    /// Writes `input`, reads lines until `answer` returns a value, then stops the process. For tools
+    /// that answer requests and keep running, whose input has to stay open meanwhile.
+    static func exchange<Answer: Sendable>(
+        _ executable: URL, arguments: [String], environment: [String: String], input: Data, directory: URL,
+        timeout: Duration, outputLimit: Int = 16 * 1024 * 1024, answer: @escaping @Sendable (Data) throws -> Answer?
+    ) async throws -> Answer {
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = arguments
+        process.environment = environment
+        process.currentDirectoryURL = directory
+        let stdout = Pipe(), stdin = Pipe()
+        process.standardOutput = stdout
+        process.standardError = FileHandle.nullDevice
+        process.standardInput = stdin
+        // A tool that has already quit would otherwise end Atlas with SIGPIPE.
+        _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+
+        let chunks = AsyncThrowingStream<Data, Error> { continuation in
+            stdout.fileHandleForReading.readabilityHandler = { handle in
+                let data = handle.availableData
+                if data.isEmpty { continuation.finish() } else { continuation.yield(data) }
+            }
+        }
+        do { try process.run() } catch {
+            stdout.fileHandleForReading.readabilityHandler = nil
+            throw AtlasError("Atlas couldn’t start \(executable.lastPathComponent). \(error.localizedDescription)")
+        }
+        defer {
+            stdout.fileHandleForReading.readabilityHandler = nil
+            try? stdin.fileHandleForWriting.close()
+            stop(process)
+        }
+        try? stdin.fileHandleForWriting.write(contentsOf: input)
+
+        return try await withThrowingTaskGroup(of: Answer.self) { group in
+            group.addTask {
+                var pending = Data()
+                var total = 0
+                for try await chunk in chunks {
+                    total += chunk.count
+                    guard total <= outputLimit else {
+                        throw AtlasError("\(executable.lastPathComponent) produced more output than Atlas accepts.")
+                    }
+                    pending.append(chunk)
+                    while let newline = pending.firstIndex(of: UInt8(ascii: "\n")) {
+                        let line = Data(pending[pending.startIndex..<newline])
+                        pending = Data(pending[pending.index(after: newline)...])
+                        if let found = try answer(line) { return found }
+                    }
+                }
+                try Task.checkCancellation()
+                throw AtlasError("\(executable.lastPathComponent) quit without answering.")
+            }
+            group.addTask {
+                try await Task.sleep(for: timeout)
+                throw AtlasError("\(executable.lastPathComponent) took too long and was stopped.")
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else { throw CancellationError() }
+            return first
+        }
+    }
+
+    /// Asks a process to quit, and ends it if it hasn't a moment later.
+    private static func stop(_ process: Process) {
+        guard process.isRunning else { return }
+        process.terminate()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        }
     }
 }

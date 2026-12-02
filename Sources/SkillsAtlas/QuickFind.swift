@@ -52,6 +52,7 @@ enum QuickFindSearch {
         if author.localizedStandardContains(query) { return 4 }
         let description = skill.manifest.description
         if description.localizedStandardContains(query) { return 5 }
+        if skill.activeLocations.contains(where: { $0.installer?.name.localizedStandardContains(query) == true }) { return 6 }
         // Several words: each must appear somewhere.
         let haystack = ([skill.displayName, skill.manifest.name, author, description]).joined(separator: " ")
         let tokens = query.split(separator: " ")
@@ -109,7 +110,10 @@ final class QuickFind: NSObject, NSWindowDelegate {
     func register(model: LibraryModel) {
         self.model = model
         KeyboardShortcuts.onKeyDown(for: .quickFind) { [weak self] in
-            MainActor.assumeIsolated { self?.toggle() }
+            MainActor.assumeIsolated {
+                guard self?.model?.tour.takesQuickFindShortcut() != true else { return }
+                self?.toggle()
+            }
         }
     }
 
@@ -425,7 +429,7 @@ private struct QuickFindView: View {
     }
 }
 
-private struct QuickFindRow: View {
+struct QuickFindRow: View {
     static let height: CGFloat = 50
     let skill: Skill
     let selected: Bool

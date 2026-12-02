@@ -11,15 +11,13 @@ struct RecentChangesView: View {
             VStack(alignment: .leading, spacing: AtlasSpace.xl) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("History").atlasTitle().accessibilityAddTraits(.isHeader)
-                    Text("Undo restores a folder if it hasn’t changed since Atlas last modified it.")
-                        .font(AtlasFont.body).foregroundStyle(AtlasColor.muted)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .infoTip("You can undo a change as long as the folder hasn’t changed again since.")
                 }
                 if model.changeLog.entries.isEmpty {
                     ContentUnavailableView {
                         Label("No Changes Yet", systemImage: "clock.arrow.circlepath")
                     } description: {
-                        Text("Health fixes, installs, removals and Keep One Copy appear here.")
+                        Text("What you install, fix or remove shows up here.")
                     }
                     .frame(maxWidth: .infinity, minHeight: 280)
                 } else {
@@ -84,6 +82,7 @@ private struct ChangeRow: View {
                 Text("Undone").font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
             } else {
                 Button("Undo", action: undo)
+                    .help("Put this back as it was")
                     .buttonStyle(AtlasButtonStyle())
                     .disabled(working)
             }

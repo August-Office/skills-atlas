@@ -98,6 +98,8 @@ public struct HealthReport: Sendable {
     public let cachedPackageCount: Int
     /// Manually reviewed items and findings from trusted sources, excluded from the counts.
     public var dismissed: [HealthItem] = []
+    /// Warnings and notes about skills an agent built in or syncs, excluded from the counts.
+    public var agentOwned: [HealthItem] = []
 
     public func items(of kind: HealthItemKind) -> [HealthItem] { items.filter { $0.kind == kind } }
     public var countsBySeverity: [FindingSeverity: Int] { items.reduce(into: [:]) { $0[$1.severity, default: 0] += 1 } }
@@ -190,8 +192,16 @@ struct HealthAnalyzer: Sendable {
         func isReviewed(_ item: HealthItem) -> Bool {
             item.trustedSource != nil || context.reviewedKeys.contains(item.reviewKey)
         }
-        var report = HealthReport(items: items.filter { !isReviewed($0) }, locationFindings: locationFindings,
+        // Built-in and account-synced copies belong to their agent: nobody here can fix them, so
+        // what isn't critical stays out of the list and the badge.
+        let agentFolders = Set(catalog.skills.flatMap(\.locations).filter { [.builtIn, .account].contains($0.scope) }.map(\.folder.path))
+        func isAgentOwned(_ item: HealthItem) -> Bool {
+            item.severity < .critical && !item.paths.isEmpty && item.paths.allSatisfy(agentFolders.contains)
+        }
+        let open = items.filter { !isReviewed($0) }
+        var report = HealthReport(items: open.filter { !isAgentOwned($0) }, locationFindings: locationFindings,
                                   packageCount: jobs.count, cachedPackageCount: cached)
+        report.agentOwned = open.filter(isAgentOwned)
         report.dismissed = items.filter(isReviewed)
         return report
     }
@@ -308,18 +318,18 @@ struct HealthAnalyzer: Sendable {
         if skill.hasDifferentPackages, !skill.isCacheOnly {
             // Copies that differ matter most when one agent sees more than one of them.
             var seenBy: [Agent: Set<String>] = [:]
-            for location in active {
+            for location in skill.comparableLocations {
                 for agent in location.agents { seenBy[agent, default: []].insert(location.fingerprint ?? "unknown:" + location.id) }
             }
             let confused = seenBy.filter { $0.value.count > 1 }.keys.sorted()
-            let scopes = Set(active.map(\.scope.rawValue)).sorted().joined(separator: ", ")
+            let scopes = Set(skill.comparableLocations.map(\.scope.rawValue)).sorted().joined(separator: ", ")
             let explanation = confused.isEmpty
                 ? "\(skill.versionCount) versions are installed (\(scopes)). No agent reads more than one, so each agent gets one consistent copy."
                 : "\(skill.versionCount) different versions are installed (\(scopes)). \(confused.map(\.name).prefix(4).joined(separator: ", ")) \(confused.count == 1 ? "reads" : "read") more than one, so the agent decides which version it uses."
             items.append(HealthItem(id: "conflictingVersions|\(skill.id)", kind: .conflictingVersions,
                                     severity: confused.isEmpty ? .info : .warning, title: "Different versions of this skill",
                                     explanation: explanation, suggestion: "Compare the copies and choose the version each agent should use.",
-                                    skillIDs: [skill.id], paths: active.map(\.folder.path), findings: [], reviewing: copies))
+                                    skillIDs: [skill.id], paths: skill.comparableLocations.map(\.folder.path), findings: [], reviewing: copies))
         }
         if skill.isCacheOnly {
             items.append(HealthItem(id: "cacheOnly|\(skill.id)", kind: .cacheOnly, severity: .info, title: "Only in a plugin cache",
@@ -361,7 +371,8 @@ struct HealthAnalyzer: Sendable {
     private func duplicateItems(_ catalog: Catalog) -> [HealthItem] {
         var byFingerprint: [String: [(skill: String, location: SkillLocation)]] = [:]
         for skill in catalog.skills {
-            for location in skill.locations where location.scope != .cache {
+            // Built-in and account-synced copies can't be linked or removed, so they aren't duplicates to tidy.
+            for location in skill.locations where ![.cache, .builtIn, .account].contains(location.scope) {
                 if let fingerprint = location.fingerprint { byFingerprint[fingerprint, default: []].append((skill.id, location)) }
             }
         }

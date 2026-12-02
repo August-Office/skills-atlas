@@ -167,7 +167,7 @@ struct BulkRemoveSheet: View {
     private var explanation: String {
         if let agent = request.agent {
             if includeShared {
-                return "Atlas moves the selected copies to the Trash, including folders that other agents read."
+                return "Moves the selected copies to the Trash, including ones other agents read."
             }
             return "Atlas moves the copies that only \(agent.name) reads to the Trash. Other agents keep theirs."
         }

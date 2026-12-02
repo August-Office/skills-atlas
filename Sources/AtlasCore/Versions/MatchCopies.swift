@@ -37,11 +37,11 @@ public struct CopyMatchReport: Sendable {
 }
 
 extension Skill {
-    /// Active copies grouped by package, newest first, with unfingerprinted copies left out.
+    /// Comparable copies grouped by package, newest first, with unfingerprinted copies left out.
     public var versionGroups: [SkillVersionGroup] {
         var order: [String] = []
         var groups: [String: [SkillLocation]] = [:]
-        for location in activeLocations {
+        for location in comparableLocations {
             guard let fingerprint = location.fingerprint else { continue }
             if groups[fingerprint] == nil { order.append(fingerprint) }
             groups[fingerprint, default: []].append(location)

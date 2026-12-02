@@ -24,16 +24,18 @@ struct SettingsView: View {
     @AppStorage(SettingsTab.key) private var tab = SettingsTab.general.rawValue
 
     var body: some View {
-        TabView(selection: $tab) {
-            ForEach(SettingsTab.allCases, id: \.self) { item in
-                content(item)
-                    .tabItem { Label(item.title, systemImage: item.icon) }
-                    .tag(item.rawValue)
-            }
+        VStack(spacing: 0) {
+            SettingsTabBar(selection: $tab)
+            AtlasDivider()
+            content(selected)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 640, height: 520)
+        .frame(width: 640, height: 600)
         .font(AtlasFont.body)
+        .navigationTitle(selected.title)
     }
+
+    private var selected: SettingsTab { SettingsTab(rawValue: tab) ?? .general }
 
     @ViewBuilder
     private func content(_ tab: SettingsTab) -> some View {
@@ -43,6 +45,63 @@ struct SettingsView: View {
         case .github: GitHubSettings()
         case .privacy: PrivacySettings(model: model)
         case .mcp: MCPSettingsView(model: model)
+        }
+    }
+}
+
+/// The tabs across the top of Settings. The system's own tab toolbar packs them edge to edge and
+/// doesn't let the gap change.
+private struct SettingsTabBar: View {
+    @Binding var selection: String
+
+    var body: some View {
+        HStack(spacing: AtlasSpace.s) {
+            ForEach(SettingsTab.allCases, id: \.self) { tab in
+                Button { selection = tab.rawValue } label: {
+                    VStack(spacing: AtlasSpace.xs) {
+                        Image(systemName: tab.icon)
+                            .font(AtlasFont.system(.heading))
+                            .frame(height: 24)
+                            .accessibilityHidden(true)
+                        Text(tab.title).font(AtlasFont.caption)
+                    }
+                }
+                .buttonStyle(SettingsTabStyle(selected: selection == tab.rawValue))
+                .accessibilityAddTraits(selection == tab.rawValue ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, AtlasSpace.l)
+        .padding(.vertical, AtlasSpace.s)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Settings Tabs")
+    }
+}
+
+private struct SettingsTabStyle: ButtonStyle {
+    let selected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        Tab(label: configuration.label, pressed: configuration.isPressed, selected: selected)
+    }
+
+    private struct Tab: View {
+        @Environment(\.isFocused) private var focused
+        @State private var hovered = false
+        let label: ButtonStyle.Configuration.Label
+        let pressed: Bool
+        let selected: Bool
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: AtlasRadius.row, style: .continuous)
+            label
+                .foregroundStyle(selected ? AtlasColor.ink : AtlasColor.muted)
+                .padding(.horizontal, AtlasSpace.m)
+                .padding(.vertical, AtlasSpace.s)
+                .frame(minWidth: 76)
+                .background(selected || pressed ? AtlasColor.selected : hovered ? AtlasColor.fill : .clear, in: shape)
+                .overlay(shape.strokeBorder(focused ? AtlasColor.focus : .clear).allowsHitTesting(false))
+                .contentShape(shape)
+                .onHover { hovered = $0 }
         }
     }
 }
@@ -111,8 +170,6 @@ private extension View {
     func settingFooter() -> some View {
         multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
-            // Lines up with the section headers above.
-            .padding(.horizontal, 10)
     }
 }
 
@@ -127,10 +184,10 @@ private struct GeneralSettings: View {
         Form {
             Section("Startup") {
                 LaunchAtLogin.Toggle {
-                    SettingLabel("Open at Login", "Open Atlas automatically when you log in.")
+                    Text("Open at Login")
                 }
                 Toggle(isOn: $showsMenuBarExtra) {
-                    SettingLabel("Show in Menu Bar", "Check library health and updates with the window closed.")
+                    SettingLabel("Show in Menu Bar", "Check on your skills with the window closed.")
                 }
                 .help("Keeping Atlas in the menu bar lets iCloud sync and daily update checks continue after you close the window.")
             }
@@ -203,8 +260,8 @@ private struct GitHubSettings: View {
                     Label {
                         SettingLabel(updates.hasToken ? "Token Saved" : "No Token",
                                      updates.hasToken
-                                     ? "Kept in your Keychain. Atlas never shows it again."
-                                     : "Atlas works without one, within GitHub’s limit of 60 requests an hour.")
+                                     ? "Kept in your Keychain."
+                                     : "Optional. Raises GitHub’s limit of 60 requests an hour.")
                     } icon: {
                         Image(systemName: updates.hasToken ? "checkmark.seal" : "key")
                             .foregroundStyle(AtlasColor.muted)
@@ -212,10 +269,6 @@ private struct GitHubSettings: View {
                 }
             } header: {
                 Text("Access Token")
-            } footer: {
-                Text("A token raises the limit for update checks, Featured Collections and avatars.")
-                    .foregroundStyle(AtlasColor.muted)
-                    .settingFooter()
             }
 
             Section(updates.hasToken ? "Replace Token" : "Add a Token") {
@@ -277,10 +330,8 @@ private struct PrivacySettings: View {
         Form {
             Section {
                 Label {
-                    Text("""
-                        Your library stays on this Mac unless you sync personal skills through iCloud. Atlas \
-                        reads agent history only when you request a scan. You can use Atlas without an account. It doesn’t collect analytics.
-                        """)
+                    Text("Your skills stay on this Mac unless you turn on iCloud sync. No account, no analytics.")
+                        .infoTip("Atlas reads your agents’ history only when you ask for a scan.")
                     .fixedSize(horizontal: false, vertical: true)
                 } icon: {
                     Image(systemName: "lock").foregroundStyle(AtlasColor.muted)
@@ -290,7 +341,7 @@ private struct PrivacySettings: View {
             Section("Security") {
                 Toggle(isOn: $notifyRiskySkills) {
                     SettingLabel("Notify About Risky New Skills",
-                                 "One alert when a new skill has a critical finding.")
+                                 "Alerts you when a new skill has a critical finding.")
                 }
                 .help("Clicking the notification opens that skill’s Security tab.")
             }
@@ -311,7 +362,7 @@ private struct PrivacySettings: View {
             } header: {
                 Text("Trusted Sources")
             } footer: {
-                Text("Warnings from these sources move to Reviewed. Critical findings always need your attention.")
+                Text("Warnings from these sources move to Reviewed. Critical findings still appear.")
                     .foregroundStyle(AtlasColor.muted)
                     .settingFooter()
             }
@@ -367,16 +418,12 @@ private struct AgentSettingsView: View {
                 }
             } header: {
                 Text("Agents on This Mac")
-            } footer: {
-                Text("Configured agents have a skills folder. Installed agents don’t have one yet. Atlas hasn’t detected agents marked Supported.")
-                    .foregroundStyle(AtlasColor.muted)
-                    .settingFooter()
-                    .help("Atlas looks for each agent’s app, settings folder or command. Which skills an agent loads also depends on its own settings and whether it trusts the project.")
+                    .infoTip("Configured agents have a skills folder. Installed agents don’t have one yet. Atlas supports the rest but hasn’t found them on this Mac.")
             }
 
             Section {
                 if settings.customDirectories.isEmpty && settings.customAgents.isEmpty {
-                    Text("Add a folder where you keep skills, such as a Dropbox folder or a Git checkout. Then choose the agent that reads it.")
+                    Text("Keep skills somewhere else? Add the folder here.")
                         .foregroundStyle(AtlasColor.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }

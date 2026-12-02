@@ -470,7 +470,7 @@ struct HomeDashboard: View {
                     .atlasTitle()
                     .multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isHeader)
-                Text("Skills give your coding agents instructions for specific tasks. Search Skills.sh or install a skill you already have.")
+                Text("Skills teach your agents how to do a job well. Search for one to start.")
                     .font(AtlasFont.body)
                     .foregroundStyle(AtlasColor.muted)
                     .multilineTextAlignment(.center)

@@ -57,7 +57,7 @@ final class DirectorySearch {
         if input.contains("://") {
             guard let url = URL(string: input), let skill = DirectorySkill(page: url) else {
                 request = nil
-                status = .failed("Enter a search term or paste a direct link to a skill on Skills.sh.")
+                status = .failed("Type a topic or paste a Skills.sh link.")
                 return
             }
             show(skill)
@@ -170,7 +170,7 @@ struct DirectoryView: View {
             switch search.popular {
             case .loaded(let skills):
                 skillList(skills, title: "Popular on Skills.sh",
-                          subtitle: "Choose Review to download a skill and inspect its files before installing it.")
+                          subtitle: "You review a skill’s files before it’s installed.")
             case .idle:
                 // Home is the start page, so the popular list waits to be asked for: opening Atlas
                 // shouldn't contact Skills.sh. Once loaded it stays for the rest of the launch.

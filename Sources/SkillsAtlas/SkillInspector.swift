@@ -165,7 +165,7 @@ struct SkillInspector: View {
                     .copyable(skill.manifest.name)
                     .accessibilityAddTraits(.isHeader)
                 HStack(spacing: AtlasSpace.xs) {
-                    if let author = (tab == .overview || tab == .activity) ? skill.author : location.author {
+                    if let author = showsWholeSkill ? skill.author : location.author {
                         if let profile = author.profile {
                             Link(author.byline, destination: profile)
                                 .help("\(author.help). Opens \(profile.absoluteString)")
@@ -178,7 +178,23 @@ struct SkillInspector: View {
                 }
                 .font(AtlasFont.caption)
                 .foregroundStyle(AtlasColor.muted)
+                installedBy
             }
+        }
+    }
+
+    /// Overview and Activity are about every copy; the other tabs show the chosen one.
+    private var showsWholeSkill: Bool { tab == .overview || tab == .activity }
+
+    @ViewBuilder
+    private var installedBy: some View {
+        if showsWholeSkill {
+            if let install = InstallSummary(skill.activeLocations) {
+                InstallerLabel(installers: install.installers, text: install.sentence, help: install.sentence)
+            }
+        } else if let attribution = location.attribution {
+            let caption = attribution.caption(linked: location.linked)
+            InstallerLabel(installers: [attribution.installer], text: caption, help: caption)
         }
     }
 
@@ -305,6 +321,8 @@ struct SkillInspector: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            SkillUseCard(skill: skill, model: model)
+
             if skill.hasDifferentPackages && !skill.isCacheOnly {
                 VersionResolver(skill: skill, model: model) { source in
                     locationID = source.id
@@ -346,7 +364,8 @@ struct SkillInspector: View {
                 ForEach(skill.locations) { row in
                     LocationRow(
                         location: row,
-                        installation: installationDetails[row.id],
+                        recommendation: installationDetails[row.id]?.recommendation,
+                        namesInstaller: skill.locations.count > 1,
                         canAddToICloud: model.iCloudEnabled &&
                             row.scope == .personal && !row.linked && !row.isICloudCopy && row.manifest.warning == nil,
                         canStopSyncing: row.isICloudManaged,
@@ -359,7 +378,6 @@ struct SkillInspector: View {
                         addToICloud: { cloudAction = .add(row) },
                         stopSyncing: { cloudAction = .stop(row) },
                         openDirectorySkill: openDirectorySkill,
-                        reviewInstall: { model.reviewImport(folder: row.folder) },
                         reviewReinstall: { model.reviewImport(folder: row.folder, reinstalling: row) }
                     )
                     if row.id != skill.locations.last?.id { AtlasDivider().padding(.vertical, AtlasSpace.xs) }
@@ -415,7 +433,7 @@ struct SkillInspector: View {
             if let summary = model.activitySummary {
                 let detail = summary.details(for: skill.id)
                 if detail.byModel.isEmpty {
-                    Text("This skill didn’t appear in the history Atlas scanned.")
+                    Text("No uses found yet.")
                         .foregroundStyle(AtlasColor.muted)
                 }
                 ForEach(detail.byModel) { row in
@@ -447,15 +465,12 @@ struct SkillInspector: View {
                     }
                 }
             } else {
-                Text("Scan local history to see which models used this skill.")
+                Text("Scan to see which models use this skill.")
                     .foregroundStyle(AtlasColor.muted)
             }
 
             ActivityScanButton(model: model)
-            Text("Atlas counts successful uses across all copies. It labels indirect evidence, such as Codex reading SKILL.md, as a possible use.")
-                .font(AtlasFont.caption)
-                .foregroundStyle(AtlasColor.muted)
-                .fixedSize(horizontal: false, vertical: true)
+                .infoTip("Counts cover every copy of the skill. A possible use is when an agent only opened its SKILL.md.")
         }
     }
 
@@ -470,7 +485,9 @@ struct SkillInspector: View {
 
 private struct LocationRow: View {
     let location: SkillLocation
-    let installation: SkillInstallationDetails?
+    let recommendation: DirectInstallRecommendation?
+    /// Off for a skill's only copy, where the header already says who installed it.
+    let namesInstaller: Bool
     let canAddToICloud: Bool
     let canStopSyncing: Bool
     var iCloudState: ICloudSkillState?
@@ -479,7 +496,6 @@ private struct LocationRow: View {
     let addToICloud: () -> Void
     let stopSyncing: () -> Void
     let openDirectorySkill: (DirectorySkill) -> Void
-    let reviewInstall: () -> Void
     let reviewReinstall: () -> Void
 
     private var primaryPath: String { abbreviatedPath(location.folder) }
@@ -505,7 +521,7 @@ private struct LocationRow: View {
             HStack(alignment: .top, spacing: AtlasSpace.s) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(scopeLabel).font(AtlasFont.rowTitle)
-                    if let attribution = installation?.attribution, location.scope != .cache {
+                    if namesInstaller, let attribution = location.attribution, location.scope != .cache {
                         Text(attribution.caption(linked: location.linked))
                             .font(AtlasFont.caption)
                             .foregroundStyle(AtlasColor.muted)
@@ -538,7 +554,7 @@ private struct LocationRow: View {
                 .menuStyle(.borderlessButton)
                 .fixedSize()
             }
-            if let recommendation = installation?.recommendation { reinstallAdvice(recommendation) }
+            if recommendation == .unrecorded { unrecordedNotice }
             DisclosureGroup("Folder Details") {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(primaryPath)
@@ -565,32 +581,22 @@ private struct LocationRow: View {
         }
     }
 
-    private func reinstallAdvice(_ recommendation: DirectInstallRecommendation) -> some View {
-        let canReinstall = recommendation == .unrecorded && location.canReinstallInPlace
-        return VStack(alignment: .leading, spacing: 4) {
-            Label("Reinstall Recommended", systemImage: "arrow.down.circle")
-                .font(AtlasFont.label)
-            Text(canReinstall ? "Atlas found this folder without an install record. Reinstall these files to manage this copy in Atlas." : recommendation.reinstallMessage)
+    /// Offered only for a folder nothing records. Links, plugin copies and synced copies are fine as
+    /// they are; Install Copy… in the header covers anyone who wants a separate one.
+    private var unrecordedNotice: some View {
+        HStack(spacing: AtlasSpace.s) {
+            Text("No install record")
                 .font(AtlasFont.caption)
                 .foregroundStyle(AtlasColor.muted)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: AtlasSpace.s) {
-                if canReinstall {
-                    Button("Reinstall…", action: reviewReinstall)
-                        .help("Review the local files and reinstall in this folder")
-                } else if location.fingerprint != nil, location.manifest.warning == nil {
-                    Button("Install Copy…", action: reviewInstall)
-                        .help("Review this copy and choose an install destination")
-                }
-                if let source = location.directorySkill {
-                    Button("Open Original Source") { openDirectorySkill(source) }
-                } else if let origin = location.origin, GitHubReference(origin) != nil,
-                          let url = URL(string: origin), url.scheme == "https" {
-                    Link("Open Original Source", destination: url)
-                }
+                .infoTip(location.canReinstallInPlace
+                         ? "Atlas can’t tell who installed this copy. Reinstall the same files so Atlas can keep track of it. It’s backed up first."
+                         : "Atlas can’t tell who installed this copy. Install it again from its source so Atlas can keep track of it.")
+            if location.canReinstallInPlace {
+                Button("Reinstall…", action: reviewReinstall)
+                    .buttonStyle(AtlasButtonStyle())
+                    .font(AtlasFont.caption)
+                    .help("Review these files and reinstall them in the same folder")
             }
-            .buttonStyle(AtlasButtonStyle())
-            .font(AtlasFont.caption)
         }
     }
 
@@ -614,7 +620,7 @@ private struct LocationRow: View {
         Group {
             if location.scope == .cache {
                 Label {
-                    Text(installation?.attribution?.caption(linked: false) ?? "Cached by Codex. This copy may be inactive.")
+                    Text(location.attribution?.caption(linked: false) ?? "Cached by Codex. This copy may be inactive.")
                 } icon: {
                     AgentLogo(agent: .codex)
                 }
@@ -637,44 +643,12 @@ private struct LocationRow: View {
         .foregroundStyle(AtlasColor.muted)
     }
 
-    /// "Codex, Cursor and 15 more". Hover lists every agent.
+    /// "Read by Codex, Cursor and 15 more", so it never reads as who installed the copy. Hover lists every agent.
     private var agentSummary: String {
         let names = location.agents.map(\.name)
         if names.isEmpty { return "No known agent reads this folder" }
-        if names.count <= 3 { return names.formatted(.list(type: .and)) }
-        return "\(names.prefix(2).joined(separator: ", ")) and \(names.count - 2) more"
-    }
-}
-
-private extension SkillInstallAttribution {
-    func caption(linked: Bool) -> String {
-        switch self {
-        case .atlas: linked ? "Target installed by Skills Atlas" : "Installed by Skills Atlas"
-        case .atlasManaged: linked ? "Target managed by Skills Atlas" : "Managed by Skills Atlas"
-        case .skillsCLI: linked ? "Target installed by Skills CLI" : "Installed by Skills CLI"
-        case .iCloud: linked ? "Target restored from iCloud" : "Restored from iCloud"
-        case .plugin(let agent): agent == .gemini ? "Provided by a Gemini CLI extension" : "Provided by a \(agent.name) plugin"
-        case .cache(let agent): "Cached by \(agent.name). This copy may be inactive."
-        case .builtIn(let agent): "Built into \(agent.name)"
-        case .account(let agent): "Synced by \(agent.name)"
-        }
-    }
-}
-
-private extension DirectInstallRecommendation {
-    var reinstallMessage: String {
-        switch self {
-        case .unrecorded:
-            "Atlas found this folder without an install record. Reinstall from the original source to record where the skill came from."
-        case .linked:
-            "This folder points to another copy. Reinstall from the original source if this agent needs its own copy."
-        case .plugin:
-            "A plugin provides this copy. Reinstall from the original source if you want to manage the skill separately."
-        case .pluginCache:
-            "This copy is in a plugin cache. Reinstall from the original source to give your agent a direct copy."
-        case .iCloud:
-            "iCloud restored this copy. Reinstall from the original source if you want to manage it separately."
-        }
+        if names.count <= 3 { return "Read by \(names.formatted(.list(type: .and)))" }
+        return "Read by \(names.prefix(2).joined(separator: ", ")) and \(names.count - 2) more"
     }
 }
 

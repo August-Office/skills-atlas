@@ -12,6 +12,8 @@ public enum ManifestValidator {
         "version", "author", "authors", "tags", "when_to_use", "when-to-use", "effort", "paths", "shell", "source", "homepage",
         "repository", "category", "keywords", "title", "icon", "mode", "triggers", "dependencies", "requires",
         "platforms", "globs", "always-apply", "alwaysApply",
+        // Cursor, seen in the skills it ships.
+        "environments", "disabled-environments",
     ] + SkillManifest.publicationDateKeys + SkillManifest.updateDateKeys)
     public static let maxNameLength = 64
     public static let maxDescriptionLength = 1024
@@ -90,9 +92,12 @@ public enum ManifestValidator {
             node = try Yams.compose(yaml: frontmatter)
         } catch {
             let (line, problem) = describe(error)
+            let place = line.map { "Line \($0 + 1) of SKILL.md" } ?? "The settings block"
+            let colon = problem.contains("mapping values are not allowed")
             add(.manifestYAMLError, .warning, "Settings block has a formatting error",
-                "Agents can’t read the name or description while the formatting is broken. \(problem)",
-                "Fix the YAML on the line shown. Quote values that contain `: ` or start with a special character.",
+                colon ? "\(place) has a colon that’s read as the start of another setting, so some agents can’t read the skill’s name or description."
+                      : "\(place) can’t be read, so some agents miss the skill’s name or description. \(problem)",
+                (colon ? "Put quotes around the whole value" : "Check the quotes and indentation") + (line.map { " on line \($0 + 1)." } ?? "."),
                 line: line.map { $0 + 1 })
             checkBody(&result, folderPaths: paths)
             return result
@@ -206,7 +211,7 @@ public enum ManifestValidator {
             default:
                 if !agentFields.contains(key) {
                     add(.manifestUnknownField, .info, "Unknown field `\(key)`",
-                        "`\(key)` isn’t defined by the Agent Skills specification or a supported agent. Agents ignore it, so it has no effect.",
+                        "`\(key)` isn’t in the Agent Skills specification or used by an agent Atlas knows, so it probably has no effect.",
                         "Move custom values under `metadata:`, or remove the field.", line: keyLine)
                 }
             }
@@ -335,6 +340,8 @@ public enum ManifestValidator {
 
     private static let linkPattern = NSRegularExpression(
         pattern: #"!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)"#, caseInsensitive: false)
+    private static let linkWords = LinePrefilter.Words(["]"], ["("])
+    private static let pathWords = LinePrefilter.Words(["scripts/", "references/", "assets/"])
     private static let barePathPattern = NSRegularExpression(
         pattern: #"(?<![\w/.\-])((?:scripts|references|assets)/[A-Za-z0-9_./\-]+)"#, caseInsensitive: false)
 
@@ -345,16 +352,22 @@ public enum ManifestValidator {
         var findings: [Finding] = []
         var reported: Set<String> = []
         for line in MarkdownLines(body, firstLine: firstLine).lines {
+            // Most lines name no file at all.
+            let words = LinePrefilter(line.text)
+            let mayLink = !line.inFence && words.mayMatch(linkWords), mayName = words.mayMatch(pathWords)
+            guard mayLink || mayName else { continue }
             let text = String(line.text)
             // Folder trees in examples describe layouts, not this package.
             if text.contains("├") || text.contains("└") || text.contains("│") { continue }
             var candidates: [(String, isLink: Bool)] = []
-            if !line.inFence {
+            if mayLink {
                 // A link inside an inline code span is an example, not a link.
                 let prose = text.replacing(/`[^`]*`/, with: "")
                 for (match, _) in linkPattern.allMatches(in: prose, group: 1) { candidates.append((match, true)) }
             }
-            for (match, _) in barePathPattern.allMatches(in: text, group: 1) { candidates.append((match, false)) }
+            if mayName {
+                for (match, _) in barePathPattern.allMatches(in: text, group: 1) { candidates.append((match, false)) }
+            }
             for (raw, isLink) in candidates {
                 guard let path = normalizeReference(raw, isLink: isLink) else { continue }
                 guard reported.insert(path).inserted else { continue }

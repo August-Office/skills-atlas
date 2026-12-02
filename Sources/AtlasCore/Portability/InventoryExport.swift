@@ -33,6 +33,8 @@ public struct LibraryInventory: Codable, Sendable {
         public let locallyModified: Bool
         public let linked: Bool
         public let source: String?
+        /// Display name of who installed this copy, when an install record or managed folder says.
+        public let installedBy: String?
     }
 
     public struct SkillEntry: Codable, Sendable {
@@ -42,6 +44,8 @@ public struct LibraryInventory: Codable, Sendable {
         public let sources: [String]
         public let versions: [String]
         public let copiesDiffer: Bool
+        /// Display names of who installed the skill's active copies, agents first. Empty when unrecorded.
+        public let installedBy: [String]
         public let copies: [CopyEntry]
     }
 
@@ -67,14 +71,16 @@ public struct LibraryInventory: Codable, Sendable {
                     projectID: location.projectID, projectScope: projectScope,
                     agents: location.agents.map(\.rawValue), version: location.manifest.version,
                     fingerprint: location.fingerprint, installedFingerprint: location.installedFingerprint,
-                    locallyModified: location.hasLocalModifications, linked: location.linked, source: location.provenance
+                    locallyModified: location.hasLocalModifications, linked: location.linked, source: location.provenance,
+                    installedBy: location.installer?.name
                 )
             }
             return SkillEntry(
                 id: skill.id, name: skill.manifest.name, description: skill.manifest.description,
                 sources: Array(Set(skill.locations.compactMap(\.provenance))).sorted(),
                 versions: Array(Set(skill.locations.compactMap(\.manifest.version))).sorted(),
-                copiesDiffer: skill.hasDifferentPackages, copies: copies
+                copiesDiffer: skill.hasDifferentPackages,
+                installedBy: skill.installers.map(\.name), copies: copies
             )
         }
         agents = agentIDs.sorted().map {
@@ -126,6 +132,7 @@ public struct LibraryInventory: Codable, Sendable {
             var facts: [String] = []
             if !skill.sources.isEmpty { facts.append("Source: " + skill.sources.joined(separator: ", ")) }
             if !skill.versions.isEmpty { facts.append("Version: " + skill.versions.joined(separator: ", ")) }
+            if !skill.installedBy.isEmpty { facts.append("Installed by: " + skill.installedBy.joined(separator: ", ")) }
             if skill.copiesDiffer { facts.append("Copies differ") }
             if !facts.isEmpty { lines += [facts.joined(separator: " · "), ""] }
             lines.append("| Location | Scope | Agents | Fingerprint | Notes |")

@@ -9,6 +9,8 @@ public struct SkillRow: Codable, Equatable, Sendable {
     public var name: String
     public var sources: [String]
     public var agents: [String]
+    /// Display names of who installed the skill's active copies. Empty when no record says.
+    public var installedBy: [String] = []
     public var copies: Int
     public var copiesDiffer: Bool
 }
@@ -112,14 +114,16 @@ public enum Format {
 
     public static func listText(_ rows: [SkillRow]) -> String {
         guard !rows.isEmpty else { return "No skills found." }
-        let table = [["NAME", "SOURCE", "AGENTS", "COPIES", "DIFFER"]] + rows.map { row in
+        let table = [["NAME", "SOURCE", "AGENTS", "INSTALLED BY", "COPIES", "DIFFER"]] + rows.map { row in
             [row.name, row.sources.isEmpty ? "-" : row.sources.joined(separator: ", "),
-             row.agents.isEmpty ? "-" : row.agents.joined(separator: ", "), String(row.copies), row.copiesDiffer ? "yes" : "no"]
+             row.agents.isEmpty ? "-" : row.agents.joined(separator: ", "),
+             row.installedBy.isEmpty ? "-" : row.installedBy.joined(separator: ", "),
+             String(row.copies), row.copiesDiffer ? "yes" : "no"]
         }
-        let widths = (0..<5).map { column in table.map { $0[column].count }.max() ?? 0 }
+        let widths = (0..<6).map { column in table.map { $0[column].count }.max() ?? 0 }
         let lines = table.map { cells in
             zip(cells, widths).enumerated().map { index, pair in
-                index == 4 ? pair.0 : pair.0.padding(toLength: pair.1, withPad: " ", startingAt: 0)
+                index == 5 ? pair.0 : pair.0.padding(toLength: pair.1, withPad: " ", startingAt: 0)
             }.joined(separator: "  ")
         }
         return (lines + ["", "\(rows.count) skill\(rows.count == 1 ? "" : "s")"]).joined(separator: "\n")

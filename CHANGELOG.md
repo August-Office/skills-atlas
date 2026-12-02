@@ -6,10 +6,53 @@ All notable changes to Skills Atlas are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-02
+
+### Added
+
+- **Welcome Tour** opens once for everyone, new or updating: five short steps built from your own library.
+  Choose **Help → Welcome Tour** to open it again, and press Esc to skip it.
+- **Installed By** in All Skills filters skills by who installed them, with **No Record** for copies
+  that nothing on this Mac explains. Rows and the inspector name the installer, agent pages add an
+  **All** / **From** switch, and Quick Find matches installer names.
+- **How to Use It** on a skill says what to type in Claude Code and Codex, and whether Claude can choose
+  the skill by itself. **Check With Claude Code and Codex** asks them which skills they loaded.
+  After an install that leaves the sheet open, it also says what to type in a new session.
+- `atlas list` adds an INSTALLED BY column. JSON output, the MCP server and the inventory export add
+  `installedBy`.
+
 ### Changed
 
 - Installing with Homebrew takes one command again: `brew install --cask august-office/tap/skills-atlas`.
   It trusts only this cask, so you no longer need to trust the whole tap.
+- Atlas finds Cursor’s own skills in `~/.cursor/skills-cursor` and Claude’s account-synced skills one
+  folder deeper. Built-in and account-synced copies no longer count as version conflicts or duplicates,
+  and Keep One Copy never picks them.
+- Health says a broken settings block stops some agents, since current Claude Code and Codex still read
+  one broken by a colon.
+- Health is one list: each problem once, with a line per skill under it that opens its details, aligned
+  actions, **Fix All…**, and one **Tidy Up…** button instead of three. **Copy Prompt for an Agent** hands over problems Atlas won't fix.
+- Every finding has something to do about it: **Looks OK**, **Ask an Agent**, **Remove…**, or a command that
+  turns its Claude Code plugin off, on the Security tab and in Health.
+- Health checks about three times as fast as in 0.1.1, and opening the app uses a third of the processor
+  time (measured on one library of 169 skills). What Health finds is unchanged by this.
+- Less text on screen: background sits behind ⓘ tips, Health rows are shorter, and sidebar tools and
+  Undo have tooltips.
+- The inspector no longer suggests reinstalling linked, plugin or synced copies.
+- Settings tabs sit in a spaced row.
+
+### Fixed
+
+- Health no longer calls a script critical for printing an install command as an error message. It's a
+  note, unless anything in the skill could run the printed text.
+- Warnings and notes about skills an agent built in or syncs no longer count. They're under **From Your
+  Agents**. Critical findings still count.
+- Cursor’s `environments` and `disabled-environments` fields aren’t reported as unknown, and Atlas no longer
+  suggests edits to files only an agent can change.
+- Health can fix a settings block that a colon or quotes in a value break. **Fix…** puts quotes around
+  the value, and only when every field then reads as you wrote it.
+- Health finds the editable original of a linked copy, or offers **Reveal Original**. For plugin,
+  account-synced and built-in skills, it says where the fix belongs.
 
 ## [0.1.1] - 2026-12-01
 

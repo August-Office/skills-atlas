@@ -1,12 +1,18 @@
 # Using Skills Atlas
 
+## Welcome Tour
+
+The first time you open Skills Atlas, or the first time after updating to a version with the tour, a five-step tour shows your own library: where skills come from, which agents read them, how to use Quick Find, and where Health and Updates are. Press Esc or choose **Skip** to close it. To open it again, choose **Help → Welcome Tour**. If you go to a skill from Quick Find or the menu bar before finishing, the tour comes back the next time Atlas opens.
+
 ## Find a skill
 
-Press ⌥⌘K from any app, or click the search button in the toolbar (⌘F), to open Quick Find and search your skills by name, author or description. Return opens the selected skill in **All Skills**. Switch the list between **All** and **Recent** (installed or first seen in the last two weeks). Atlas shows a byline when a skill credits its author. If Atlas knows only the repository owner, it labels that name **Published by**. When the author is a GitHub account, the skill shows their avatar and profile (see [Privacy](PRIVACY.md)).
+Press ⌥⌘K from any app, or click the search button in the toolbar (⌘F), to open Quick Find and search your skills by name, author, description or installer. Return opens the selected skill in **All Skills**. Switch the list between **All** and **Recent** (installed or first seen in the last two weeks). Atlas shows a byline when a skill credits its author. If Atlas knows only the repository owner, it labels that name **Published by**. When the author is a GitHub account, the skill shows their avatar and profile (see [Privacy](PRIVACY.md)).
 
 In the sidebar, each agent shows who makes it and what kind of tool it is, and agents with no skills yet are dimmed. Collapse **Library Tools**, **Projects** and **Agents** with the chevron next to each heading.
 
-Under **Library Tools**, **Multiple Versions** shows skills whose copies differ anywhere in the package, including supporting files. Skills that share a name but come from different sources are listed separately. To look inside a repo, use **Add Project…** in the sidebar.
+Use **Installed By** in **All Skills** to show only the skills one installer put on this Mac: an agent (including its built-in, synced and plugin skills), the Skills CLI, Skills Atlas or iCloud. Choose **No Record** to see the skills nothing on this Mac explains. Atlas doesn’t guess from a folder, so a copy with no record shows no installer. On an agent’s page, the **All** / **From** switch shows either what that agent brought itself or everything it loads. Each row and the inspector name the installer.
+
+Under **Library Tools**, **Multiple Versions** shows skills whose copies differ anywhere in the package, including supporting files. Built-in and account-synced copies are left out, since their agent owns them. Skills that share a name but come from different sources are listed separately. To look inside a repo, use **Add Project…** in the sidebar.
 
 Open a skill’s **Overview → Skill Dates** to see its publication and update dates when the author lists them. **Check GitHub History** looks up the first commit for the instruction file and the latest change to its folder. **Edited on this Mac** comes from the local copy.
 
@@ -14,9 +20,15 @@ Atlas looks in the skill folders of every [supported agent](AGENTS.md). Shared f
 
 Open **Library Tools → Plugin Cache** to inspect what Codex has cached. Choose **Review Cache…** to see which plugin versions Atlas can move to Trash and why it keeps the others. Select the older versions you want to remove, then choose **Move to Trash**. This moves the entire selected version, including its skills and supporting files. To remove the only copy of a plugin you no longer need, uninstall the plugin in Codex.
 
+## Check that an agent loaded a skill
+
+A skill's **Overview → How to Use It** says what to type in Claude Code (`/name`) and Codex (`$name`). Some skills limit this in their `SKILL.md`: with `disable-model-invocation: true` Claude never chooses the skill, so you have to type its name, and with `user-invocable: false` only Claude can start it and it isn't in the `/` menu.
+
+Choose **Check With Claude Code and Codex** to ask the agents themselves. Atlas starts each one for a moment, sends no prompt, and asks for the skills it loaded. **Loaded** means a new session has the skill; sessions that were already open keep their old list. **Not Loaded** says what to do, and **Off** means the agent's own settings turn it off. **Can't Tell** appears for skills only Claude can start, because Claude Code leaves them out of its list. Skills in a project aren't checked, since Atlas doesn't start agents inside projects. Other agents have no way to ask that Atlas supports yet.
+
 ## Quick Find
 
-Press **⌥⌘K** in any app to search your library without switching to Atlas. Type part of a skill’s name, author or description; the best matches come first. Use the arrow keys to choose a skill and press Return to show it in Atlas, or press Escape to close. Change or turn off the shortcut in **Settings → General**, where you can also have Atlas open at login so Quick Find, iCloud sync and the daily update check are always available.
+Press **⌥⌘K** in any app to search your library without switching to Atlas. Type part of a skill’s name, author, description or installer, such as Codex or Skills CLI; the best matches come first. Use the arrow keys to choose a skill and press Return to show it in Atlas, or press Escape to close. Change or turn off the shortcut in **Settings → General**, where you can also have Atlas open at login so Quick Find, iCloud sync and the daily update check are always available.
 
 
 ## Menu bar
@@ -55,22 +67,27 @@ To remove many skills from one agent, select the agent in the sidebar, press **�
 
 ## Fix Health problems
 
-**Health** lists what's wrong with your skills. Choose **Fix…** on an item, or **Fix Problems…** at the top to preview the local fixes together. Atlas can:
+**Health** lists what's wrong with your skills. Choose **Fix…** on an item, or **Tidy Up…** at the top to review everything Atlas can sort out. Atlas can:
 
 - set `name` to the folder's name, add a missing description from the first paragraph of the instructions, shorten a description or `compatibility` that's over the limit, move unknown fields under `metadata`, and remove a byte order mark or add a missing settings block;
+- put quotes around a value in the settings block that a colon or a quote breaks, such as a description containing `: `, but only when every field then reads as you wrote it;
 - delete invisible text-direction, tag and zero-width characters, and HTML comments that hide instructions;
 - stop pre-approving `Bash` or an interpreter for any command, so the agent asks before running one (narrower permissions such as `Bash(git log:*)` stay);
 - move a broken link in a skills folder to the Trash.
+
+The same problem in several skills is one entry with a line for each. Click a line to see the details. **Fix All…** previews them together. Problems Atlas won't fix have **Copy Prompt for an Agent** in the **⋯** menu, the same as **Ask an Agent**: it copies a request that names the files and lines but never quotes the skill, and tells the agent not to follow instructions in it or run its scripts. Warnings and notes about skills an agent built in or syncs are under **From Your Agents**, outside the count, since only the agent can change them. Critical findings in them still count.
 
 Atlas tries each fix on a copy of the skill first and checks the result. The sheet lists each change, with the exact text difference under **Show Changes**. Atlas backs up each skill to `Backups/Fixes` in its Application Support folder before changing it (the last 30 are kept), and **Undo** puts it back. A skill that changed after the preview isn't touched.
 
 Atlas edits only copies you own: personal and project folders that aren't links or plugin copies, since their source would overwrite the change. Copies that sync through iCloud can be fixed: the fix changes files in place, and sync carries it to your other Macs.
 
+When the problem is in a linked copy, Health looks for the editable original. If the original is in a folder Atlas scans, Health offers **Edit Instructions…** on it. If it’s outside those folders, Health offers **Reveal Original** to show it in Finder. For plugin, account-synced and built-in skills, Atlas doesn’t edit the copy, since the next update or sync would replace the change. Health says where the fix belongs instead: in the plugin’s update or with its author, in the account the agent syncs from, or in an update to the agent.
+
 For simple commands such as `curl -fsSL https://example.com/install.sh | sh`, choose **Pin Script…** on the finding. If the item lists several URLs, choose the one to preview. Opening the preview downloads the script once, up to 1 MB of UTF-8 text, with a five-second timeout and redirects limited to the same HTTPS host and port. The sheet shows the full script as plain text and highlights any findings in it, including critical ones. If you apply the fix, Atlas saves a local copy under `scripts/` with the source URL and SHA-256 of the downloaded bytes, then rewrites the command to use it. Atlas never runs the script. The usual backup and **Undo** apply.
 
 For compiled macOS programs, Health checks the signature across every architecture and shows the signer when available. A notarized Developer ID signature appears as a note, a missing or unconfirmed signature as a warning, and an invalid signature as critical. Signature and notarization checks describe where the program came from and whether its signed bytes changed.
 
-The **⋯** menu offers **Move Copy to Trash…** and **Mark as Reviewed**. Manually reviewed items stop counting toward the Health badge and return when the skill changes. Choose **Show Again** to bring one back sooner.
+A skill’s **Security** tab has what you can do about its findings: **Looks OK**, **Ask an Agent** (copies a question to paste into one), **Remove…**, and for a Claude Code plugin **Copy Disable Command**. In Health, **Review** opens that tab and **Looks OK** is on each warning and note; a critical finding asks you to confirm. For notes, **All Look OK** does a whole group. The **⋯** menu also has **Move Copy to Trash…**. Items marked OK stop counting toward the Health badge and return when the skill changes. Choose **Show Again** to bring one back sooner.
 
 Choose **Trust [source]…** from a security finding’s **⋯** menu or the skill’s **Security** tab. Health moves warnings and notes for copies attributed to that source to **Reviewed**, including after updates, and labels them **Trusted source**. Critical findings still appear unless you review them individually. Remove a source under **Settings → Privacy & Security → Trusted Sources** to see its warnings and notes again. Trust is a local Health preference. The inspector and CLI still report their full security checks.
 
@@ -88,9 +105,9 @@ Installing a skill for several agents often leaves a copy in each agent's folder
 
 When the copies differ, choose the version to keep. Atlas recommends one: your edited copy first, then the highest version number the copies declare, then the version most agents read. If that version lives in one agent's folder, Atlas moves it into the shared folder, puts the other version in the Trash and leaves a link behind. The sheet shows what happens to each copy before anything changes, and warns when a copy has your edits or a different version.
 
-For skills whose copies are all identical, **Keep One Copy of N Skills…** at the top of Health does every skill at once.
+For skills whose copies are all identical, **Tidy Up…** at the top of Health does every skill at once.
 
-Project copies, plugin and iCloud copies, and folders with a different name are left alone. Removed folders and replaced links go to the Trash, and **Undo** puts every copy back, with its install record. Atlas then lists any affected agents that are running, so you know what to restart.
+Project copies, plugin, built-in, synced and iCloud copies, and folders with a different name are left alone. Removed folders and replaced links go to the Trash, and **Undo** puts every copy back, with its install record. Atlas then lists any affected agents that are running, so you know what to restart.
 
 ## Tidy up
 

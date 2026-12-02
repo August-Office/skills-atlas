@@ -1,0 +1,6 @@
+{
+  "version": 3,
+  "skills": {
+    "release-notes": { "source": "example/skills", "sourceType": "github" }
+  }
+}

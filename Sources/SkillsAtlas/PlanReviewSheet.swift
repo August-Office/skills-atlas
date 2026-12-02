@@ -88,9 +88,9 @@ struct PlanReviewSheet: View {
 
     private var subtitle: String {
         switch request {
-        case .collection, .imported: "Choose where to install. Nothing changes until you choose Install."
+        case .collection, .imported: "Choose where to install."
         case .restore(let restore):
-            "Backup from \(restore.manifest.createdAt.formatted(date: .abbreviated, time: .shortened)). Nothing changes until you choose Restore."
+            "Backup from \(restore.manifest.createdAt.formatted(date: .abbreviated, time: .shortened)). Choose what to restore."
         }
     }
 
@@ -141,7 +141,7 @@ struct PlanReviewSheet: View {
         let present = plan.items.filter { $0.action == .alreadyPresent }
         return VStack(alignment: .leading, spacing: 14) {
             if !plan.conflicts.isEmpty {
-                PlanGroup(title: "Conflicts", detail: "Select Replace for each copy you want to change. Atlas backs it up first.",
+                PlanGroup(title: "Conflicts", detail: "Copies you replace are backed up first.",
                           items: plan.conflicts) { row($0) }
             }
             if !plan.installs.isEmpty {

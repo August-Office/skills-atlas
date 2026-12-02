@@ -10,7 +10,9 @@ enum SnapshotCapture {
     static let folder: URL? = ProcessInfo.processInfo.environment["ATLAS_SNAPSHOTS"]
         .map { URL(fileURLWithPath: $0, isDirectory: true) }
 
+    /// `ATLAS_SNAPSHOT_HEIGHT` shows more of a long page than a screen's worth.
     static func prepareWindow(width: CGFloat = 1240, height: CGFloat = 800, resize: Bool = true) {
+        let height = ProcessInfo.processInfo.environment["ATLAS_SNAPSHOT_HEIGHT"].flatMap(Double.init).map { CGFloat($0) } ?? height
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.sheetParent == nil }) else { return }
         if resize {
             // The library window can't go below its minimum, so ask for what it will actually be.
@@ -78,6 +80,9 @@ enum SnapshotCapture {
     /// taken again every 0.4 seconds for up to 10 seconds, long enough for a Mission Control visit
     /// to end. Returns false when no matching image could be taken.
     private static func screenCapture(_ window: NSWindow, to url: URL) -> Bool {
+        // The window server gives no window images while the screen is locked, so don't wait for one.
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        if session?["CGSSessionScreenIsLocked"] as? Bool == true { return false }
         let scale = window.backingScaleFactor
         // screencapture photographs a sheet together with the window it's attached to.
         let frame = (window.sheetParent ?? window).frame

@@ -77,6 +77,20 @@ Limits are 10,000 entries and 128 MB. Past either limit the fingerprint is `nil`
 
 `installTargets(for:project:)` picks the fewest install folders that cover a set of agents. It also reports any unrequested agents that read the same folder.
 
+## Installed by
+
+`SkillInstaller` answers who put a copy on this Mac: an agent (`.agent(Agent)`, for what the agent itself brings), Skills Atlas, the Skills CLI or iCloud. It is separate from who can read a copy (`SkillLocation.agents`) and from who published it (`provenance`).
+
+A scan sets `SkillLocation.attribution` from records only, using the same `installationDetails` code the review sheets use, so the two always agree:
+
+- Built-in roots (Codex `.system`, Cursor `skills-cursor`): the agent. Account-synced copies (`~/.claude/skills/synced`, one or two levels deep): the agent. Claude and Gemini plugins and the Codex plugin cache: the agent.
+- Personal and project copies: an Atlas install or iCloud restore receipt, else an entry in the Skills CLI lock. A link takes the record of the real folder it points at, when that folder is in the scan.
+- A personal copy with no record has no installer, whichever folder it sits in. Any tool can write to `~/.cursor/skills` or `~/.agents/skills`, so Atlas never guesses from the path.
+
+`Skill.installers` lists the installers of the active copies once each, agents first in registry order, then the Skills CLI, Atlas and iCloud. CLI and MCP output show them as `installedBy` (display name; a list per skill and one name per copy, omitted when unrecorded), and so does the inventory export. These are additive keys, so the inventory stays at `version: 1`.
+
+Built-in and account-synced copies belong to their agent. They can't be removed, edited or synced, and `Skill.comparableLocations` leaves them out of version comparisons and Health duplicate checks, so a same-named personal copy doesn't raise a conflict against them.
+
 ## Availability
 
 Atlas reports only what it can check:
@@ -87,6 +101,12 @@ Atlas reports only what it can check:
 - `unknown`: anything else.
 
 Observed use comes from activity reports and is never inferred from presence.
+
+### Asking an agent
+
+`AgentLoadCheck.swift` asks an agent which skills it loaded, only from the inspector's button. `Library.askLoadedSkills` starts the agent in an empty private folder through `ProcessRunner.exchange`, which keeps its input open, reads lines until one answers, then stops it. Claude Code gets one `initialize` control request in stream-json mode and answers with its commands. It runs with `disableAllHooks`, `--strict-mcp-config`, `--setting-sources user` and `--no-session-persistence`; without the first, a person's SessionStart hooks run. Codex's `app-server` answers `skills/list`. Checked on 2026-12-02 with Claude Code 2.1.333 and Codex 0.172.0. Claude lists skills by the `name` in SKILL.md, adds the namespace when a built-in command has the same name, and leaves out `user-invocable: false` skills. Codex matches by resolved file path. An answer older than a copy's install, creation or edit isn't used. Project copies aren't checked: starting an agent inside a project would apply that project's settings.
+
+`SkillManifest.invocation` reads `disable-model-invocation` and `user-invocable`. `ATLAS_ASK_AGENTS=1 ./scripts/test.sh --filter asksTheRealAgents` runs the check against the agents on this Mac.
 
 ## Activity
 
@@ -140,7 +160,15 @@ Analysis is static and read-only: it never runs scripts or acts on instructions 
 - `Library.health(for:context:)` is `nonisolated`, so it runs on the global executor rather than the main actor or the `Library` actor. It analyses distinct packages in a bounded task group, up to 8 at a time, and throws `CancellationError` when cancelled. Results are cached in `HealthCache`, keyed by package fingerprint plus folder name. The folder name is part of the key because the name-matches-folder rule depends on it. After each run, the cache drops entries for packages no longer in the library.
 - `HealthReport.locationFindings` keeps per-copy findings, so the inspector's Security tab doesn't need a second review.
 
+A `curl … | sh` that a script only prints to standard error, such as an install hint, is a note titled "Suggests an install command" instead of a critical finding (`SecurityScanner.isPrintedHint`). The rule is narrow: one literal string the shell can't expand, nothing else on the line, and nothing in the package that could run printed text or change what `echo` does. Anything else stays critical, and printed lines don't use up the per-file limit. `PrintedHintTests` holds the attempts to hide behind it.
+
+`HealthReport.agentOwned` holds warnings and notes whose every copy is built-in or account-synced. They're left out of `items`, so out of the counts, `atlas health` and `--fail-on`; critical ones stay.
+
+Before running a pattern on a line, `LinePrefilter` checks that the line has the words the pattern can't match without, letters compared without case. It may only skip lines that can't match, so a line holding a character that folds to ASCII letters (`ſ`, `K`, ligatures) is never skipped. When you add or change a pattern, list words that every one of its alternatives needs. `LinePrefilterTests` compares results with and without it for every pattern, and `ATLAS_PREFILTER=1 ./scripts/test.sh -c release --filter realLibrary` does so for every skill on the Mac.
+
 ## Performance baseline
+
+On 2026-12-02 (169 skills, Apple silicon, release builds, medians): `atlas health` 574 ms, 1,852 ms in 0.1.1 with 131 skills found; `atlas list` 219 ms, 207 ms in 0.1.1. The app's processor time in the 14 s after opening: 2.9 s, 9.0 s in 0.1.1. Footprint 108 MB, 110 MB in 0.1.1.
 
 Measured on 2026-11-24 with `ATLAS_BENCHMARK=1 ./scripts/test.sh -c release --filter Benchmarks`, on a real library of 295 skills and 597 copies, including the Codex plugin cache:
 
@@ -221,7 +249,7 @@ One folder with `manifest.json` (`format: "skills-atlas.backup"`, `version`, `cr
 
 ### Inventory export
 
-`<name>.json` (`format: "skills-atlas.inventory"`) and `<name>.md`: agents, projects with their scopes, and every skill with its copies (path, scope, project, agents, version, fingerprints, local edits, link, source). Never file contents.
+`<name>.json` (`format: "skills-atlas.inventory"`) and `<name>.md`: agents, projects with their scopes, and every skill with its copies (path, scope, project, agents, version, fingerprints, local edits, link, source, installedBy). Skills carry an `installedBy` list too. Never file contents.
 
 ## Distribution
 
@@ -303,9 +331,15 @@ After an update or a rollback replaces a copy in `~/.agents/skills/<name>` or `<
 - A lock that is damaged, has duplicate keys, or has a version Atlas doesn't write is never changed.
 - Every backup saves the entry's old values (`lock` in `manifest.json`), so a rollback restores them, `updatedAt` included, and undoing a rollback does the same. Backups from before this change have no snapshot: the hash is worked out from the backup's files and the commit comes from its receipt, or is removed.
 
+## Welcome Tour and tips
+
+`WelcomeTour.swift` holds whether the Welcome Tour is up and which of its five steps it is on. `WelcomeTourView.swift` and `WelcomeTourSteps.swift` draw it over the library, using `WelcomeLibrary`, a summary of the person's own skills and agents built once per scan. The show-once rule is `WelcomeTourRecord.opensAtLaunch` in AtlasCore. It opens the tour once for everyone, new or updating: whenever the saved record isn't `seen`. Finishing or skipping saves `seen`. Leaving it for a skill, through Quick Find, the menu bar or a notification, keeps `pending`, so it opens again at the next launch. Screenshot, fixture and performance runs never open the tour or save a record. While it is up, the library leaves the window and Sparkle doesn't start. Risky-skill notifications wait for it to close, and Health refreshes then.
+
+`InfoTip` (`InfoTip.swift`) moves background a person reads once behind an ⓘ: a tooltip on hover, a popover on click, and a VoiceOver hint. Its rule is that it never hides deletion, security or privacy consequences. Those stay on screen beside the control, where the person reads them before acting.
+
 ## Screenshot checks
 
-`scripts/snapshots.sh` renders the app's screens and compares them with the PNGs in `Tests/Snapshots`. It builds the debug app and runs the debug snapshot modes (`ATLAS_SNAPSHOTS`, `ATLAS_SNAPSHOT_ONLY`; see `LibraryView+Snapshots.swift`) for home, quickfind, highlight, health, activity, iCloud, narrow, sidebar and settings. The current references were reviewed on macOS 27.0.1 with a Retina display. Native controls and window chrome can differ on the macOS 15 CI runner. Modes that draw both appearances run once. Narrow, sidebar and settings draw one, so they run twice with `ATLAS_SNAPSHOT_APPEARANCE=light` and `dark`. The animated modes (orb, breath) and the ones that need the network or a project folder (routes, command, portability, promo) are left out. Tour repeats other modes, so it is left out too.
+`scripts/snapshots.sh` renders the app's screens and compares them with the PNGs in `Tests/Snapshots`. It builds the debug app and runs the debug snapshot modes (`ATLAS_SNAPSHOTS`, `ATLAS_SNAPSHOT_ONLY`; see `LibraryView+Snapshots.swift`) for home, quickfind, welcome, highlight, health, activity, iCloud, installers, use, narrow, sidebar and settings. The current references were reviewed on macOS 27.0.1 with a Retina display. Native controls and window chrome can differ on the macOS 15 CI runner. Modes that draw both appearances run once. Narrow, sidebar and settings draw one, so they run twice with `ATLAS_SNAPSHOT_APPEARANCE=light` and `dark`. The animated modes (orb, breath) and the ones that need the network or a project folder (routes, command, portability, promo) are left out. Tour repeats other modes, so it is left out too.
 
 Nothing reads the real home folder. `ATLAS_SNAPSHOT_FIXTURE` points at a copy of `Tests/Fixtures/SnapshotLibrary`, which holds a fake `home/` with a few skills for Claude Code and `.agents/skills`, plus a Claude transcript for the Activity screens. In that mode (debug builds only, see `FixtureMode.swift`):
 
