@@ -57,7 +57,7 @@ struct FindingDecision: View {
             // Never the prominent choice: dismissing shouldn't be easier than reading.
             .buttonStyle(AtlasButtonStyle())
             .help("Stop counting these until the skill changes")
-            if let prompt = open.sorted(by: { $0.severity > $1.severity }).compactMap(\.agentPrompt).first {
+            if let prompt = HealthItem.agentPrompt(for: open) {
                 Button("Ask an Agent") { copy(prompt, "Prompt copied. Paste it into Claude Code, Codex or another agent.") }
                     .buttonStyle(AtlasButtonStyle())
                     .help("Copy a question about these lines to paste into an agent")

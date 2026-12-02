@@ -47,9 +47,13 @@ public struct SecurityReview: Sendable {
         let parts = FindingSeverity.allCases.reversed().compactMap { severity -> String? in
             let count = count(severity)
             guard count > 0 else { return nil }
-            return "\(count) \(severity.title.lowercased())"
+            return switch severity {
+            case .critical: "\(count) critical \(count == 1 ? "finding" : "findings")"
+            case .warning: "\(count) \(count == 1 ? "warning" : "warnings")"
+            case .info: "\(count) \(count == 1 ? "note" : "notes")"
+            }
         }
-        return parts.joined(separator: ", ") + "."
+        return parts.joined(separator: ", ")
     }
 
     /// What static checks can't do. Show this next to every review.

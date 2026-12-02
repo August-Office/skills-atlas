@@ -63,7 +63,7 @@ struct FindingRow: View {
             if !compact { SeverityBadge(severity: finding.severity) }
             VStack(alignment: .leading, spacing: 3) {
                 if !compact {
-                    Text(finding.title).font(AtlasFont.label).fixedSize(horizontal: false, vertical: true)
+                    Text(atlasMessage: finding.title).font(AtlasFont.label).fixedSize(horizontal: false, vertical: true)
                 }
                 if let signer = finding.signer {
                     Label(signer, systemImage: "signature")

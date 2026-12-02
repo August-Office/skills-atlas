@@ -370,36 +370,48 @@ struct HealthView: View {
     /// Skills an agent built in or syncs: worth knowing, but only their agent can change them.
     private func agentOwnedCard(_ report: HealthReport) -> some View {
         let skills = Dictionary(model.skills.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let count = report.agentOwned.count
         return AtlasCard {
             DisclosureGroup(isExpanded: $showAgentOwned) {
                 VStack(alignment: .leading, spacing: AtlasSpace.s) {
-                    ForEach(report.agentOwned) { item in
-                        let names = item.skillIDs.compactMap { skills[$0]?.displayName }.joined(separator: ", ")
-                        HStack(alignment: .firstTextBaseline, spacing: AtlasSpace.s) {
-                            SeverityBadge(severity: item.severity)
-                            Text(names.isEmpty ? item.title : names).font(AtlasFont.label)
-                            Text(names.isEmpty ? "" : item.title).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-                            Spacer(minLength: 0)
-                            if let skill = item.skillIDs.compactMap({ skills[$0] }).first,
-                               let location = skill.locations.first(where: { item.paths.contains($0.folder.path) }) {
-                                Button("Review") { openSkill(skill.id, .security, location.id) }
-                                    .buttonStyle(AtlasButtonStyle())
-                            }
-                            Button("Looks OK") { model.setHealthItems([item], reviewed: true) }
-                                .buttonStyle(AtlasButtonStyle())
-                                .help("Hide this until the skill changes")
-                        }
-                        .help(item.explanation)
-                        .accessibilityElement(children: .combine)
-                    }
+                    Text("Built into an agent or synced by it, so only the agent can change them. Critical findings are listed above instead.")
+                        .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    ForEach(report.agentOwned) { agentOwnedRow($0, skills: skills) }
                 }
                 .padding(.top, AtlasSpace.s)
             } label: {
-                Text("From Your Agents (\(count))").font(AtlasFont.section)
-                    .infoTip("These skills are built into an agent or synced by it, so only an update from the agent can change them. Critical findings are listed above instead.")
+                // No ⓘ here: a click on it would open the section instead.
+                Text("From Your Agents (\(report.agentOwned.count))").font(AtlasFont.section)
             }
             .padding(AtlasSpace.l)
+        }
+    }
+
+    private func agentOwnedRow(_ item: HealthItem, skills: [String: Skill]) -> some View {
+        let names = item.skillIDs.compactMap { skills[$0]?.displayName }.joined(separator: ", ")
+        let subject = names.isEmpty ? item.title : names
+        return HStack(alignment: .firstTextBaseline, spacing: AtlasSpace.s) {
+            HStack(alignment: .firstTextBaseline, spacing: AtlasSpace.s) {
+                SeverityBadge(severity: item.severity)
+                Text(atlasMessage: subject).font(AtlasFont.label)
+                if !names.isEmpty {
+                    Text(atlasMessage: item.title).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                }
+            }
+            .help(item.explanation)
+            // The text reads as one; the buttons stay buttons.
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
+            if let skill = item.skillIDs.compactMap({ skills[$0] }).first,
+               let location = skill.locations.first(where: { item.paths.contains($0.folder.path) }) {
+                Button("Review") { openSkill(skill.id, .security, location.id) }
+                    .buttonStyle(AtlasButtonStyle())
+                    .accessibilityLabel("Review \(subject)")
+            }
+            Button("Looks OK") { model.setHealthItems([item], reviewed: true) }
+                .buttonStyle(AtlasButtonStyle())
+                .help("Hide this until the skill changes")
+                .accessibilityLabel("\(subject) looks OK")
         }
     }
 
@@ -414,7 +426,7 @@ struct HealthView: View {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         SeverityBadge(severity: item.severity)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(item.title).font(AtlasFont.rowTitle)
+                            Text(atlasMessage: item.title).font(AtlasFont.rowTitle)
                             let names = item.skillIDs.compactMap { skills[$0]?.displayName }
                             if !names.isEmpty {
                                 Text(names.prefix(3).joined(separator: ", ")).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
@@ -519,19 +531,21 @@ private struct HealthKindSection: View {
             .font(AtlasFont.label)
             .foregroundStyle(AtlasColor.muted)
             .padding(.top, AtlasSpace.xs)
-            let shown = showingAll ? items : Array(items.prefix(Self.limit))
-            let groups = Self.groups(shown)
-            ForEach(groups, id: \.first!.id) { group in
+            // A heading counts and fixes its whole group, however many rows show under it.
+            let groups = Self.groups(items)
+            let shown = showingAll ? Set(items.map(\.id)) : Set(groups.flatMap { $0 }.prefix(Self.limit).map(\.id))
+            let visible = groups.filter { group in group.contains { shown.contains($0.id) } }
+            ForEach(visible, id: \.first!.id) { group in
                 if group.count > 1 {
                     groupHeader(group)
-                    ForEach(group) { item in
+                    ForEach(group.filter { shown.contains($0.id) }) { item in
                         row(item, inGroup: true, headingHasAdvice: Set(group.map(\.suggestion)).count == 1)
                             .padding(.leading, AtlasSpace.xl)
                     }
                 } else {
                     row(group[0], inGroup: false)
                 }
-                if group.first?.id != groups.last?.first?.id { AtlasDivider() }
+                if group.first?.id != visible.last?.first?.id { AtlasDivider() }
             }
             if items.count > Self.limit {
                 Button(showingAll ? "Show Fewer" : "Show All \(items.count)") { showingAll.toggle() }
@@ -553,6 +567,13 @@ extension HealthKindSection {
         return order.compactMap { groups[$0] }
     }
 
+    /// "4 skills", or "3 folders" when they aren't skills. Copies of one skill count once.
+    static func count(_ group: [HealthItem]) -> String {
+        let skills = Set(group.flatMap(\.skillIDs)).count
+        if skills > 0 { return "\(skills) \(skills == 1 ? "skill" : "skills")" }
+        return group[0].kind == .brokenLink ? "\(group.count) links" : "\(group.count) places"
+    }
+
     private func row(_ item: HealthItem, inGroup: Bool, headingHasAdvice: Bool = false) -> some View {
         HealthItemRow(item: item, skills: item.skillIDs.compactMap { skills[$0] }, model: model,
                       openSkill: openSkill, openUpdates: openUpdates, resolveVersions: resolveVersions,
@@ -569,8 +590,8 @@ extension HealthKindSection {
         return HStack(alignment: .firstTextBaseline, spacing: AtlasSpace.s) {
             SeverityBadge(severity: group[0].severity)
             VStack(alignment: .leading, spacing: 3) {
-                Text(group[0].title).font(AtlasFont.rowTitle).fixedSize(horizontal: false, vertical: true)
-                Text("\(group.count) skills").font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                Text(atlasMessage: group[0].title).font(AtlasFont.rowTitle).fixedSize(horizontal: false, vertical: true)
+                Text(Self.count(group)).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                 if advice.count == 1, let text = advice.first, !text.isEmpty {
                     Text(atlasMessage: text).font(AtlasFont.caption).fixedSize(horizontal: false, vertical: true)
                 }
@@ -630,7 +651,7 @@ private struct HealthItemRow: View {
         self.inGroup = inGroup
         self.headingHasAdvice = headingHasAdvice
         self.fix = fix
-        _expanded = State(initialValue: item.severity == .critical && !inGroup)
+        _expanded = State(initialValue: item.severity == .critical)
     }
 
     private var folder: URL? { item.paths.first.map { URL(fileURLWithPath: $0) } }
@@ -640,10 +661,15 @@ private struct HealthItemRow: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 if !inGroup { SeverityBadge(severity: item.severity) }
                 VStack(alignment: .leading, spacing: 3) {
-                    if !inGroup { Text(item.title).font(AtlasFont.rowTitle).fixedSize(horizontal: false, vertical: true) }
+                    if !inGroup { Text(atlasMessage: item.title).font(AtlasFont.rowTitle).fixedSize(horizontal: false, vertical: true) }
                     if !item.skillIDs.isEmpty { skillLinks }
-                    // With findings, the explanation is in them, one click away.
-                    if item.findings.isEmpty || item.suggestion.isEmpty {
+                    // No skill to name, so the place is what tells the rows apart.
+                    if inGroup, item.skillIDs.isEmpty, let path = item.paths.first {
+                        Text(abbreviatedPath(URL(fileURLWithPath: path))).font(AtlasFont.mono).copyable(path)
+                            .lineLimit(1).truncationMode(.middle)
+                            .help(item.explanation)
+                    } else if item.findings.isEmpty || item.suggestion.isEmpty {
+                        // With findings, the explanation is in them, one click away.
                         Text(atlasMessage: item.explanation).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }

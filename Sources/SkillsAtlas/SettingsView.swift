@@ -170,8 +170,6 @@ private extension View {
     func settingFooter() -> some View {
         multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
-            // Lines up with the section headers above.
-            .padding(.horizontal, 10)
     }
 }
 
