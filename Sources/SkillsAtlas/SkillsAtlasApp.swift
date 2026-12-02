@@ -20,7 +20,7 @@ struct SkillsAtlasApp: App {
         let library = LibraryModel()
         #endif
         _library = State(initialValue: library)
-        library.tour.startIfFirstLaunch(library.library)
+        library.tour.startIfUnseen()
         // The Quick Find shortcut works from any app, so it's registered at launch, not with a window.
         QuickFind.shared.register(model: library)
         RiskySkillNotifications.configure()

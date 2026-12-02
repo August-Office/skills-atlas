@@ -8,7 +8,7 @@ All notable changes to Skills Atlas are documented here. The format is based on
 
 ### Added
 
-- **Welcome Tour** opens once, on a first launch, with five short steps built from your own library.
+- **Welcome Tour** opens once for everyone, new or updating: five short steps built from your own library.
   Choose **Help → Welcome Tour** to open it again, and press Esc to skip it.
 - **Installed By** in All Skills filters skills by who installed them, with **No Record** for copies
   that nothing on this Mac explains. Rows and the inspector name the installer, agent pages add an

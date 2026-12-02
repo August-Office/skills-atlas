@@ -3,8 +3,8 @@ import AtlasCore
 import KeyboardShortcuts
 import SwiftUI
 
-/// The Welcome Tour: whether it's up, and which step it's on. It opens once, on a first launch, and
-/// from the Help menu after that. Its views are in WelcomeTourView.swift.
+/// The Welcome Tour: whether it's up, and which step it's on. It opens once for everyone, new or
+/// updating, and from the Help menu after that. Its views are in WelcomeTourView.swift.
 @MainActor
 @Observable
 final class WelcomeTour {
@@ -26,11 +26,9 @@ final class WelcomeTour {
     /// Runs when the tour closes, for work that waited so it wouldn't prompt over it.
     @ObservationIgnored var onEnd: (() -> Void)?
 
-    /// Call before the first scan, which saves the state that tells a first launch from an update.
-    func startIfFirstLaunch(_ library: Library) {
+    func startIfUnseen() {
         let saved = UserDefaults.standard.string(forKey: Self.recordKey).flatMap(WelcomeTourRecord.init)
-        guard WelcomeTourRecord.opensAtLaunch(saved: saved, hasSavedState: library.hasSavedState,
-                                              isAutomated: Self.isAutomatedRun) else { return }
+        guard WelcomeTourRecord.opensAtLaunch(saved: saved, isAutomated: Self.isAutomatedRun) else { return }
         save(.pending)
         start()
     }
@@ -45,8 +43,15 @@ final class WelcomeTour {
     /// Finishing and skipping are the same: either way the person has seen it.
     func end() {
         guard isPresented else { return }
-        isPresented = false
         save(.seen)
+        leave()
+    }
+
+    /// Closes the tour without counting it as seen, for someone who went to do something else. One
+    /// that opened on its own opens again at the next launch.
+    func leave() {
+        guard isPresented else { return }
+        isPresented = false
         onEnd?()
     }
 
@@ -120,9 +125,9 @@ private struct WelcomeTourCover: ViewModifier {
         }
         // Asking for something in the library, from Quick Find, the menu bar or a notification, is
         // leaving the tour.
-        .onChange(of: model.revealSkillID) { _, id in if id != nil { tour.end() } }
-        .onChange(of: model.revealFilter) { _, filter in if filter != nil { tour.end() } }
-        .onReceive(NotificationCenter.default.publisher(for: RiskySkillNotifications.openSkillNotification)) { _ in tour.end() }
+        .onChange(of: model.revealSkillID) { _, id in if id != nil { tour.leave() } }
+        .onChange(of: model.revealFilter) { _, filter in if filter != nil { tour.leave() } }
+        .onReceive(NotificationCenter.default.publisher(for: RiskySkillNotifications.openSkillNotification)) { _ in tour.leave() }
     }
 }
 

@@ -2,7 +2,7 @@
 
 ## Welcome Tour
 
-The first time Skills Atlas opens, a five-step tour shows your own library: where skills come from, which agents read them, how to use Quick Find, and where Health and Updates are. Press Esc or choose **Skip** to close it. To open it again, choose **Help → Welcome Tour**. Atlas doesn’t open the tour when you update from an earlier version.
+The first time you open Skills Atlas, or the first time after updating to a version with the tour, a five-step tour shows your own library: where skills come from, which agents read them, how to use Quick Find, and where Health and Updates are. Press Esc or choose **Skip** to close it. To open it again, choose **Help → Welcome Tour**. If you go to a skill from Quick Find or the menu bar before finishing, the tour comes back the next time Atlas opens.
 
 ## Find a skill
 
