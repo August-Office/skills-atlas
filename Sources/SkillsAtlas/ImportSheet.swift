@@ -35,7 +35,7 @@ struct ImportSheet: View {
     /// The real copy a linked install made, so a retry after a failure links to it instead of making another.
     @State private var realCopy: (agent: Agent, name: String)?
     /// Set when the install finished while affected agents are running, or with notes to read, so the sheet stays to say so.
-    @State private var finished: (agents: Set<Agent>, running: [RunningAgent])?
+    @State private var finished: (agents: Set<Agent>, running: [RunningAgent], skillID: String?)?
 
     private var project: URL? { inProject ? model.project : nil }
 
@@ -101,6 +101,9 @@ struct ImportSheet: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     RestartReminder(agents: finished.agents, model: model, known: finished.running)
+                    if let skill = model.skills.first(where: { $0.id == finished.skillID }) {
+                        SkillFirstUse(skill: skill, model: model)
+                    }
                 }
                 AtlasDivider()
                 HStack {
@@ -485,7 +488,7 @@ struct ImportSheet: View {
         guard failures.isEmpty else { return }
         let reached = Set(plan.filter { installed.contains($0.agent) }.flatMap { $0.serves + $0.alsoReadBy })
         let running = await model.runningAgents(affecting: reached)
-        if running.isEmpty, notes.isEmpty { dismiss() } else { finished = (reached, running) }
+        if running.isEmpty, notes.isEmpty { dismiss() } else { finished = (reached, running, installedSkill?.id) }
     }
 
     // MARK: Security review

@@ -516,6 +516,28 @@ extension LibraryView {
             NSApp.terminate(nil)
             return
         }
+        if only == "use" {
+            // How to Use It, before and after asking, with every answer an agent can give.
+            model.inspectorTab = .overview
+            filter = .all
+            func inspect(_ name: String, _ shot: String) async {
+                model.selectedSkillID = model.skills.first { $0.manifest.name == name }?.id
+                await SnapshotCapture.settle(1)
+                SnapshotCapture.capture("use-\(shot)")
+            }
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                NSApp.appearance = NSAppearance(named: appearance)
+                let mode = appearance == .aqua ? "light" : "dark"
+                model.showSampleLoads([:])
+                await inspect("commit-helper", "unasked-\(mode)")
+                model.showSampleLoads([.claude: AgentLoadReport(sample: .claude, names: ["commit-helper", "code-review"]),
+                                       .codex: AgentLoadReport(sample: .codex)])
+                await inspect("commit-helper", "loaded-\(mode)")
+                await inspect("code-review", "mixed-\(mode)")
+            }
+            NSApp.terminate(nil)
+            return
+        }
         if only == "narrow" {
             filter = .all
             model.selectedSkillID = model.skills.first?.id

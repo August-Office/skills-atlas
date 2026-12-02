@@ -13,6 +13,9 @@ All notable changes to Skills Atlas are documented here. The format is based on
 - **Installed By** in All Skills filters skills by who installed them, with **No Record** for copies
   that nothing on this Mac explains. Rows and the inspector name the installer, agent pages add an
   **All** / **From** switch, and Quick Find matches installer names.
+- **How to Use It** on a skill says what to type in Claude Code and Codex, and whether Claude can choose
+  the skill by itself. **Check With Claude Code and Codex** asks them which skills they loaded.
+  After an install that leaves the sheet open, it also says what to type in a new session.
 - `atlas list` adds an INSTALLED BY column. JSON output, the MCP server and the inventory export add
   `installedBy`.
 
@@ -23,6 +26,8 @@ All notable changes to Skills Atlas are documented here. The format is based on
 - Atlas finds Cursor’s own skills in `~/.cursor/skills-cursor` and Claude’s account-synced skills one
   folder deeper. Built-in and account-synced copies no longer count as version conflicts or duplicates,
   and Keep One Copy never picks them.
+- Health says a broken settings block stops some agents, since current Claude Code and Codex still read
+  one broken by a colon.
 - Less text on screen: background sits behind ⓘ tips, Health rows are shorter, and sidebar tools and
   Undo have tooltips.
 - The inspector no longer suggests reinstalling linked, plugin or synced copies.

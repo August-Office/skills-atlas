@@ -33,7 +33,12 @@ such as transcripts.
   See [MCP](MCP.md). The server itself reads only and makes no network requests.
 - `.github/workflows/skills-atlas-check.yml` in a project, only when you choose **Add Atlas Check Workflow…**.
 
-The first time Settings → MCP opens in a launch, Atlas runs your login shell once, if `/etc/shells` lists
+When you choose **Check With Claude Code and Codex** on a skill, Atlas starts those agents for a moment in
+an empty folder and asks which skills they loaded. It sends no prompt and no skill contents. Claude Code
+starts with hooks and MCP servers off and saves no session. The agents use your own settings and may
+contact their makers as they do whenever they start. Atlas keeps the answer until it quits.
+
+The first time Settings → MCP opens or you check an agent in a launch, Atlas runs your login shell once, if `/etc/shells` lists
 it, to read `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GEMINI_CLI_HOME`. It also reads the paths and
 arguments of your own running processes to tell whether an agent is open. After a change to skills,
 Atlas reads them again to remind you which affected agents to restart. Neither is stored or sent.

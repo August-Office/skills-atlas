@@ -20,6 +20,12 @@ Atlas looks in the skill folders of every [supported agent](AGENTS.md). Shared f
 
 Open **Library Tools → Plugin Cache** to inspect what Codex has cached. Choose **Review Cache…** to see which plugin versions Atlas can move to Trash and why it keeps the others. Select the older versions you want to remove, then choose **Move to Trash**. This moves the entire selected version, including its skills and supporting files. To remove the only copy of a plugin you no longer need, uninstall the plugin in Codex.
 
+## Check that an agent loaded a skill
+
+A skill's **Overview → How to Use It** says what to type in Claude Code (`/name`) and Codex (`$name`). Some skills limit this in their `SKILL.md`: with `disable-model-invocation: true` Claude never chooses the skill, so you have to type its name, and with `user-invocable: false` only Claude can start it and it isn't in the `/` menu.
+
+Choose **Check With Claude Code and Codex** to ask the agents themselves. Atlas starts each one for a moment, sends no prompt, and asks for the skills it loaded. **Loaded** means a new session has the skill; sessions that were already open keep their old list. **Not Loaded** says what to do, and **Off** means the agent's own settings turn it off. **Can't Tell** appears for skills only Claude can start, because Claude Code leaves them out of its list. Skills in a project aren't checked, since Atlas doesn't start agents inside projects. Other agents have no way to ask that Atlas supports yet.
+
 ## Quick Find
 
 Press **⌥⌘K** in any app to search your library without switching to Atlas. Type part of a skill’s name, author, description or installer, such as Codex or Skills CLI; the best matches come first. Use the arrow keys to choose a skill and press Return to show it in Atlas, or press Escape to close. Change or turn off the shortcut in **Settings → General**, where you can also have Atlas open at login so Quick Find, iCloud sync and the daily update check are always available.

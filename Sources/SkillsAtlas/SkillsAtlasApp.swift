@@ -402,7 +402,40 @@ final class LibraryModel {
 
     func refreshAgentStatuses() async {
         agentStatuses = await library.agentStatuses()
+        askableAgents = await library.askableAgents()
     }
+
+    /// Agents Atlas can ask which skills they loaded, and what they last said. Kept for this launch:
+    /// an answer is about the moment it was given.
+    private(set) var askableAgents: [Agent] = []
+    private(set) var agentLoads: [Agent: AgentLoadReport] = [:]
+    private(set) var agentLoadErrors: [Agent: String] = [:]
+    private(set) var askingAgents = false
+
+    /// Starts each agent for a moment and asks. Only ever from a button.
+    func askAgents(_ agents: [Agent]) async {
+        guard !askingAgents else { return }
+        askingAgents = true
+        defer { askingAgents = false }
+        let shell = await ShellEnvironment.values()
+        for agent in agents {
+            do {
+                agentLoads[agent] = try await library.askLoadedSkills(agent, shell: shell)
+                agentLoadErrors[agent] = nil
+            } catch {
+                agentLoads[agent] = nil
+                agentLoadErrors[agent] = error.localizedDescription
+            }
+        }
+    }
+
+    #if DEBUG
+    /// Screenshots don't start agents.
+    func showSampleLoads(_ loads: [Agent: AgentLoadReport]) {
+        askableAgents = Array(loads.keys).sorted()
+        agentLoads = loads
+    }
+    #endif
     private var reloadRequested = false
     private var settingsLoaded = false
     private var includesPluginCache = false

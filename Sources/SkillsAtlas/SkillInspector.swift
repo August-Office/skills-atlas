@@ -321,6 +321,8 @@ struct SkillInspector: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            SkillUseCard(skill: skill, model: model)
+
             if skill.hasDifferentPackages && !skill.isCacheOnly {
                 VersionResolver(skill: skill, model: model) { source in
                     locationID = source.id

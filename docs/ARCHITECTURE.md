@@ -102,6 +102,12 @@ Atlas reports only what it can check:
 
 Observed use comes from activity reports and is never inferred from presence.
 
+### Asking an agent
+
+`AgentLoadCheck.swift` asks an agent which skills it loaded, only from the inspector's button. `Library.askLoadedSkills` starts the agent in an empty private folder through `ProcessRunner.exchange`, which keeps its input open, reads lines until one answers, then stops it. Claude Code gets one `initialize` control request in stream-json mode and answers with its commands. It runs with `disableAllHooks`, `--strict-mcp-config`, `--setting-sources user` and `--no-session-persistence`; without the first, a person's SessionStart hooks run. Codex's `app-server` answers `skills/list`. Checked on 2026-12-02 with Claude Code 2.1.333 and Codex 0.172.0. Claude lists skills by the `name` in SKILL.md, adds the namespace when a built-in command has the same name, and leaves out `user-invocable: false` skills. Codex matches by resolved file path. An answer older than a copy's install, creation or edit isn't used. Project copies aren't checked: starting an agent inside a project would apply that project's settings.
+
+`SkillManifest.invocation` reads `disable-model-invocation` and `user-invocable`. `ATLAS_ASK_AGENTS=1 ./scripts/test.sh --filter asksTheRealAgents` runs the check against the agents on this Mac.
+
 ## Activity
 
 Atlas reads agent logs on this Mac to see which skills were used. Nothing leaves the Mac, and nothing is written to disk unless the person turns that on.
@@ -325,7 +331,7 @@ After an update or a rollback replaces a copy in `~/.agents/skills/<name>` or `<
 
 ## Screenshot checks
 
-`scripts/snapshots.sh` renders the app's screens and compares them with the PNGs in `Tests/Snapshots`. It builds the debug app and runs the debug snapshot modes (`ATLAS_SNAPSHOTS`, `ATLAS_SNAPSHOT_ONLY`; see `LibraryView+Snapshots.swift`) for home, quickfind, welcome, highlight, health, activity, iCloud, installers, narrow, sidebar and settings. The current references were reviewed on macOS 27.0.1 with a Retina display. Native controls and window chrome can differ on the macOS 15 CI runner. Modes that draw both appearances run once. Narrow, sidebar and settings draw one, so they run twice with `ATLAS_SNAPSHOT_APPEARANCE=light` and `dark`. The animated modes (orb, breath) and the ones that need the network or a project folder (routes, command, portability, promo) are left out. Tour repeats other modes, so it is left out too.
+`scripts/snapshots.sh` renders the app's screens and compares them with the PNGs in `Tests/Snapshots`. It builds the debug app and runs the debug snapshot modes (`ATLAS_SNAPSHOTS`, `ATLAS_SNAPSHOT_ONLY`; see `LibraryView+Snapshots.swift`) for home, quickfind, welcome, highlight, health, activity, iCloud, installers, use, narrow, sidebar and settings. The current references were reviewed on macOS 27.0.1 with a Retina display. Native controls and window chrome can differ on the macOS 15 CI runner. Modes that draw both appearances run once. Narrow, sidebar and settings draw one, so they run twice with `ATLAS_SNAPSHOT_APPEARANCE=light` and `dark`. The animated modes (orb, breath) and the ones that need the network or a project folder (routes, command, portability, promo) are left out. Tour repeats other modes, so it is left out too.
 
 Nothing reads the real home folder. `ATLAS_SNAPSHOT_FIXTURE` points at a copy of `Tests/Fixtures/SnapshotLibrary`, which holds a fake `home/` with a few skills for Claude Code and `.agents/skills`, plus a Claude transcript for the Activity screens. In that mode (debug builds only, see `FixtureMode.swift`):
 

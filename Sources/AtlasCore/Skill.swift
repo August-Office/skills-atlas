@@ -10,6 +10,7 @@ public struct SkillManifest: Equatable, Sendable {
     public let metadata: [String: String]
     let digest: SHA256Digest
     public let warning: String?
+    public let invocation: SkillInvocation
 
     public var version: String? { metadata["version"] }
 
@@ -43,7 +44,11 @@ public struct SkillManifest: Equatable, Sendable {
             metadata: metadata,
             digest: SHA256.hash(data: data),
             warning: name?.isEmpty != false || description?.isEmpty != false
-                ? "Add a name and description to SKILL.md." : nil
+                ? "Add a name and description to SKILL.md." : nil,
+            invocation: SkillInvocation(
+                disableModelInvocation: SkillInvocation.flag(parsed?["disable-model-invocation"]) ?? false,
+                userInvocable: SkillInvocation.flag(parsed?["user-invocable"]) ?? true
+            )
         )
     }
 
