@@ -89,6 +89,8 @@ The public repository `August-Office/homebrew-tap` holds the cask in `Casks/`. S
    verifies the signatures and stapled tickets, makes the DMG, generates `appcast.xml`, renders the
    Homebrew cask, and creates a draft release with:
    - `SkillsAtlas-<version>.dmg`
+   - `SkillsAtlas.dmg`: the same file under a fixed name. `https://skillsatlas.app/download` links to it,
+     so every release needs it
    - `appcast.xml`: the Sparkle feed, containing only this release
    - `skills-atlas.rb`: the cask with `version` and `sha256` filled in
    - `SHA256SUMS`
