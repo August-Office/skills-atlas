@@ -293,10 +293,11 @@ struct InstallTargetTests {
         defer { fixture.cleanUp() }
         let cursor = await fixture.library.installTargets(for: [.cursor], project: nil)
         #expect(cursor.map(\.agent) == [.cursor])
-        #expect(cursor.first?.alsoReadBy == [])
+        // Only the agents that read Grok Build's own folder.
+        #expect(cursor.first?.alsoReadBy == [.grokCLI, .warp])
 
         let claude = await fixture.library.installTargets(for: [.claude], project: nil)
-        #expect(claude.first?.alsoReadBy == [.cursor, .openCode, .copilot, .amp, .goose, .augment])
+        #expect(claude.first?.alsoReadBy == [.cursor, .openCode, .copilot, .amp, .goose, .augment, .grokCLI, .warp, .crush])
     }
 
     @Test func allAgentsNeedOnlyTheFoldersNoSharedFolderCovers() async throws {

@@ -13,11 +13,13 @@ struct ShellEnvironmentTests {
     }
 
     @Test func readsFieldsBetweenMarkersOnly() {
-        let data = output([marker, "/c", "", "/g", marker], noise: "Welcome!\nlast login\n")
-        #expect(ShellEnvironment.parse(data, marker: marker) == ["CLAUDE_CONFIG_DIR": "/c", "GEMINI_CLI_HOME": "/g"])
+        let data = output([marker, "/c", "", "/g", "/x", marker], noise: "Welcome!\nlast login\n")
+        #expect(ShellEnvironment.parse(data, marker: marker) == [
+            "CLAUDE_CONFIG_DIR": "/c", "GEMINI_CLI_HOME": "/g", "XDG_CONFIG_HOME": "/x"
+        ])
         // A missing closing marker, a wrong count or no marker at all yields nothing.
-        #expect(ShellEnvironment.parse(output([marker, "/c", "/x", "/g"]), marker: marker).isEmpty)
-        #expect(ShellEnvironment.parse(output([marker, "/c", "/x", marker]), marker: marker).isEmpty)
+        #expect(ShellEnvironment.parse(output([marker, "/c", "/o", "/g", "/x"]), marker: marker).isEmpty)
+        #expect(ShellEnvironment.parse(output([marker, "/c", "/o", "/g", marker]), marker: marker).isEmpty)
         #expect(ShellEnvironment.parse(Data("zsh: no job control".utf8), marker: marker).isEmpty)
     }
 
@@ -39,7 +41,7 @@ struct ShellEnvironmentTests {
 
     @Test func scriptQuotesEveryVariable() {
         let script = ShellEnvironment.script(marker: marker)
-        #expect(script == "/usr/bin/printf '%s\\0' '\(marker)' \"$CLAUDE_CONFIG_DIR\" \"$CODEX_HOME\" \"$GEMINI_CLI_HOME\" '\(marker)'")
+        #expect(script == "/usr/bin/printf '%s\\0' '\(marker)' \"$CLAUDE_CONFIG_DIR\" \"$CODEX_HOME\" \"$GEMINI_CLI_HOME\" \"$XDG_CONFIG_HOME\" '\(marker)'")
     }
 
     @Test func runsOnlyListedShells() {
@@ -77,7 +79,10 @@ struct RunningAgentsTests {
         #expect(running([RunningProcess(path: "/opt/homebrew/bin/codex", arguments: ["codex"])]) == [.codex])
         #expect(running([RunningProcess(path: "/usr/local/bin/node", arguments: ["node", "/usr/local/lib/node_modules/@google/gemini-cli/dist/index.js"])]) == [.gemini])
         #expect(running([RunningProcess(path: "/Applications/Cursor.app/Contents/MacOS/Cursor", arguments: [])]) == [.cursor])
+        #expect(running([RunningProcess(path: "/Applications/Grok Build.app/Contents/MacOS/Grok Build", arguments: [])]) == [.cursor])
+        #expect(running([RunningProcess(path: "/Applications/Devin.app/Contents/MacOS/Devin", arguments: [])]) == [.devin])
         #expect(running([RunningProcess(path: "/Applications/Windsurf.app/Contents/MacOS/Electron", arguments: [])]) == [.devin])
+        #expect(running([RunningProcess(path: "/Users/me/.local/bin/devin", arguments: ["devin"])]) == [.devin])
     }
 
     @Test func ignoresLookalikes() {

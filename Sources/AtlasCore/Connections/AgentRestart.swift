@@ -19,8 +19,8 @@ public struct RunningAgent: Identifiable, Hashable, Sendable {
 extension RunningAgents {
     /// Agents among `definitions` with at least one process running. Agents Atlas also connects
     /// MCP servers to use the same checks as MCP settings; the rest are matched by the apps and
-    /// commands their definition lists for detection. Agents that run inside VS Code as an
-    /// extension count as running with VS Code only when they're in `extensionsFound`, since an
+    /// commands their definition lists for detection. Agents that run inside an editor as an
+    /// extension count as running with that editor only when they're in `extensionsFound`, since an
     /// open editor says nothing about which extensions it has.
     public func running(_ definitions: [AgentDefinition], extensionsFound: Set<Agent> = []) -> [RunningAgent] {
         let processes = list()
@@ -47,16 +47,22 @@ extension RunningAgents {
         return appNames(definition, inEditor: inEditor).contains { process.path.contains("/\($0).app/Contents/MacOS/") }
     }
 
-    /// Agents that usually run as a VS Code extension.
-    public static let editorExtensions: Set<Agent> = [.cline, .roo, .continueDev, .copilot]
+    /// Agents that usually run as an extension, with the editors they run in.
+    static let editorHosts: [Agent: [String]] = [
+        .cline: ["Visual Studio Code"], .roo: ["Visual Studio Code"], .continueDev: ["Visual Studio Code"],
+        .copilot: ["Visual Studio Code"], .kilo: ["Visual Studio Code"],
+        .junie: ["IntelliJ IDEA", "IntelliJ IDEA CE", "IntelliJ IDEA Ultimate", "PyCharm", "PyCharm CE", "PyCharm Professional",
+                 "WebStorm", "GoLand", "PhpStorm", "RubyMine", "RustRover", "CLion", "Rider", "Android Studio"]
+    ]
+    public static let editorExtensions = Set(editorHosts.keys)
 
-    /// App bundles that show an agent is running, plus VS Code for an extension that is installed.
+    /// App bundles that show an agent is running, plus its editors for an extension that is installed.
     static func appNames(_ definition: AgentDefinition, inEditor: Bool) -> [String] {
         let listed = definition.detection.paths.compactMap { location -> String? in
             guard case .absolute(let path) = location, path.hasSuffix(".app") else { return nil }
             return ((path as NSString).lastPathComponent as NSString).deletingPathExtension
         }
-        return listed + (inEditor && editorExtensions.contains(definition.agent) ? ["Visual Studio Code"] : [])
+        return listed + (inEditor ? editorHosts[definition.agent] ?? [] : [])
     }
 
     /// The `.app` bundle a process runs from, when it is a Mac app rather than a command.
@@ -77,7 +83,7 @@ extension Library {
 }
 
 extension Array where Element == RunningAgent {
-    /// "Claude Code and Cursor are running. Restart them to pick up the change."
+    /// "Claude Code and Grok Build are running. Restart them to pick up the change."
     public var restartReminder: String? {
         guard !isEmpty else { return nil }
         let names = ListFormatter.localizedString(byJoining: map(\.name))

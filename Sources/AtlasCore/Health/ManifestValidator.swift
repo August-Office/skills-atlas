@@ -12,7 +12,7 @@ public enum ManifestValidator {
         "version", "author", "authors", "tags", "when_to_use", "when-to-use", "effort", "paths", "shell", "source", "homepage",
         "repository", "category", "keywords", "title", "icon", "mode", "triggers", "dependencies", "requires",
         "platforms", "globs", "always-apply", "alwaysApply",
-        // Cursor, seen in the skills it ships.
+        // Grok Build (then Cursor), seen in the skills it ships.
         "environments", "disabled-environments",
     ] + SkillManifest.publicationDateKeys + SkillManifest.updateDateKeys)
     public static let maxNameLength = 64

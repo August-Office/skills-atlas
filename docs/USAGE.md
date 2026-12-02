@@ -4,6 +4,8 @@
 
 The first time you open Skills Atlas, or the first time after updating to a version with the tour, a five-step tour shows your own library: where skills come from, which agents read them, how to use Quick Find, and where Health and Updates are. Press Esc or choose **Skip** to close it. To open it again, choose **Help → Welcome Tour**. If you go to a skill from Quick Find or the menu bar before finishing, the tour comes back the next time Atlas opens.
 
+After later updates, **What’s New** opens once and lists what changed since the version you had. **Help → What’s New** shows every version.
+
 ## Find a skill
 
 Press ⌥⌘K from any app, or click the search button in the toolbar (⌘F), to open Quick Find and search your skills by name, author, description or installer. Return opens the selected skill in **All Skills**. Switch the list between **All** and **Recent** (installed or first seen in the last two weeks). Atlas shows a byline when a skill credits its author. If Atlas knows only the repository owner, it labels that name **Published by**. When the author is a GitHub account, the skill shows their avatar and profile (see [Privacy](PRIVACY.md)).
@@ -61,9 +63,9 @@ In a skill's **Files** tab, open any file to read it. Scripts and code are colou
 
 Choose **Remove Copies…** to pick what goes to Trash. If you select a linked copy, Atlas moves the link itself, and the copy it points to stays for the other agents. If you remove a real copy that other agents read through links you didn't select, Atlas doesn't break those links: it moves the copy into one of their places (a link in `~/.agents/skills` first) and points the other links there, so only the agents you chose lose the skill. The sheet says so beforehand and offers **Select the Links Too** to remove it everywhere.
 
-After an install, update, removal, Health fix, Keep One Copy or Tidy Up, Atlas checks whether any agent that reads the changed skill is running, and if so says which ones to restart: agents read skills when a session starts. Mac apps such as Cursor or Windsurf get a **Switch to…** button that brings them forward so you can quit and reopen them; for command-line agents such as Claude Code, start a new session.
+After an install, update, removal, Health fix, Keep One Copy or Tidy Up, Atlas checks whether any agent that reads the changed skill is running, and if so says which ones to restart: agents read skills when a session starts. Mac apps such as Grok Build or Devin get a **Switch to…** button that brings them forward so you can quit and reopen them; for command-line agents such as Claude Code, start a new session.
 
-To remove many skills from one agent, select the agent in the sidebar, press **⌘A**, then **Delete**. Atlas lists the copies only that agent reads and moves them to Trash after you confirm. Folders that other agents share, such as `~/.agents/skills`, stay unless you choose **Also remove shared copies**, which removes those skills for the other agents too. ⇧-click and ⌘-click select several skills in any view.
+To remove many skills from one agent, select the agent in the sidebar, press **⌘A**, then **Delete**. Atlas lists the copies no other agent on your Mac reads and moves them to Trash after you confirm. Folders that other agents share, such as `~/.agents/skills`, stay unless you choose **Also remove shared copies**, which removes those skills for the other agents too. ⇧-click and ⌘-click select several skills in any view.
 
 ## Fix Health problems
 

@@ -30,6 +30,20 @@ public struct RiskyNewSkillCandidate: Identifiable, Sendable, Equatable {
     }
 }
 
+/// The skill folders Atlas reads: personal ones by path, project ones relative to the project.
+public struct ReadRoots: Equatable, Codable, Sendable {
+    public let personal: Set<String>
+    public let project: Set<String>
+
+    /// Whether Atlas reads the folder this copy is in.
+    func cover(_ location: SkillLocation) -> Bool {
+        let path = location.folder.standardizedFileURL.path + "/"
+        return location.scope == .project
+            ? project.contains { path.contains("/\($0)/") }
+            : personal.contains { path.hasPrefix($0 + "/") }
+    }
+}
+
 public enum RiskyNewSkillDetector {
     /// Rules Atlas treats as “downloads and runs code” for the notification wording.
     static let riskyRules: Set<FindingRule> = [
@@ -50,11 +64,13 @@ public enum RiskyNewSkillDetector {
     }
 
     /// Which copies are newly seen or materially changed, have a critical finding, and weren't installed by Atlas just now.
+    /// With `readBefore`, copies in folders outside it are left out: Atlas has only now started reading those.
     public static func candidates(
         known: Set<KnownSkillCopy>,
         skills: [Skill],
         locationFindings: [String: [Finding]],
-        atlasInstalledLocationIDs: Set<String> = []
+        atlasInstalledLocationIDs: Set<String> = [],
+        readBefore: ReadRoots? = nil
     ) -> [RiskyNewSkillCandidate] {
         var results: [RiskyNewSkillCandidate] = []
         var seenIDs = Set<String>()
@@ -63,7 +79,7 @@ public enum RiskyNewSkillDetector {
                 guard !atlasInstalledLocationIDs.contains(location.id) else { continue }
                 let key = location.fingerprint ?? location.manifest.name
                 let current = KnownSkillCopy(locationID: location.id, fingerprint: key)
-                guard !known.contains(current) else { continue }
+                guard !known.contains(current), readBefore?.cover(location) ?? true else { continue }
                 let findings = locationFindings[location.id] ?? []
                 guard let critical = findings.first(where: { $0.severity == .critical && riskyRules.contains($0.rule) })
                         ?? findings.first(where: { $0.severity == .critical })
@@ -86,6 +102,7 @@ public enum RiskyNewSkillDetector {
 
 extension Library {
     var knownCopiesFile: URL { stateDirectory.appending(path: "known-copies.json") }
+    var readRootsFile: URL { stateDirectory.appending(path: "read-roots.json") }
     var riskyNotifiedFile: URL { stateDirectory.appending(path: "risky-notified.json") }
 
     public func loadKnownCopies() throws -> Set<KnownSkillCopy> {
@@ -98,6 +115,29 @@ extension Library {
         guard (try? Data(contentsOf: knownCopiesFile)) != data else { return }
         try FileManager.default.createDirectory(at: knownCopiesFile.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: knownCopiesFile, options: .atomic)
+    }
+
+    /// The folders Atlas reads with the agents it knows now.
+    var readRoots: ReadRoots {
+        ReadRoots(
+            personal: Set(discovery.roots(project: nil, includePluginCache: false).filter { $0.scope == .personal }.map(\.url.standardizedFileURL.path)),
+            project: Set(discovery.registry.all.flatMap(\.projectRoots).compactMap {
+                if case .home(let path) = $0.location { path } else { nil }
+            })
+        )
+    }
+
+    /// The folders saved by `saveReadRoots`, or nil when none have been.
+    public func loadReadRoots() throws -> ReadRoots? {
+        guard FileManager.default.fileExists(atPath: readRootsFile.path) else { return nil }
+        return try JSONDecoder().decode(ReadRoots.self, from: Data(contentsOf: readRootsFile))
+    }
+
+    public func saveReadRoots() throws {
+        let roots = readRoots
+        guard (try? loadReadRoots()) != roots else { return }
+        try FileManager.default.createDirectory(at: readRootsFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(roots).write(to: readRootsFile, options: .atomic)
     }
 
     public func loadRiskyNotified() throws -> Set<String> {

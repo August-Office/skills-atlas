@@ -38,8 +38,8 @@ public struct AtlasMCPServer: Sendable {
     }
 
     static let instructions = """
-        Skills Atlas knows every agent skill on this Mac: the skill folders of 21 coding agents \
-        (Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot, OpenCode and more) plus the current \
+        Skills Atlas knows every agent skill on this Mac: the skill folders of \(AgentRegistry().all.count) coding agents \
+        (Claude Code, Codex, Grok Build, Gemini CLI, GitHub Copilot, OpenCode and more) plus the current \
         project. Use it to find a skill for a task, see which agents can read a skill, compare copies, \
         and review a skill folder for risky scripts or prompt injection before trusting it.
 
@@ -514,7 +514,7 @@ actor AtlasTools {
             return severity
         } ?? .warning
         let catalog = try await catalog(arguments)
-        let report = try await library.health(for: catalog)
+        let report = try await library.health(for: catalog, context: HealthContext(installedAgents: library.installedAgents()))
         var summary = Reports.summary(report)
         let total = summary.items.count
         summary.items = summary.items.filter { $0.level >= minimum }

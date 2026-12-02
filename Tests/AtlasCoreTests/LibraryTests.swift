@@ -78,7 +78,7 @@ struct LibraryTests {
         let instructions = try await fixture.library.instructions(for: location.file)
         #expect(instructions.body == "# Project instructions")
         #expect(instructions.frontmatter.hasPrefix("name: example"))
-        #expect(location.agents == [.cursor])
+        #expect(location.agents == [.cursor, .grokCLI])
         let rescanned = await fixture.library.scan(project: project)
         #expect(rescanned.skills.first?.firstSeen == skill.firstSeen)
     }

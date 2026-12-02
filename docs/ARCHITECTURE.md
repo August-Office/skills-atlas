@@ -83,7 +83,7 @@ Limits are 10,000 entries and 128 MB. Past either limit the fingerprint is `nil`
 
 A scan sets `SkillLocation.attribution` from records only, using the same `installationDetails` code the review sheets use, so the two always agree:
 
-- Built-in roots (Codex `.system`, Cursor `skills-cursor`): the agent. Account-synced copies (`~/.claude/skills/synced`, one or two levels deep): the agent. Claude and Gemini plugins and the Codex plugin cache: the agent.
+- Built-in roots (Codex `.system`, Grok Build `skills-cursor`): the agent. Account-synced copies (`~/.claude/skills/synced`, one or two levels deep): the agent. Claude and Gemini plugins and the Codex plugin cache: the agent.
 - Personal and project copies: an Atlas install or iCloud restore receipt, else an entry in the Skills CLI lock. A link takes the record of the real folder it points at, when that folder is in the scan.
 - A personal copy with no record has no installer, whichever folder it sits in. Any tool can write to `~/.cursor/skills` or `~/.agents/skills`, so Atlas never guesses from the path.
 
@@ -334,6 +334,8 @@ After an update or a rollback replaces a copy in `~/.agents/skills/<name>` or `<
 ## Welcome Tour and tips
 
 `WelcomeTour.swift` holds whether the Welcome Tour is up and which of its five steps it is on. `WelcomeTourView.swift` and `WelcomeTourSteps.swift` draw it over the library, using `WelcomeLibrary`, a summary of the person's own skills and agents built once per scan. The show-once rule is `WelcomeTourRecord.opensAtLaunch` in AtlasCore. It opens the tour once for everyone, new or updating: whenever the saved record isn't `seen`. Finishing or skipping saves `seen`. Leaving it for a skill, through Quick Find, the menu bar or a notification, keeps `pending`, so it opens again at the next launch. Screenshot, fixture and performance runs never open the tour or save a record. While it is up, the library leaves the window and Sparkle doesn't start. Risky-skill notifications wait for it to close, and Health refreshes then.
+
+`WhatsNew.swift` shows release notes in a sheet, parsed from the bundled `CHANGELOG.md` by `ReleaseNotes` in AtlasCore. `WhatsNewRecord.showsChangesSince` decides whether it opens at launch: only after an update, and never on a first launch or when the Welcome Tour opens. 0.2.0 saved no record, so a finished tour with no saved version counts as 0.2.0. `ReleaseHighlights.all` holds the agent names and logos shown above a version's notes. Sparkle starts when the sheet closes.
 
 `InfoTip` (`InfoTip.swift`) moves background a person reads once behind an ⓘ: a tooltip on hover, a popover on click, and a VoiceOver hint. Its rule is that it never hides deletion, security or privacy consequences. Those stay on screen beside the control, where the person reads them before acting.
 

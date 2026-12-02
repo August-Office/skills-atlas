@@ -170,10 +170,10 @@ struct ExchangeTests {
         #expect(decoded.skills.first { $0.name == "review" }?.copies.contains { $0.projectID == project.id && $0.scope == "project" } == true)
         #expect(decoded.projects.first?.name == "app")
         let loop = try #require(decoded.skills.first { $0.name == "loop" })
-        #expect(loop.installedBy == ["Cursor"] && loop.copies.first?.installedBy == "Cursor")
+        #expect(loop.installedBy == ["Grok Build"] && loop.copies.first?.installedBy == "Grok Build")
         #expect(decoded.skills.first { $0.name == "review" }?.installedBy == [])
         let markdown = try fixture.read(files[1])
-        #expect(markdown.contains("Installed by: Cursor"))
+        #expect(markdown.contains("Installed by: Grok Build"))
         #expect(markdown.contains("### review") && markdown.contains("Copies differ") && !markdown.contains("SECRET-BODY"))
 
         let location = try #require(catalog.skills.first { $0.id == "review" }?.locations.first { $0.scope == .personal })

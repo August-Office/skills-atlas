@@ -48,6 +48,20 @@ struct HealthReportTests {
         #expect(report.items(of: .duplicatePackage).count == 1)
     }
 
+    @Test func onlyAgentsOnThisMacAreConfusedByVersions() async throws {
+        let home = try Home()
+        defer { home.fixture.cleanUp() }
+        // Warp reads both folders. Grok Build and Gemini CLI read one each.
+        try home.skill(".cursor/skills/differs", body: "Version one.\n")
+        try home.skill(".gemini/skills/differs", body: "Version two.\n")
+        func severity(_ installed: Set<Agent>) async throws -> FindingSeverity? {
+            try await home.report(HealthContext(installedAgents: installed)).1.items(of: .conflictingVersions).first?.severity
+        }
+        #expect(try await severity([.cursor, .gemini]) == .info)
+        #expect(try await severity([.cursor, .gemini, .warp]) == .warning)
+        #expect(try await severity([]) == .warning)
+    }
+
     @Test func manifestReferenceAndSecurityItems() async throws {
         let home = try Home()
         defer { home.fixture.cleanUp() }

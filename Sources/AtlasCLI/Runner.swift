@@ -85,7 +85,7 @@ public enum AtlasCommandLine {
             let session = await ReadOnlySession(environment, streams: streams)
             defer { session.finish() }
             let catalog = await session.library.scan(project: try projectURL(project))
-            let report = try await session.library.health(for: catalog)
+            let report = try await session.library.health(for: catalog, context: HealthContext(installedAgents: session.library.installedAgents()))
             let summary = Reports.summary(report)
             streams.out(json ? Format.json(summary) : Format.healthText(summary))
             if let failOn {

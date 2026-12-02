@@ -228,8 +228,8 @@ struct MCPConnectionTests {
 
         // A new file is owner-only.
         try await home.library.connectMCP(client(.devin), command: command)
-        let windsurf = home.home.appending(path: ".codeium/windsurf/mcp_config.json")
-        #expect(try FileManager.default.attributesOfItem(atPath: windsurf.path)[.posixPermissions] as? Int == 0o600)
+        let devin = home.home.appending(path: ".config/devin/mcp_config.json")
+        #expect(try FileManager.default.attributesOfItem(atPath: devin.path)[.posixPermissions] as? Int == 0o600)
 
         // When the folder can't take the temporary file, the original is untouched and nothing is left behind.
         let gemini = home.home.appending(path: ".gemini/settings.json")

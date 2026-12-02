@@ -18,8 +18,8 @@ Atlas runs locally on macOS. It's free under the [MIT License](LICENSE) and has 
 
 ## Features
 
-- Browse the skill folders of 21 [supported agents](docs/AGENTS.md), including Claude Code, Codex,
-  Cursor, Gemini CLI, GitHub Copilot and OpenCode. The library refreshes when those folders change, and
+- Browse the skill folders of 27 [supported agents](docs/AGENTS.md), including Claude Code, Codex,
+  Grok Build, Gemini CLI, GitHub Copilot and OpenCode. The library refreshes when those folders change, and
   **Quick Find** (⌥⌘K) searches it from any app.
 - See who installed each skill, and filter the library by installer.
 - Search [Skills.sh](https://skills.sh) from **Home** by name or topic, or paste a link to a skill. Skills you
@@ -38,7 +38,7 @@ Atlas runs locally on macOS. It's free under the [MIT License](LICENSE) and has 
 - Sync personal skills between Macs through iCloud Drive.
 - Scan local agent history to see which skills and models appear in your sessions. After 30 days of history,
   Atlas lists personal skills with no use in 90 days.
-- Connect Claude Code, Codex, Cursor, Gemini CLI or Windsurf to Atlas over [MCP](docs/MCP.md), so agents can
+- Connect Claude Code, Codex, Grok Build, Gemini CLI or Devin to Atlas over [MCP](docs/MCP.md), so agents can
   search your skills, read them and review a folder before installing it. The server only reads.
 - Add [Atlas Check](docs/CHECK.md) to a repository: a GitHub Action that annotates pull requests with
   findings and can upload SARIF to code scanning.

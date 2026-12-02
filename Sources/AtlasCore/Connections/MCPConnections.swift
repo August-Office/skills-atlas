@@ -7,9 +7,9 @@ import Foundation
 // - Claude Code: `mcpServers` in ~/.claude.json, the user scope `claude mcp add -s user` writes.
 //   https://docs.anthropic.com/en/docs/claude-code/mcp
 // - Codex: `[mcp_servers.<name>]` in $CODEX_HOME/config.toml. https://developers.openai.com/codex/mcp
-// - Cursor: `mcpServers` in ~/.cursor/mcp.json. https://docs.cursor.com/context/mcp
+// - Grok Build: `mcpServers` in ~/.cursor/mcp.json. https://docs.grok.com/build/agents-window/mcp
 // - Gemini CLI: `mcpServers` in ~/.gemini/settings.json. https://github.com/google-gemini/gemini-cli
-// - Windsurf: `mcpServers` in ~/.codeium/windsurf/mcp_config.json. https://docs.windsurf.com/windsurf/cascade/mcp
+// - Devin: `mcpServers` in $XDG_CONFIG_HOME/devin/mcp_config.json, by default under ~/.config. https://docs.devin.ai/desktop/cascade/mcp
 //
 // Other agents get a snippet to paste: their files allow comments (OpenCode, VS Code), or their
 // documented format is still changing, and Atlas never rewrites a file it can't read exactly.
@@ -35,7 +35,7 @@ public struct MCPClient: Identifiable, Hashable, Sendable {
 
     public var id: String { agent.rawValue }
     public let agent: Agent
-    public let name: String
+    public var name: String { agent.name }
     let file: RootLocation
     let format: Format
 
@@ -51,14 +51,15 @@ public struct MCPClient: Identifiable, Hashable, Sendable {
     }
 
     public static let all: [MCPClient] = [
-        MCPClient(agent: .claude, name: "Claude Code",
+        MCPClient(agent: .claude,
                   file: .environment("CLAUDE_CONFIG_DIR", fallback: "", path: ".claude.json"), format: .json(key: "mcpServers", type: "stdio")),
-        MCPClient(agent: .codex, name: "Codex",
+        MCPClient(agent: .codex,
                   file: .environment("CODEX_HOME", fallback: ".codex", path: "config.toml"), format: .codexTOML),
-        MCPClient(agent: .cursor, name: "Cursor", file: .home(".cursor/mcp.json"), format: .json(key: "mcpServers", type: nil)),
-        MCPClient(agent: .gemini, name: "Gemini CLI",
+        MCPClient(agent: .cursor, file: .home(".cursor/mcp.json"), format: .json(key: "mcpServers", type: nil)),
+        MCPClient(agent: .gemini,
                   file: .environment("GEMINI_CLI_HOME", fallback: "", path: ".gemini/settings.json"), format: .json(key: "mcpServers", type: nil)),
-        MCPClient(agent: .devin, name: "Windsurf", file: .home(".codeium/windsurf/mcp_config.json"), format: .json(key: "mcpServers", type: nil))
+        MCPClient(agent: .devin,
+                  file: .environment("XDG_CONFIG_HOME", fallback: ".config", path: "devin/mcp_config.json"), format: .json(key: "mcpServers", type: nil))
     ]
 }
 
@@ -497,7 +498,7 @@ extension Library {
 
     /// The entry to paste into an agent Atlas doesn't configure itself: the common `mcpServers` form.
     public nonisolated static func mcpSnippet(command: MCPServerCommand) -> String {
-        let client = MCPClient(agent: .claude, name: "", file: .home(""), format: .json(key: "mcpServers", type: nil))
+        let client = MCPClient(agent: .claude, file: .home(""), format: .json(key: "mcpServers", type: nil))
         let entry = MCPConnections.entryText(client, command: command)
         return "{\n  \"mcpServers\": " + entry.replacingOccurrences(of: "\n", with: "\n  ") + "\n}"
     }

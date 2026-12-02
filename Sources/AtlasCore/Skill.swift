@@ -230,6 +230,15 @@ public struct SkillLocation: Identifiable, Equatable, Sendable {
     /// change, but the folder has to stay put: moving it, trashing it as a spare or turning it into
     /// a link would stop it syncing.
     public var keepsFolderForICloud: Bool { isICloudCopy }
+    /// Who else loses this copy if it's removed for `agent`: everyone who reads a shared `.agents/skills`
+    /// or `~/.config/agents/skills` folder, and for an agent's own folder only the agents on this Mac. `installed` is empty until
+    /// the agents have been looked for, and then everyone counts.
+    public func otherReaders(than agent: Agent, installed: Set<Agent>) -> [Agent] {
+        let others = agents.filter { $0 != agent }
+        if installed.isEmpty || ["/.agents/skills/", "/agents/skills/"].contains(where: folder.path.contains) { return others }
+        return others.filter(installed.contains)
+    }
+
     /// Digest of every file in the package, or nil when the package is too large or unreadable.
     public let fingerprint: String?
     /// Git metadata, links or special files make matching package fingerprints insufficient for cleanup.

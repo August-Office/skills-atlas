@@ -205,7 +205,7 @@ extension LibraryView {
             await SnapshotCapture.settle(4)
             SnapshotCapture.capture("tidyup-sheet")
             let sample = [RunningAgent(agent: .claude, name: "Claude Code", app: nil),
-                          RunningAgent(agent: .cursor, name: "Cursor", app: URL(fileURLWithPath: "/Applications/Cursor.app"))]
+                          RunningAgent(agent: .cursor, name: "Grok Build", app: URL(fileURLWithPath: "/Applications/Cursor.app"))]
             window.contentView = NSHostingView(rootView: RestartReminder(agents: [.claude, .cursor], model: model, known: sample)
                 .padding(AtlasSpace.sheet).frame(width: 520).background(AtlasColor.canvas))
             window.setContentSize(NSSize(width: 520, height: 180))
@@ -323,6 +323,19 @@ extension LibraryView {
         }
         if only == "welcome" {
             await runWelcomeSnapshots()
+            NSApp.terminate(nil)
+            return
+        }
+        if only == "whatsnew" {
+            filter = .all
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                NSApp.appearance = NSAppearance(named: appearance)
+                model.whatsNew = .sample
+                await SnapshotCapture.settle(2)
+                SnapshotCapture.capture("whatsnew-\(appearance == .aqua ? "light" : "dark")")
+                model.whatsNew = nil
+                await SnapshotCapture.settle(0.8)
+            }
             NSApp.terminate(nil)
             return
         }

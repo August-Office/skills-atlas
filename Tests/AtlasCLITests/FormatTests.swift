@@ -5,12 +5,12 @@ import Testing
 struct FormatTests {
     @Test func listTextAlignsColumns() {
         let rows = [
-            SkillRow(id: "a", name: "alpha", sources: ["github.com/o/r"], agents: ["claude", "codex"], installedBy: ["Cursor", "Skills CLI"], copies: 2, copiesDiffer: true),
+            SkillRow(id: "a", name: "alpha", sources: ["github.com/o/r"], agents: ["claude", "codex"], installedBy: ["Grok Build", "Skills CLI"], copies: 2, copiesDiffer: true),
             SkillRow(id: "b", name: "b", sources: [], agents: [], copies: 1, copiesDiffer: false)
         ]
         let lines = Format.listText(rows).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         #expect(lines[0].hasPrefix("NAME   SOURCE") && lines[0].contains("INSTALLED BY"))
-        #expect(lines[1].contains("github.com/o/r") && lines[1].contains("Cursor, Skills CLI") && lines[1].hasSuffix("yes"))
+        #expect(lines[1].contains("github.com/o/r") && lines[1].contains("Grok Build, Skills CLI") && lines[1].hasSuffix("yes"))
         #expect(lines[2].hasPrefix("b      -"))
         #expect(lines.last == "2 skills")
         #expect(Format.listText([]) == "No skills found.")

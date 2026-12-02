@@ -12,10 +12,15 @@ public struct HealthContext: Sendable {
     /// Provenance keys whose noncritical security findings go to Reviewed.
     public var trustedSources: Set<String>
 
-    public init(outdatedSkillIDs: Set<String> = [], reviewedKeys: Set<String> = [], trustedSources: Set<String> = []) {
+    /// The agents on this Mac. Only they can be confused by copies that differ. Empty counts every agent.
+    public var installedAgents: Set<Agent>
+
+    public init(outdatedSkillIDs: Set<String> = [], reviewedKeys: Set<String> = [], trustedSources: Set<String> = [],
+                installedAgents: Set<Agent> = []) {
         self.outdatedSkillIDs = outdatedSkillIDs
         self.reviewedKeys = reviewedKeys
         self.trustedSources = trustedSources
+        self.installedAgents = installedAgents
     }
 }
 
@@ -316,15 +321,17 @@ struct HealthAnalyzer: Sendable {
         // Any change to a copy, or a copy added or removed, brings a reviewed item back.
         let copies = active.map(\.reviewContent)
         if skill.hasDifferentPackages, !skill.isCacheOnly {
-            // Copies that differ matter most when one agent sees more than one of them.
+            // Copies that differ matter most when one agent on this Mac sees more than one of them.
             var seenBy: [Agent: Set<String>] = [:]
             for location in skill.comparableLocations {
-                for agent in location.agents { seenBy[agent, default: []].insert(location.fingerprint ?? "unknown:" + location.id) }
+                for agent in location.agents where context.installedAgents.isEmpty || context.installedAgents.contains(agent) {
+                    seenBy[agent, default: []].insert(location.fingerprint ?? "unknown:" + location.id)
+                }
             }
             let confused = seenBy.filter { $0.value.count > 1 }.keys.sorted()
             let scopes = Set(skill.comparableLocations.map(\.scope.rawValue)).sorted().joined(separator: ", ")
             let explanation = confused.isEmpty
-                ? "\(skill.versionCount) versions are installed (\(scopes)). No agent reads more than one, so each agent gets one consistent copy."
+                ? "\(skill.versionCount) versions are installed (\(scopes)). No agent\(context.installedAgents.isEmpty ? "" : " on this Mac") reads more than one, so each agent gets one consistent copy."
                 : "\(skill.versionCount) different versions are installed (\(scopes)). \(confused.map(\.name).prefix(4).joined(separator: ", ")) \(confused.count == 1 ? "reads" : "read") more than one, so the agent decides which version it uses."
             items.append(HealthItem(id: "conflictingVersions|\(skill.id)", kind: .conflictingVersions,
                                     severity: confused.isEmpty ? .info : .warning, title: "Different versions of this skill",

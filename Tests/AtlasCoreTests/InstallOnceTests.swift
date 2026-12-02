@@ -268,8 +268,8 @@ struct InstallOnceTests {
         #expect(await home.library.runningAgents(among: [], processes: processes).isEmpty)
         #expect(await home.library.runningAgents(among: [.claude], processes: .none).isEmpty)
 
-        let two = [RunningAgent(agent: .claude, name: "Claude Code", app: nil), RunningAgent(agent: .cursor, name: "Cursor", app: nil)]
-        #expect(two.restartReminder == "Claude Code and Cursor are running. Restart them to pick up the change.")
+        let two = [RunningAgent(agent: .claude, name: "Claude Code", app: nil), RunningAgent(agent: .cursor, name: "Grok Build", app: nil)]
+        #expect(two.restartReminder == "Claude Code and Grok Build are running. Restart them to pick up the change.")
         #expect(Array(two.prefix(1)).restartReminder == "Claude Code is running. Restart it to pick up the change.")
         #expect([RunningAgent]().restartReminder == nil)
     }

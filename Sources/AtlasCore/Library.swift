@@ -417,6 +417,11 @@ public actor Library {
         }
     }
 
+    /// The agents on this Mac, and the ones the person added.
+    public func installedAgents() -> Set<Agent> {
+        Set(agentStatuses().filter { $0.state != .supported }.map(\.definition.agent))
+    }
+
     /// Every known agent with whether it looks installed on this Mac.
     public func agentStatuses() -> [AgentStatus] {
         discovery.registry.all.map { definition in

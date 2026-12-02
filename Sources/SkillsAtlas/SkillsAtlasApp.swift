@@ -38,11 +38,13 @@ struct SkillsAtlasApp: App {
                 // from opening the library window at all.
                 .onAppear {
                     AtlasPerf.mark("first window appeared")
-                    // During the Welcome Tour a prompt would cover it, so Sparkle starts when that closes.
-                    if !library.tour.isPresented { AtlasPerf.measure("sparkle start") { updater.start() } }
+                    // Here rather than at launch: with no window to show it, What's New would hold up updates.
+                    library.showWhatsNewAfterUpdate()
+                    // A prompt would cover the Welcome Tour or What's New, so Sparkle starts when that closes.
+                    if !library.holdsUpdatePrompt { AtlasPerf.measure("sparkle start") { updater.start() } }
                 }
-                .onChange(of: library.tour.isPresented) { _, touring in
-                    if !touring { updater.start() }
+                .onChange(of: library.holdsUpdatePrompt) { _, holds in
+                    if !holds { updater.start() }
                 }
                 #if DEBUG
                 .fixtureStill()
@@ -57,8 +59,8 @@ struct SkillsAtlasApp: App {
                     .disabled(library.presentsSheet)
             }
             CommandGroup(after: .appInfo) {
-                Button("Check for Updates…") { if !library.tour.isPresented { updater.checkForUpdates() } }
-                    .disabled(!updater.canCheckForUpdates || library.tour.isPresented)
+                Button("Check for Updates…") { if !library.holdsUpdatePrompt { updater.checkForUpdates() } }
+                    .disabled(!updater.canCheckForUpdates || library.holdsUpdatePrompt)
             }
             CommandGroup(after: .newItem) {
                 Button("Install from a Folder…") { if !library.presentsSheet { library.chooseImport() } }
@@ -231,6 +233,19 @@ final class LibraryModel {
     var resolvingICloudConflicts = false
     /// Shows the list of skills to sync.
     var choosingICloudSkills = false
+    /// The release notes on show, after an update or from the Help menu.
+    var whatsNew: WhatsNew? {
+        // Risky skills found meanwhile weren't announced over it; see handleRiskyNewSkills.
+        didSet { if oldValue != nil, whatsNew == nil { refreshHealth() } }
+    }
+    private var lookedForWhatsNew = false
+
+    /// Opens What's New once after an update, when the library window first appears.
+    func showWhatsNewAfterUpdate() {
+        guard !lookedForWhatsNew else { return }
+        lookedForWhatsNew = true
+        whatsNew = WhatsNew.atLaunch(tourSeen: WelcomeTour.isSeen, isAutomated: WelcomeTour.isAutomatedRun)
+    }
     var portabilitySheet: PortabilitySheet?
     /// Opens the next sheet once the current one has gone. A window shows one sheet at a time, so
     /// setting the next one while the first is still up is ignored.
@@ -241,8 +256,11 @@ final class LibraryModel {
     var presentsSheet: Bool {
         importing != nil || removing != nil || bulkRemoval != nil || editing != nil || creatingSkill
             || planRequest != nil || reviewingPluginCache || showingCollections || showingMatrix || portabilitySheet != nil
-            || tidyingUp || resolvingICloudConflicts || choosingICloudSkills || tour.isPresented
+            || tidyingUp || resolvingICloudConflicts || choosingICloudSkills || whatsNew != nil || tour.isPresented
     }
+
+    /// Sparkle starts after the Welcome Tour or What's New closes.
+    var holdsUpdatePrompt: Bool { tour.isPresented || whatsNew != nil }
 
     /// Skills that changed both here and in iCloud since they last matched, from the last sync pass.
     var iCloudConflicts: [ICloudConflict] { iCloudEnabled ? iCloudReport?.conflicts ?? [] : [] }
@@ -352,7 +370,8 @@ final class LibraryModel {
     private(set) var trustedHealthSources = Set(UserDefaults.standard.stringArray(forKey: "trustedHealthSources") ?? [])
 
     var healthContext: HealthContext {
-        HealthContext(outdatedSkillIDs: outdatedSkillIDs, reviewedKeys: reviewedHealthKeys, trustedSources: trustedHealthSources)
+        HealthContext(outdatedSkillIDs: outdatedSkillIDs, reviewedKeys: reviewedHealthKeys, trustedSources: trustedHealthSources,
+                      installedAgents: Set(relevantAgents))
     }
 
     func setHealthSource(_ source: String, trusted: Bool) {
@@ -503,7 +522,8 @@ final class LibraryModel {
             // An idle rescan usually finds the same library. Assigning equal values still tells SwiftUI
             // the model changed, so each property is written only when it differs, and the derived
             // counts and the health pass only run when the catalog did change.
-            if statuses != agentStatuses { agentStatuses = statuses }
+            let agentsChanged = statuses != agentStatuses
+            if agentsChanged { agentStatuses = statuses }
             if catalog != self.catalog {
                 let counts = catalog.skills.reduce(into: [Agent: Int]()) { counts, skill in
                     let agents = Set(skill.locations.filter { $0.scope != .cache }.flatMap(\.agents))
@@ -518,6 +538,8 @@ final class LibraryModel {
                 self.catalog = catalog
                 refreshHealth()
             } else {
+                // Health depends on which agents are here.
+                if agentsChanged { refreshHealth() }
                 AtlasPerf.mark("reload: catalog unchanged, nothing published")
             }
             if scannedProject != snapshot { scannedProject = snapshot }
@@ -930,18 +952,25 @@ final class LibraryModel {
         let seen = Set(catalog.skills.flatMap(\.locations).map(\.id))
         if known.isEmpty {
             try? await library.saveKnownCopies(current)
+            try? await library.saveReadRoots()
             suppressRiskyLocationIDs.subtract(seen)
             return
         }
         // Announcing one can ask for permission to send notifications. Leave it for the pass that
-        // runs when the Welcome Tour closes.
-        guard !tour.isPresented else { return }
-        let candidates = RiskyNewSkillDetector.candidates(
-            known: known,
-            skills: catalog.skills,
-            locationFindings: report.locationFindings,
-            atlasInstalledLocationIDs: suppressRiskyLocationIDs
-        )
+        // runs when the Welcome Tour or What's New closes.
+        guard !holdsUpdatePrompt else { return }
+        // Old skills in a folder Atlas has only now started reading aren't news. Without a record of
+        // the folders, after an update from a version that kept none, nothing counts as new once.
+        let candidates = ((try? await library.loadReadRoots()) ?? nil).map {
+            RiskyNewSkillDetector.candidates(
+                known: known,
+                skills: catalog.skills,
+                locationFindings: report.locationFindings,
+                atlasInstalledLocationIDs: suppressRiskyLocationIDs,
+                readBefore: $0
+            )
+        } ?? []
+        try? await library.saveReadRoots()
         suppressRiskyLocationIDs.subtract(seen)
         try? await library.saveKnownCopies(current)
         var notified = (try? await library.loadRiskyNotified()) ?? []

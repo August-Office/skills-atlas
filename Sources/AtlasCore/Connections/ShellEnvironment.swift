@@ -9,7 +9,7 @@ import Foundation
 /// minimal environment, no input and a 3 second limit. It asks for these three variables and keeps
 /// only absolute paths to folders that exist.
 public enum ShellEnvironment {
-    public static let variables = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_CLI_HOME"]
+    public static let variables = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_CLI_HOME", "XDG_CONFIG_HOME"]
     static let timeout: Duration = .seconds(3)
     static let outputLimit = 64 * 1024
 

@@ -16,10 +16,12 @@ public struct Agent: RawRepresentable, Hashable, Codable, Identifiable, Sendable
 
     public static let codex = Agent("codex")
     public static let claude = Agent("claude")
+    /// Grok Build, called Cursor until 30 November 2026. The ID stays, because saved settings use it.
     public static let cursor = Agent("cursor")
     public static let gemini = Agent("gemini")
     public static let openCode = Agent("openCode")
     public static let copilot = Agent("copilot")
+    /// Called Windsurf until June 2026. The ID stays, for the same reason.
     public static let devin = Agent("windsurf")
     public static let cline = Agent("cline")
     public static let roo = Agent("roo")
@@ -35,6 +37,13 @@ public struct Agent: RawRepresentable, Hashable, Codable, Identifiable, Sendable
     public static let pi = Agent("pi")
     public static let openHands = Agent("openHands")
     public static let zed = Agent("zed")
+    /// Grok Build's terminal app. It keeps its own folders, so it's a separate agent from the desktop app.
+    public static let grokCLI = Agent("grok")
+    public static let openClaw = Agent("openclaw")
+    public static let warp = Agent("warp")
+    public static let crush = Agent("crush")
+    public static let kilo = Agent("kilo")
+    public static let junie = Agent("junie")
 
     /// Every agent Atlas knows, built-in first, in a stable order.
     public static var allCases: [Agent] { AgentRegistry.shared.all.map(\.agent) }
@@ -295,7 +304,7 @@ public final class AgentRegistry: @unchecked Sendable {
             maker: "Anthropic · CLI", plugins: [.claudeInstalledPlugins]
         ),
         AgentDefinition(
-            agent: .cursor, name: "Cursor", symbol: "cursorarrow", support: .verified,
+            agent: .cursor, name: "Grok Build", symbol: "cube", support: .verified,
             globalRoots: [
                 .home(".cursor/skills", depth: 8), .home(".agents/skills", depth: 8),
                 RootRule(.environment("CLAUDE_CONFIG_DIR", fallback: ".claude", path: "skills"), depth: 8, excludedFolders: ["synced"]),
@@ -307,9 +316,9 @@ public final class AgentRegistry: @unchecked Sendable {
                 RootRule(.home(".claude/skills"), depth: 8, excludedFolders: ["synced"]), .home(".codex/skills", depth: 8)
             ],
             personalInstall: .home(".cursor/skills"), projectInstall: ".cursor/skills",
-            detection: AgentDetection(paths: [.home(".cursor"), app("Cursor")], bundleIDs: ["com.todesktop.230313mzl4w4u92"]),
-            documentation: docs("https://cursor.com/docs/context/skills"),
-            maker: "Anysphere · Editor"
+            detection: AgentDetection(paths: [.home(".cursor"), app("Grok Build"), app("Cursor")], bundleIDs: ["com.todesktop.230313mzl4w4u92"]),
+            documentation: docs("https://docs.grok.com/build/agents-window/skills"),
+            maker: "SpaceX · Editor"
         ),
         AgentDefinition(
             agent: .gemini, name: "Gemini CLI", symbol: "sparkle", support: .verified,
@@ -352,7 +361,7 @@ public final class AgentRegistry: @unchecked Sendable {
             maker: "GitHub · Editor"
         ),
         AgentDefinition(
-            agent: .devin, name: "Windsurf (Devin)", symbol: "wind", support: .verified,
+            agent: .devin, name: "Devin", symbol: "circle.hexagongrid", support: .verified,
             globalRoots: [.home(".config/devin/skills", depth: 8), .home(".agents/skills", depth: 8), .home(".codeium/windsurf/skills", depth: 8)],
             projectRoots: [.home(".devin/skills", depth: 8), .home(".agents/skills", depth: 8), .home(".windsurf/skills", depth: 8)],
             personalInstall: .home(".config/devin/skills"), projectInstall: ".devin/skills",
@@ -476,6 +485,79 @@ public final class AgentRegistry: @unchecked Sendable {
             personalInstall: .home(".agents/skills"), projectInstall: ".agents/skills",
             detection: AgentDetection(paths: [.home(".config/zed"), app("Zed")]), documentation: docs("https://zed.dev/docs/ai/skills"),
             maker: "Zed · Editor"
+        ),
+        AgentDefinition(
+            agent: .grokCLI, name: "Grok Build CLI", symbol: "terminal", support: .verified,
+            globalRoots: [
+                RootRule(.environment("GROK_HOME", fallback: ".grok", path: "skills"), depth: 6),
+                .home(".agents/skills", depth: 6),
+                RootRule(.home(".claude/skills"), depth: 6, excludedFolders: ["synced"]),
+                .home(".cursor/skills", depth: 6),
+                RootRule(.environment("GROK_HOME", fallback: ".grok", path: "bundled/skills"), depth: 6, scope: .builtIn)
+            ],
+            projectRoots: [.home(".grok/skills", depth: 6, walksParents: true), .home(".agents/skills", depth: 6, walksParents: true),
+                           RootRule(.home(".claude/skills"), depth: 6, excludedFolders: ["synced"], walksParents: true),
+                           .home(".cursor/skills", depth: 6, walksParents: true)],
+            personalInstall: .environment("GROK_HOME", fallback: ".grok", path: "skills"), projectInstall: ".grok/skills",
+            detection: AgentDetection(paths: [.environment("GROK_HOME", fallback: ".grok", path: "")], commands: ["grok"]),
+            documentation: docs("https://docs.grok.com/build/agents-window/skills"),
+            maker: "SpaceX · CLI"
+        ),
+        AgentDefinition(
+            agent: .openClaw, name: "OpenClaw", symbol: "pawprint", support: .verified,
+            globalRoots: [RootRule(.environment("OPENCLAW_STATE_DIR", fallback: ".openclaw", path: "skills"), depth: 6),
+                          .home(".agents/skills", depth: 6)],
+            // Its workspace `skills` folder is left out: any project can have a folder by that name.
+            projectRoots: [.home(".agents/skills", depth: 6)],
+            personalInstall: .environment("OPENCLAW_STATE_DIR", fallback: ".openclaw", path: "skills"), projectInstall: ".agents/skills",
+            detection: AgentDetection(paths: [.environment("OPENCLAW_STATE_DIR", fallback: ".openclaw", path: ""), app("OpenClaw")],
+                                      bundleIDs: ["ai.openclaw.mac"], commands: ["openclaw"]),
+            documentation: docs("https://docs.openclaw.ai/tools/skills"),
+            maker: "OpenClaw · App"
+        ),
+        AgentDefinition(
+            agent: .warp, name: "Warp", symbol: "rectangle.split.2x1", support: .verified,
+            globalRoots: [.home(".agents/skills"), .home(".warp/skills"), RootRule(.home(".claude/skills"), excludedFolders: ["synced"]),
+                          .home(".codex/skills"), .home(".cursor/skills"), .home(".gemini/skills"), .home(".copilot/skills"),
+                          .home(".factory/skills"), .home(".github/skills"), .home(".opencode/skills")],
+            projectRoots: [.home(".agents/skills", walksParents: true), .home(".warp/skills", walksParents: true),
+                           RootRule(.home(".claude/skills"), excludedFolders: ["synced"], walksParents: true),
+                           .home(".codex/skills", walksParents: true), .home(".cursor/skills", walksParents: true),
+                           .home(".gemini/skills", walksParents: true), .home(".copilot/skills", walksParents: true),
+                           .home(".factory/skills", walksParents: true), .home(".github/skills", walksParents: true),
+                           .home(".opencode/skills", walksParents: true)],
+            personalInstall: .home(".warp/skills"), projectInstall: ".warp/skills",
+            detection: AgentDetection(paths: [.home(".warp"), app("Warp")], bundleIDs: ["dev.warp.Warp-Stable"]),
+            documentation: docs("https://docs.warp.dev/agents/capabilities/skills/"),
+            maker: "Warp · Terminal"
+        ),
+        AgentDefinition(
+            agent: .crush, name: "Crush", symbol: "heart", support: .verified,
+            globalRoots: [RootRule(.environment("XDG_CONFIG_HOME", fallback: ".config", path: "crush/skills")),
+                          RootRule(.environment("XDG_CONFIG_HOME", fallback: ".config", path: "agents/skills")),
+                          .home(".agents/skills"), RootRule(.home(".claude/skills"), excludedFolders: ["synced"])],
+            projectRoots: [.home(".agents/skills"), .home(".crush/skills"), RootRule(.home(".claude/skills"), excludedFolders: ["synced"]),
+                           .home(".cursor/skills")],
+            personalInstall: .environment("XDG_CONFIG_HOME", fallback: ".config", path: "crush/skills"), projectInstall: ".crush/skills",
+            detection: AgentDetection(paths: [.environment("XDG_CONFIG_HOME", fallback: ".config", path: "crush")], commands: ["crush"]),
+            documentation: docs("https://github.com/charmbracelet/crush#agent-skills"),
+            maker: "Charm · CLI"
+        ),
+        AgentDefinition(
+            agent: .kilo, name: "Kilo Code", symbol: "k.square", support: .verified,
+            globalRoots: [.home(".kilo/skills"), .home(".agents/skills")], projectRoots: [.home(".kilo/skills"), .home(".agents/skills")],
+            personalInstall: .home(".kilo/skills"), projectInstall: ".kilo/skills",
+            detection: AgentDetection(paths: [.home(".kilo"), .home(".kilocode")], commands: ["kilo"]),
+            documentation: docs("https://kilo.ai/docs/customize/skills"),
+            maker: "Kilo · Extension"
+        ),
+        AgentDefinition(
+            agent: .junie, name: "Junie", symbol: "j.circle", support: .verified,
+            globalRoots: [.home(".junie/skills"), .home(".agents/skills")], projectRoots: [.home(".junie/skills"), .home(".agents/skills")],
+            personalInstall: .home(".junie/skills"), projectInstall: ".junie/skills",
+            detection: AgentDetection(paths: [.home(".junie")], commands: ["junie"]),
+            documentation: docs("https://junie.jetbrains.com/docs/agent-skills.html"),
+            maker: "JetBrains · Extension"
         )
     ]
 }

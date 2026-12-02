@@ -208,6 +208,7 @@ struct MenuBarPanel: View {
                 activate()
                 updater.checkForUpdates()
             }
+            .disabled(model.holdsUpdatePrompt)
         }
         Divider().padding(.vertical, AtlasSpace.xs)
         MenuBarRow(icon: "macwindow", title: "Open Skills Atlas") { showLibrary() }

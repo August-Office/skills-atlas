@@ -9,6 +9,8 @@ struct BulkRemovalRequest: Identifiable {
     let agent: Agent?
     /// Project view: leave personal and other copies alone.
     let projectOnly: Bool
+    /// The agents on this Mac. Some read other agents' folders, and one that isn't here loses nothing.
+    let installed: Set<Agent>
 
     /// Copies that match the scope, grouped as "only this agent reads it" and "other agents read it too".
     /// Without an agent every matching copy is exclusive: there's nobody else to protect.
@@ -22,14 +24,18 @@ struct BulkRemovalRequest: Identifiable {
                 if let agent, !location.agents.contains(agent) { continue }
                 guard seen.insert(location.id).inserted else { continue }
                 let candidate = Candidate(skill: skill, location: location)
-                if let agent, location.agents.contains(where: { $0 != agent }) {
-                    shared.append(candidate)
-                } else {
+                if otherReaders(of: location).isEmpty {
                     exclusive.append(candidate)
+                } else {
+                    shared.append(candidate)
                 }
             }
         }
         return (exclusive, shared)
+    }
+
+    func otherReaders(of location: SkillLocation) -> [Agent] {
+        agent.map { location.otherReaders(than: $0, installed: installed) } ?? []
     }
 
     struct Candidate: Identifiable {
@@ -64,7 +70,7 @@ struct BulkRemoveSheet: View {
     }
 
     private var otherAgents: [Agent] {
-        Set(shared.flatMap(\.location.agents)).subtracting(request.agent.map { [$0] } ?? []).sorted()
+        Set(shared.flatMap { request.otherReaders(of: $0.location) }).sorted()
     }
 
     /// Skills the agent still reads after this removal, through shared folders left in place.
@@ -169,7 +175,7 @@ struct BulkRemoveSheet: View {
             if includeShared {
                 return "Moves the selected copies to the Trash, including ones other agents read."
             }
-            return "Atlas moves the copies that only \(agent.name) reads to the Trash. Other agents keep theirs."
+            return "Atlas moves \(agent.name)’s copies that no other agent on this Mac reads to the Trash. Other agents keep theirs."
         }
         if request.projectOnly { return "Atlas moves this project’s copies to the Trash. Personal copies stay." }
         return "Atlas moves every copy of these skills on this Mac to the Trash."

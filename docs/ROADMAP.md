@@ -18,11 +18,11 @@ Status as of 2026-11-24. "Done" means implemented, covered by tests, and checked
 
 ## Phase 2: Universal agent support (mostly done)
 
-[research/agent-directories.md](research/agent-directories.md) records verified directories for 21 agents, with sources.
+[research/agent-directories.md](research/agent-directories.md) records verified directories for 27 agents, with sources.
 
 Status, 2026-11-25:
 
-- **Done.** All 21 agents are defined in one `AgentDefinition` registry (`AgentRegistry.swift`). Each definition has its name, maker, logo, detection (config folder, app bundle ID, command on `PATH`), roots with scan depth, shared roots, plugin layout, activity source and install folder. The depth rules and root coverage from the research are covered by tests. States are configured, installed, supported and not detected. Custom agents and skill folders are added in Settings.
+- **Done.** All 27 agents are defined in one `AgentDefinition` registry (`AgentRegistry.swift`). Each definition has its name, maker, logo, detection (config folder, app bundle ID, command on `PATH`), roots with scan depth, shared roots, plugin layout, activity source and install folder. The depth rules and root coverage from the research are covered by tests. States are configured, installed, supported and not detected. Custom agents and skill folders are added in Settings.
 - **Not done.** `walksParents` is recorded but no scan uses it. Walking ancestor folders would list one skill under several projects, so it needs a design first. Plugin roots exist only for Claude, Gemini and Codex, because the research doesn't say how the others store enabled state. The Devin CLI's extra read folders (`.github`, `.claude`, `.codex`, `.kiro`) are left out because they conflict with the rule that a `.github/skills` skill belongs to Copilot alone.
 - **Persistent multi-project management** is below.
 
@@ -79,7 +79,7 @@ Sources and constraints are in [research/activity-and-discovery.md](research/act
   - OpenCode: done for the v1 and v2 SQLite schemas, read-only. Built from source; not run against a real database yet.
   - Copilot CLI: done for `skill.invoked`. Built from the SDK schema; the folder layout is unverified.
   - Qwen Code: done. Built from source; not checked against real files yet.
-  - Not yet: Cursor, Pi, Goose, Amp, Factory, VS Code Copilot Chat. Their logs give only heuristic or unverified evidence.
+  - Not yet: Grok Build, Pi, Goose, Amp, Factory, VS Code Copilot Chat. Their logs give only heuristic or unverified evidence.
 - Incremental activity index, stored only with consent: done (`ActivityIndex`, `activity.json`).
 - Activity queries and local insights: done in AtlasCore (`ActivitySummary`, `ActivityInsights`).
 - Activity UI: done. Activity section with observed, inferred and failed counts, usage over time, breakdowns, insights, coverage per agent, and the consent switch. Checked against real local history.
@@ -128,7 +128,7 @@ Sources and constraints are in [research/activity-and-discovery.md](research/act
 | Item | Status | Notes |
 |---|---|---|
 | MCP server | Done | `atlas mcp` on the official MCP Swift SDK (0.12): `list_skills`, `get_skill`, `read_skill_file`, `review_skill`, `library_health`, `list_agents`, all read-only and annotated as such. Tested in-process with the SDK's in-memory transport, and over stdio against this Mac's library (list 0.5 s, cold health 4.5 s). |
-| Connecting agents | Done | Settings → MCP for Claude Code, Codex, Cursor, Gemini CLI and Windsurf. Preview, backup, one entry, links followed, permissions kept, result read back before writing. Connect then disconnect on copies of this Mac's real files left four byte-identical; Cursor's hand-formatted file kept its content but not its inline arrays. Not run against the live files. |
+| Connecting agents | Done | Settings → MCP for Claude Code, Codex, Grok Build, Gemini CLI and Devin. Preview, backup, one entry, links followed, permissions kept, result read back before writing. Connect then disconnect on copies of this Mac's real files left four byte-identical; Grok Build's hand-formatted file kept its content but not its inline arrays. Not run against the live files. |
 | Atlas Check | Done | `atlas check` with text, JSON, GitHub and SARIF output. `action.yml` at the repository root; **Add Atlas Check Workflow…** on projects. The action hasn't run on GitHub yet: it needs the repository to be public and a `v0.1.0` tag. |
 | Hardening | Done | Secret redaction, hidden-file refusal, link-safe reads and session caps in the server; `--no-file-contents`; link-following and fail-on-missing-path in `atlas check`; strict parse before any settings write; running-agent warning and removed-entry detection; shell variables for settings locations; commit-pinned workflow in release builds. |
 | Not built | | OpenCode and VS Code connections (their files allow comments, and their documented formats disagree between versions); shell variables in library scanning; MCP tools for activity and updates; a Linux build of `atlas` for cheaper CI runners. |

@@ -18,7 +18,7 @@ such as transcripts.
 ## What Atlas writes
 
 - `~/Library/Application Support/Skills Atlas`: install history (`catalog.json`, with each install's
-  date, source and fingerprint), a **History** log (`changes.json`, the last 100 changes Atlas made and enough data to undo them), `known-copies.json` and `risky-notified.json` (which skill copies Atlas already knew about and which risky ones it notified you about), custom agents (`agents.json`), and `github-cache`: GitHub API replies
+  date, source and fingerprint), a **History** log (`changes.json`, the last 100 changes Atlas made and enough data to undo them), `known-copies.json`, `read-roots.json` and `risky-notified.json` (which skill copies Atlas already knew about, which folders it reads, and which risky copies it notified you about), custom agents (`agents.json`), and `github-cache`: GitHub API replies
   with their ETags, so repeat requests can be answered with “not modified”. That includes author
   profiles (`/users/{name}`) when **Show Author Profiles From GitHub** is on.
 - Preferences (`com.augustoffice.SkillsAtlas`): the open project, recently viewed skills, iCloud sync
@@ -39,7 +39,7 @@ starts with hooks and MCP servers off and saves no session. The agents use your 
 contact their makers as they do whenever they start. Atlas keeps the answer until it quits.
 
 The first time Settings → MCP opens or you check an agent in a launch, Atlas runs your login shell once, if `/etc/shells` lists
-it, to read `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GEMINI_CLI_HOME`. It also reads the paths and
+it, to read `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_CLI_HOME` and `XDG_CONFIG_HOME`. It also reads the paths and
 arguments of your own running processes to tell whether an agent is open. After a change to skills,
 Atlas reads them again to remind you which affected agents to restart. Neither is stored or sent.
 **Switch to…** in that reminder only brings the app forward; Atlas never quits or signals another app.

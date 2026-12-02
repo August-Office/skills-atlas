@@ -191,9 +191,9 @@ struct SkillInstallerTests {
         let catalog = await home.library.scan()
         let skill = try #require(catalog.skills.first { $0.id == "shared" })
         #expect(skill.locations.count == 5)
-        // Codex, Claude and Cursor in registry order, then the Skills CLI and Atlas; each once.
+        // Codex, Claude and Grok Build in registry order, then the Skills CLI and Atlas; each once.
         #expect(skill.installers == [.agent(.codex), .agent(.claude), .agent(.cursor), .skillsCLI, .atlas])
-        #expect(skill.installers.map(\.name) == ["Codex", "Claude Code", "Cursor", "Skills CLI", "Skills Atlas"])
+        #expect(skill.installers.map(\.name) == ["Codex", "Claude Code", "Grok Build", "Skills CLI", "Skills Atlas"])
     }
 
     @Test func aSkillWithNoRecordsHasNoInstallers() async throws {

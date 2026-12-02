@@ -238,11 +238,11 @@ struct MCPServerTests {
         defer { session.finish() }
 
         let loop = try json(try await client.callTool(name: "get_skill", arguments: ["skill": "loop"]).content)
-        #expect((loop["copies"] as? [[String: Any]])?.first?["installedBy"] as? String == "Cursor")
+        #expect((loop["copies"] as? [[String: Any]])?.first?["installedBy"] as? String == "Grok Build")
         let notes = try json(try await client.callTool(name: "get_skill", arguments: ["skill": "notes"]).content)
         #expect((notes["copies"] as? [[String: Any]])?.first?.keys.contains("installedBy") == false)
         let summaries = try json(try await client.callTool(name: "list_skills").content)["skills"] as? [[String: Any]]
-        #expect(summaries?.first { $0["name"] as? String == "loop" }?["installedBy"] as? [String] == ["Cursor"])
+        #expect(summaries?.first { $0["name"] as? String == "loop" }?["installedBy"] as? [String] == ["Grok Build"])
 
         let listed = try json(try await client.callTool(name: "list_skills", arguments: ["query": "pdf"]).content)
         #expect(listed["total"] as? Int == 1)

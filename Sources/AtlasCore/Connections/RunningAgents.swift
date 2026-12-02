@@ -51,11 +51,11 @@ public struct RunningAgents: Sendable {
             return name == "codex" || invoked == "codex" || app("Codex")
                 || node(running: ["@openai/codex"])
         case .cursor:
-            return app("Cursor")
+            return app("Grok Build") || app("Cursor")
         case .gemini:
             return name == "gemini" || invoked == "gemini" || node(running: ["@google/gemini-cli"])
         case .devin:
-            return app("Windsurf")
+            return name == "devin" || invoked == "devin" || app("Devin") || app("Windsurf")
         default:
             return false
         }

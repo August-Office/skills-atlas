@@ -247,7 +247,7 @@ The user text renders the mention as the Markdown link `[$name](/abs/path/SKILL.
   - ToolPart `{type:"tool", callID, tool:"skill", state:{status:"completed", input:{name}, output, title:"Loaded skill: X", metadata:{name, dir}, time:{start, end}}}` (`message-v2.ts:300-349`; `tool/skill.ts`). The output wraps `<skill_content name="X">…`. The assistant `data` has `modelID`, `providerID`, `path:{cwd, root}`.
 - **unverified**: whether v2 migrates v1 rows into `session_v2`/`session_part`. Read both table sets defensively. No local OpenCode data was available.
 
-## A5. Cursor
+## A5. Cursor, now Grok Build
 
 - **verified (docs)**: Cursor loads skills from `.agents/skills/`, `.cursor/skills/`, `~/.agents/skills/` and `~/.cursor/skills/`, and also from Claude and Codex dirs. Manual invocation is `/` plus the skill name. https://cursor.com/docs/context/skills
 - **verified (docs)**: hooks live in `~/.cursor/hooks.json`, `<project>/.cursor/hooks.json`, or enterprise `/Library/Application Support/Cursor/hooks.json`. Events include `preToolUse`, `postToolUse`, `beforeReadFile`, `beforeSubmitPrompt`, and others. Common input: `conversation_id, generation_id, model, model_id, hook_event_name, cursor_version, workspace_roots, user_email, transcript_path` ("null if transcripts disabled"). The page does not mention skills. https://cursor.com/docs/agent/hooks. **Opt-in channel**: a `beforeReadFile` or `preToolUse` hook that matches paths ending in `SKILL.md`.

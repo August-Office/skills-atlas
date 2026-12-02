@@ -148,7 +148,8 @@ public struct SkillsCLICommand: Hashable, Sendable {
         "cline": .cline, "roo": .roo, "continue": .continueDev, "amp": .amp, "kiro-cli": .kiro,
         "droid": .factory, "goose": .goose, "trae": .trae, "trae-cn": .trae, "qwen-code": .qwen,
         "augment": .augment, "antigravity": .antigravity, "antigravity-cli": .antigravity, "pi": .pi,
-        "openhands": .openHands, "zed": .zed,
+        "openhands": .openHands, "zed": .zed, "grok": .grokCLI, "openclaw": .openClaw, "warp": .warp,
+        "crush": .crush, "kilo": .kilo, "junie": .junie,
     ]
 
     /// Reads the source the way the CLI does, returning a skill named with `@` when there is one.

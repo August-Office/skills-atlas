@@ -26,9 +26,15 @@ final class WelcomeTour {
     /// Runs when the tour closes, for work that waited so it wouldn't prompt over it.
     @ObservationIgnored var onEnd: (() -> Void)?
 
+    /// The person has finished or skipped the tour before.
+    static var isSeen: Bool { saved == .seen }
+
+    private static var saved: WelcomeTourRecord? {
+        UserDefaults.standard.string(forKey: recordKey).flatMap(WelcomeTourRecord.init)
+    }
+
     func startIfUnseen() {
-        let saved = UserDefaults.standard.string(forKey: Self.recordKey).flatMap(WelcomeTourRecord.init)
-        guard WelcomeTourRecord.opensAtLaunch(saved: saved, isAutomated: Self.isAutomatedRun) else { return }
+        guard WelcomeTourRecord.opensAtLaunch(saved: Self.saved, isAutomated: Self.isAutomatedRun) else { return }
         save(.pending)
         start()
     }
@@ -83,7 +89,7 @@ final class WelcomeTour {
     }
 
     /// Screenshot, fixture and timing runs, which show the screens as they are.
-    private static var isAutomatedRun: Bool {
+    static var isAutomatedRun: Bool {
         #if DEBUG
         FixtureMode.isActive || SnapshotCapture.folder != nil || ProcessInfo.processInfo.environment["ATLAS_PERF"] != nil
         #else
@@ -165,12 +171,17 @@ struct WelcomeTitleBar: NSViewRepresentable {
     }
 }
 
-/// Help → Welcome Tour.
+/// Help → What’s New and Help → Welcome Tour.
 struct WelcomeTourCommands: Commands {
     let model: LibraryModel
 
     var body: some Commands {
         CommandGroup(before: .help) {
+            Button("What’s New") {
+                QuickFind.shared.showLibrary()
+                model.whatsNew = .all()
+            }
+            .disabled(model.presentsSheet)
             Button("Welcome Tour") {
                 QuickFind.shared.showLibrary()
                 model.tour.start()

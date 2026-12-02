@@ -1,7 +1,7 @@
 # Connect agents to Atlas (MCP)
 
 Skills Atlas includes a [Model Context Protocol](https://modelcontextprotocol.io) server, `atlas mcp`.
-An agent connected to it can ask Atlas about the skills on your Mac, across all 21 agents and the current
+An agent connected to it can ask Atlas about the skills on your Mac, across all 27 agents and the current
 project, without reading folders itself.
 
 The server only reads. It has no tools that install, update or remove a skill; those stay in the app,
@@ -15,9 +15,9 @@ Open **Skills Atlas → Settings → MCP**. Each agent Atlas can configure has a
 |---|---|
 | Claude Code | `~/.claude.json` (`mcpServers`, user scope), or `$CLAUDE_CONFIG_DIR/.claude.json` |
 | Codex | `~/.codex/config.toml` (`[mcp_servers.skills-atlas]`), or `$CODEX_HOME/config.toml` |
-| Cursor | `~/.cursor/mcp.json` |
+| Grok Build | `~/.cursor/mcp.json` |
 | Gemini CLI | `~/.gemini/settings.json` |
-| Windsurf | `~/.codeium/windsurf/mcp_config.json` |
+| Devin | `~/.config/devin/mcp_config.json`, or `$XDG_CONFIG_HOME/devin/mcp_config.json` |
 
 Before anything changes, Atlas shows the exact entry it will add. It adds or replaces one entry named
 `skills-atlas`, leaves every other setting alone, and saves a copy of the file in
@@ -35,7 +35,7 @@ Claude Code** and offers **Reconnect**.
 
 A Finder-opened app doesn't see variables your shell sets, so the first time the MCP tab opens, Atlas
 runs your login shell once (only one listed in `/etc/shells`, with no input, a minimal environment and
-a three-second limit) and reads `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GEMINI_CLI_HOME`. It keeps only
+a three-second limit) and reads `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_CLI_HOME` and `XDG_CONFIG_HOME`. It keeps only
 absolute paths to folders that exist, and uses them to find each agent's settings file. The row's tooltip
 says when a location came from your shell. Library scanning doesn't use these values yet.
 

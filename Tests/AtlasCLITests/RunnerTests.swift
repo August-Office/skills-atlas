@@ -107,7 +107,7 @@ struct RunnerTests {
         let json = await home.run(["list", "--json"])
         let object = try #require(JSONSerialization.jsonObject(with: Data(json.out.utf8)) as? [String: Any])
         let skills = try #require(object["skills"] as? [[String: Any]])
-        #expect(skills.first { $0["name"] as? String == "loop" }?["installedBy"] as? [String] == ["Cursor"])
+        #expect(skills.first { $0["name"] as? String == "loop" }?["installedBy"] as? [String] == ["Grok Build"])
         #expect(skills.first { $0["name"] as? String == "mine" }?["installedBy"] as? [String] == [])
     }
 

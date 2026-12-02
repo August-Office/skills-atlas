@@ -643,7 +643,7 @@ private struct LocationRow: View {
         .foregroundStyle(AtlasColor.muted)
     }
 
-    /// "Read by Codex, Cursor and 15 more", so it never reads as who installed the copy. Hover lists every agent.
+    /// "Read by Codex, Grok Build and 15 more", so it never reads as who installed the copy. Hover lists every agent.
     private var agentSummary: String {
         let names = location.agents.map(\.name)
         if names.isEmpty { return "No known agent reads this folder" }

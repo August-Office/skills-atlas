@@ -37,7 +37,7 @@ struct RegistryTests {
         let catalog = await fixture.library.scan(project: project)
         #expect(catalog.skills.first { $0.id == "kiro-only" }?.agents == [.kiro])
         let copilot = try #require(catalog.skills.first { $0.id == "copilot-skill" }?.locations.only)
-        #expect(copilot.agents == [.copilot])
+        #expect(copilot.agents == [.copilot, .warp])
         #expect(copilot.scope == .project)
         #expect(await fixture.library.destination(for: "x", agent: .copilot, project: project).path
                 == project.appending(path: ".github/skills/x").path)

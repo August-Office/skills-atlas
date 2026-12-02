@@ -32,7 +32,7 @@ for argument in "$@"; do
 done
 
 # Modes that draw both appearances themselves, and modes that draw one and run twice.
-both=(home quickfind highlight health activity icloud installers welcome use)
+both=(home quickfind highlight health activity icloud installers welcome use whatsnew)
 single=(narrow sidebar settings)
 if [[ ${#requested[@]} -gt 0 ]]; then
     modes=("${requested[@]}")

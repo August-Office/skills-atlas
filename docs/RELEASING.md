@@ -75,7 +75,9 @@ The public repository `August-Office/homebrew-tap` holds the cask in `Casks/`. S
 1. Update `VERSION` (semantic version, e.g. `0.2.0`; a suffix such as `0.2.0-beta.1` makes a pre-release)
    and `AtlasVersion.current` in `Sources/AtlasCore/AtlasVersion.swift` to match. A test fails when they differ.
 2. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [0.2.0] - YYYY-MM-DD` and start a new empty
-   `## [Unreleased]` above it. The section becomes the release notes and the in-app update notes.
+   `## [Unreleased]` above it. The section becomes the release notes, the in-app update notes and the
+   What's New sheet. If `ReleaseHighlights.all` in `Sources/AtlasCore/ReleaseNotes.swift` has an entry for this
+   release, check its key is the version you're releasing.
 3. Merge those changes to `main` through a pull request, wait for CI, then tag the merged commit:
 
    ```sh

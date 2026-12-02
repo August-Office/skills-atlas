@@ -46,7 +46,18 @@ struct AgentRegistryTests {
          [".agents/skills", ".agent/skills"]),
         (.pi, [".pi/agent/skills", ".agents/skills"], [".pi/skills", ".agents/skills"]),
         (.openHands, [".agents/skills", ".openhands/skills"], [".agents/skills", ".openhands/skills"]),
-        (.zed, [".agents/skills"], [".agents/skills"])
+        (.zed, [".agents/skills"], [".agents/skills"]),
+        (.grokCLI, [".grok/skills", ".grok/bundled/skills", ".agents/skills", ".claude/skills", ".cursor/skills"],
+         [".grok/skills", ".agents/skills", ".claude/skills", ".cursor/skills"]),
+        (.openClaw, [".openclaw/skills", ".agents/skills"], [".agents/skills"]),
+        (.warp, [".agents/skills", ".warp/skills", ".claude/skills", ".codex/skills", ".cursor/skills", ".gemini/skills", ".copilot/skills",
+                 ".factory/skills", ".github/skills", ".opencode/skills"],
+         [".agents/skills", ".warp/skills", ".claude/skills", ".codex/skills", ".cursor/skills", ".gemini/skills", ".copilot/skills",
+          ".factory/skills", ".github/skills", ".opencode/skills"]),
+        (.crush, [".config/crush/skills", ".config/agents/skills", ".agents/skills", ".claude/skills"],
+         [".agents/skills", ".crush/skills", ".claude/skills", ".cursor/skills"]),
+        (.kilo, [".kilo/skills", ".agents/skills"], [".kilo/skills", ".agents/skills"]),
+        (.junie, [".junie/skills", ".agents/skills"], [".junie/skills", ".agents/skills"])
     ]
 
     @Test(arguments: verifiedFolders)
@@ -56,12 +67,12 @@ struct AgentRegistryTests {
         #expect(Self.paths(definition.projectRoots) == entry.project)
     }
 
-    @Test func registryHoldsAllTwentyOneAgentsOnce() {
+    @Test func registryHoldsEveryAgentOnce() {
         let all = AgentRegistry().all
-        #expect(all.count == 21)
-        #expect(Set(all.map(\.id)).count == 21)
+        #expect(all.count == 27)
+        #expect(Set(all.map(\.id)).count == 27)
         #expect(all.allSatisfy { !$0.name.isEmpty && !$0.symbol.isEmpty && !$0.globalRoots.isEmpty })
-        #expect(Agent.allCases.count == 21)
+        #expect(Agent.allCases.count == 27)
     }
 
     @Test func everyDefinitionNamesItsMakerLogoAndInstallFolders() throws {
@@ -111,6 +122,37 @@ struct AgentRegistryTests {
         // Gemini reads the workspace root only, and Cline and Goose read the working folder only.
         for agent in [Agent.gemini, .cline, .goose, .zed] { #expect(try walks(agent).isEmpty) }
         #expect(try definition(.claude).globalRoots.allSatisfy { !$0.walksParents })
+    }
+
+    @Test func grokCLIKeepsItsOwnAndBundledSkillsApart() async throws {
+        let fixture = try TestHome()
+        defer { fixture.cleanUp() }
+        try fixture.makeSkill(at: ".grok/skills/team/mine", name: "mine")
+        try fixture.makeSkill(at: ".grok/bundled/skills/help", name: "help")
+        let catalog = await fixture.library.scan()
+        // The desktop app doesn't read ~/.grok, and the terminal app's bundled skills aren't personal ones.
+        let mine = try #require(catalog.skills.first { $0.id == "mine" }?.locations.only)
+        #expect(mine.agents == [.grokCLI] && mine.scope == .personal)
+        let help = try #require(catalog.skills.first { $0.id == "help" }?.locations.only)
+        #expect(help.agents == [.grokCLI] && help.scope == .builtIn && !help.canRemove)
+        #expect(help.attribution?.installer == .agent(.grokCLI))
+    }
+
+    @Test func onlyAgentsOnThisMacLoseACopyFromAnotherAgentsFolder() async throws {
+        let fixture = try TestHome()
+        defer { fixture.cleanUp() }
+        try fixture.makeSkill(at: ".cursor/skills/own", name: "own")
+        try fixture.makeSkill(at: ".agents/skills/shared", name: "shared")
+        try fixture.makeSkill(at: ".config/agents/skills/config", name: "config")
+        let skills = await fixture.library.scan().skills
+        let own = try #require(skills.first { $0.id == "own" }?.locations.only)
+        let shared = try #require(skills.first { $0.id == "shared" }?.locations.only)
+        #expect(own.otherReaders(than: .cursor, installed: [.cursor]).isEmpty)
+        #expect(own.otherReaders(than: .cursor, installed: [.cursor, .warp]) == [.warp])
+        #expect(own.otherReaders(than: .cursor, installed: []) == [.grokCLI, .warp])
+        #expect(shared.otherReaders(than: .cursor, installed: [.cursor]).contains(.codex))
+        let config = try #require(skills.first { $0.id == "config" }?.locations.only)
+        #expect(config.otherReaders(than: .crush, installed: [.crush]).contains(.goose))
     }
 
     // MARK: Depth rules
@@ -186,9 +228,9 @@ struct AgentRegistryTests {
         try fixture.makeSkill(at: ".copilot/skills/personal", name: "personal")
         try fixture.makeSkill(at: "repo/.github/skills/shared-with-team", name: "shared-with-team")
         let catalog = await fixture.library.scan(project: fixture.home.appending(path: "repo"))
-        #expect(catalog.skills.first { $0.id == "personal" }?.agents == [.copilot])
+        #expect(catalog.skills.first { $0.id == "personal" }?.agents == [.copilot, .warp])
         let project = try #require(catalog.skills.first { $0.id == "shared-with-team" }?.locations.only)
-        #expect(project.agents == [.copilot] && project.scope == .project)
+        #expect(project.agents == [.copilot, .warp] && project.scope == .project)
     }
 
     @Test func geminiAndAntigravityShareTheGeminiSkillsFolder() async throws {
@@ -196,7 +238,7 @@ struct AgentRegistryTests {
         defer { fixture.cleanUp() }
         try fixture.makeSkill(at: ".gemini/skills/shared", name: "shared")
         let agents = try #require(await fixture.library.scan().skills.only?.agents)
-        #expect(agents == [.gemini, .antigravity])
+        #expect(agents == [.gemini, .antigravity, .warp])
     }
 
     @Test func antigravityReadsProjectAgentsFolderButNotTheGlobalOne() async throws {

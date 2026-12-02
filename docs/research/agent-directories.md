@@ -20,7 +20,7 @@ Paths use `~` for `$HOME`. "Project" paths are relative to the repo root or work
 |---|---|---|---|---|---|---|---|
 | **Codex (OpenAI)** | Supported | `~/.agents/skills`; `$CODEX_HOME/skills` (deprecated, still read); `$CODEX_HOME/skills/.system` (bundled); `/etc/codex/skills` (admin) | `.agents/skills` in every dir from cwd up to the project root; `.codex/skills` (project config layer) | Yes, project and global (primary location) | `$CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>/`; enable state in `config.toml` `[plugins."<plugin>@<marketplace>"] enabled` | `~/.codex` or `$CODEX_HOME`, `/etc/codex`, CLI `codex` | learn.chatgpt.com/docs/build-skills; openai/codex source |
 | **Claude Code** | Supported | `$CLAUDE_CONFIG_DIR/skills` (default `~/.claude/skills`); `~/.claude/skills/synced` (claude.ai sync); managed `/Library/Application Support/ClaudeCode/.claude/skills` | `.claude/skills` in cwd and every parent up to the repo root (or worktree root); nested `<subdir>/.claude/skills` loaded lazily; `--add-dir` dirs | Not documented (no) | `~/.claude/plugins/cache/<mkt>/<plugin>/<ver>/skills/`; `~/.claude/plugins/synced/`; skills-dir plugins (`.claude-plugin/plugin.json` inside a skills dir); `enabledPlugins` in settings | `~/.claude` / `$CLAUDE_CONFIG_DIR`, `~/.claude.json`, CLI `claude` | code.claude.com/docs/en/skills, /plugins/loading, /claude-directory |
-| **Cursor** | Supported | `~/.cursor/skills`, `~/.agents/skills`, `~/.claude/skills`, `~/.codex/skills`; `~/.cursor/skills-cursor` (built-in, observed locally and in T3 Code source) | `.cursor/skills`, `.agents/skills` (anywhere in the repo), `.claude/skills`, `.codex/skills` | Yes | Plugins (`.cursor-plugin/plugin.json` + `skills/`); local dev at `~/.cursor/plugins/local/<name>`; install dir and enable state not documented | `~/.cursor`, `/Applications/Cursor.app` (bundle `com.todesktop.230313mzl4w4u92`) | cursor.com/docs/context/skills, /docs/plugins |
+| **Cursor, now Grok Build** | Supported | `~/.cursor/skills`, `~/.agents/skills`, `~/.claude/skills`, `~/.codex/skills`; `~/.cursor/skills-cursor` (built-in, observed locally and in T3 Code source) | `.cursor/skills`, `.agents/skills` (anywhere in the repo), `.claude/skills`, `.codex/skills` | Yes | Plugins (`.cursor-plugin/plugin.json` + `skills/`); local dev at `~/.cursor/plugins/local/<name>`; install dir and enable state not documented | `~/.cursor`, `/Applications/Cursor.app` (bundle `com.todesktop.230313mzl4w4u92`) | cursor.com/docs/context/skills, /docs/plugins |
 | **Gemini CLI** | Supported (`skills.enabled` defaults to true) | `~/.gemini/skills`, `~/.agents/skills` (home can be overridden with `GEMINI_CLI_HOME`) | `.gemini/skills`, `.agents/skills` (workspace root only; only in trusted folders) | Yes | `~/.gemini/extensions/<ext>/skills/`; enable state in `~/.gemini/extensions/extension-enablement.json` | `~/.gemini`, CLI `gemini` | geminicli.com/docs/cli/skills; google-gemini/gemini-cli source |
 | **OpenCode** | Supported | `~/.config/opencode/skills`, `~/.claude/skills`, `~/.agents/skills` | `.opencode/skills`, `.claude/skills`, `.agents/skills`, from cwd up to the project root | Yes | Extra dirs or HTTP catalogs via the `skills` array in `opencode.json` | `~/.config/opencode`, CLI `opencode` | opencode.ai/docs/skills |
 | **GitHub Copilot (CLI)** | Supported | `$COPILOT_HOME/skills` (default `~/.copilot/skills`), `~/.agents/skills` | `.github/skills`, `.agents/skills`, `.claude/skills`, plus parent dirs ("inherited") | Yes | `~/.copilot/installed-plugins/<mkt>/<plugin>/skills/`, `.../_direct/<id>/`; `COPILOT_SKILLS_DIRS` | `~/.copilot`, CLI `copilot` | docs.github.com Copilot CLI plugin reference, add-skills |
@@ -118,7 +118,14 @@ Paths use `~` for `$HOME`. "Project" paths are relative to the repo root or work
 
 **vercel-labs comparison.** Matches: `.claude/skills`, `$CLAUDE_CONFIG_DIR/skills`.
 
-## 3. Cursor
+## 3. Cursor, now Grok Build (SpaceX)
+
+**Renamed 2026-11-30.** Checked 2026-12-02: https://docs.grok.com/build/agents-window/skills lists two surfaces.
+
+- The desktop app (the former Cursor) keeps `~/.cursor`, `~/.cursor/mcp.json` and Cursor's cube mark. Version 3.32.25, installed on 2026-12-02, is still `Cursor.app` with bundle `com.todesktop.230313mzl4w4u92`. Atlas also looks for `Grok Build.app`.
+- The terminal app (`grok`) reads `~/.grok/skills` and `~/.agents/skills`. The docs say `~/.agents/skills` "is the only directory both surfaces read", so Atlas lists it as a separate agent. See section 21.
+- Built-in skills: the docs name 17 for the desktop app. The local `~/.cursor/skills-cursor` folder has more.
+- **Grok Bot** is a different product: cloud teammates whose skills live in an online library. Its docs (https://docs.grok.com/grok-bot/skills-routines-and-automations) name no folder on the Mac, so there is nothing for Atlas to read.
 
 **Status: supported.** Verified (docs): https://cursor.com/docs/context/skills
 
@@ -362,23 +369,29 @@ Paths use `~` for `$HOME`. "Project" paths are relative to the repo root or work
 ## 21. Other agents with documented skills support
 
 - **Zed:** `~/.agents/skills` and `<worktree>/.agents/skills` (trusted worktrees only); project overrides global. Verified (docs): https://zed.dev/docs/ai/skills
+- **Grok Build CLI:** verified (source: `xai-org/grok-build`, pushed 2026-09-29; docs: `user-guide/08-skills.md`).
+  - Global: `$GROK_HOME/skills` or `~/.grok/skills`, `~/.agents/skills`, `~/.claude/skills`, `~/.cursor/skills`. The last two can be turned off in `config.toml`; Atlas assumes the default, on.
+  - Project: `.grok`, `.agents`, `.claude` and `.cursor` skills in every folder from the working folder to the repository root.
+  - Depth: 6 (`MAX_SKILL_WALK_DEPTH` is 5, counted from 0). Bundled skills: `$GROK_HOME/bundled/skills`. It doesn't read `~/.cursor/skills-cursor`.
+  - It also drops skills by name: 14 of Cursor's built-in names under any `.cursor` folder, and `pdf`, `docx`, `xlsx`, `pptx` and `skill-creator` under `.claude`. Atlas doesn't model this.
+- **OpenClaw:** `$OPENCLAW_STATE_DIR/skills` or `~/.openclaw/skills`, and `~/.agents/skills`, 6 levels. Project: `.agents/skills`. Its workspace `skills` folder is left out, because any project can have a folder by that name. Verified (docs): https://docs.openclaw.ai/tools/skills. App bundle `ai.openclaw.mac` (Homebrew cask).
+- **Warp:** `~/.agents/skills`, `~/.warp/skills` and the same nine vendor folders in the home folder and in projects up to the Git root. Verified (docs): https://docs.warp.dev/agents/capabilities/skills/. Bundle `dev.warp.Warp-Stable` (Homebrew cask).
+- **Crush:** `$XDG_CONFIG_HOME/crush/skills`, `$XDG_CONFIG_HOME/agents/skills`, `~/.agents/skills`, `~/.claude/skills`; project `.agents`, `.crush`, `.claude` and `.cursor` skills. `CRUSH_SKILLS_DIR` isn't followed. Verified (README).
+- **Kilo Code:** `~/.kilo/skills`, `~/.agents/skills`; project `.kilo/skills`, `.agents/skills`. `.claude/skills` only with a setting on, so it's left out. Verified (docs): https://kilo.ai/docs/customize/skills
+- **Junie:** `~/.junie/skills`, `~/.agents/skills`; project `.junie/skills`, `.agents/skills`. Verified (docs): https://junie.jetbrains.com/docs/agent-skills.html
+- **Not added:** Hermes Agent copies its bundled skills into `~/.hermes/skills`, so they would all look like the person's own. Kimi CLI's repository is archived. Mistral Vibe and Qoder are smaller; a custom agent in Settings covers them.
+- Roo Code's repository has been archived since May 2026. Atlas keeps it for the folders people still have.
 - **From vercel-labs/skills only (unchecked):**
 
 | Agent | Project dir | Global dir |
 |---|---|---|
-| Kilo Code | `.agents/skills` | `~/.kilo/skills` |
-| Junie | `.junie/skills` | `~/.junie/skills` |
 | Mistral Vibe | `.vibe/skills` | `$VIBE_HOME/skills` |
-| Warp | `.agents/skills` | `~/.agents/skills` |
 | Kimi Code CLI | `.agents/skills` | `~/.agents/skills` |
 | Qoder | `.qoder/skills` | `~/.qoder/skills` |
 | CodeBuddy | `.codebuddy/skills` | `~/.codebuddy/skills` |
-| Crush | `.crush/skills` | `~/.config/crush/skills` |
 | Rovo Dev | `.rovodev/skills` | `~/.rovodev/skills` |
 | Tabnine CLI | `.tabnine/agent/skills` | `~/.tabnine/agent/skills` |
 | Hermes Agent | `.hermes/skills` | `$HERMES_HOME/skills` |
-| Grok Build | `.grok/skills` | `$GROK_HOME/skills` |
-| OpenClaw | `skills` | `~/.openclaw/skills` |
 | Replit | `.agents/skills` | n/a |
 
   vercel-labs lists about 75 agents in total.

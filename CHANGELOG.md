@@ -6,6 +6,28 @@ All notable changes to Skills Atlas are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Grok Build CLI** gets its own place in the list. Grok's terminal app keeps skills in `~/.grok/skills`, where the
+  desktop app never looks. The ones it comes with are marked built in.
+- **Five more agents:** OpenClaw, Warp, Crush, Kilo Code and Junie. The ones on your Mac appear in the sidebar.
+- **What's New** opens once after an update. Find it later under **Help → What's New**.
+
+### Changed
+
+- **Cursor is now Grok Build, and Windsurf is Devin.** Their makers renamed them, so Atlas did too, and Devin has its
+  own logo. Your skills and settings stay where they are. `npx skills add --agent cursor` still works.
+- If you use Atlas's JSON, MCP or inventory output, `installedBy` now says Grok Build instead of Cursor.
+
+### Fixed
+
+- **Connecting Devin** in **Settings → MCP** writes to `~/.config/devin/mcp_config.json`, the file Devin reads. If you
+  connected Windsurf before, connect Devin again. You can delete the old entry in `~/.codeium/windsurf/mcp_config.json`.
+- **Restart reminders** work for Devin. Atlas was still looking for Windsurf. It also knows Grok Build by its new app name.
+- **Health** warns about different versions of a skill only when an agent on your Mac reads more than one of them.
+- **Removing all of an agent's skills** used to hold back a copy if any other agent could read it, even one you don't
+  have. Now only agents on your Mac count, except in shared `.agents/skills` folders.
+
 ## [0.2.0] - 2026-12-02
 
 ### Added

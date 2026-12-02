@@ -138,6 +138,7 @@ struct LibraryView: View {
         .sheet(isPresented: $model.tidyingUp) { TidyUpSheet(model: model) }
         .sheet(isPresented: $model.resolvingICloudConflicts) { ICloudConflictSheet(model: model) }
         .sheet(isPresented: $model.choosingICloudSkills) { ICloudSkillsSheet(model: model) }
+        .sheet(item: $model.whatsNew) { WhatsNewSheet(content: $0) }
         .sheet(item: $model.portabilitySheet, onDismiss: model.runAfterSheet) { PortabilitySheetView(sheet: $0, model: model) }
         .alert("Rename Project", isPresented: Binding(get: { renamingProject != nil }, set: { if !$0 { renamingProject = nil } })) {
             TextField("Name", text: $projectName)
@@ -371,7 +372,8 @@ struct LibraryView: View {
             skill.locations.contains { currentFilter.includesLocation($0) && $0.canRemove }
         }) else { NSSound.beep(); return }
         if chosen.count > 1 || currentFilter.isScoped {
-            model.bulkRemoval = BulkRemovalRequest(skills: chosen, agent: currentAgent, projectOnly: currentFilter.isProject)
+            model.bulkRemoval = BulkRemovalRequest(skills: chosen, agent: currentAgent, projectOnly: currentFilter.isProject,
+                                                    installed: Set(model.relevantAgents))
         } else {
             model.reviewRemoval(of: first)
         }
