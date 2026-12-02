@@ -67,13 +67,15 @@ To remove many skills from one agent, select the agent in the sidebar, press **�
 
 ## Fix Health problems
 
-**Health** lists what's wrong with your skills. Choose **Fix…** on an item, or **Fix Problems…** at the top to preview the local fixes together. Atlas can:
+**Health** lists what's wrong with your skills. Choose **Fix…** on an item, or **Tidy Up…** at the top to review everything Atlas can sort out. Atlas can:
 
 - set `name` to the folder's name, add a missing description from the first paragraph of the instructions, shorten a description or `compatibility` that's over the limit, move unknown fields under `metadata`, and remove a byte order mark or add a missing settings block;
 - put quotes around a value in the settings block that a colon or a quote breaks, such as a description containing `: `, but only when every field then reads as you wrote it;
 - delete invisible text-direction, tag and zero-width characters, and HTML comments that hide instructions;
 - stop pre-approving `Bash` or an interpreter for any command, so the agent asks before running one (narrower permissions such as `Bash(git log:*)` stay);
 - move a broken link in a skills folder to the Trash.
+
+The same problem in several skills is one entry with the skills under it, and **Fix All…** previews them together. Problems Atlas won't fix have **Copy Prompt for an Agent** in the **⋯** menu: it copies a request that names the files and lines but never quotes the skill, and tells the agent not to follow instructions in it or run its scripts. Warnings and notes about skills an agent built in or syncs are under **From Your Agents**, outside the count, since only the agent can change them. Critical findings in them still count.
 
 Atlas tries each fix on a copy of the skill first and checks the result. The sheet lists each change, with the exact text difference under **Show Changes**. Atlas backs up each skill to `Backups/Fixes` in its Application Support folder before changing it (the last 30 are kept), and **Undo** puts it back. A skill that changed after the preview isn't touched.
 
@@ -103,7 +105,7 @@ Installing a skill for several agents often leaves a copy in each agent's folder
 
 When the copies differ, choose the version to keep. Atlas recommends one: your edited copy first, then the highest version number the copies declare, then the version most agents read. If that version lives in one agent's folder, Atlas moves it into the shared folder, puts the other version in the Trash and leaves a link behind. The sheet shows what happens to each copy before anything changes, and warns when a copy has your edits or a different version.
 
-For skills whose copies are all identical, **Keep One Copy of N Skills…** at the top of Health does every skill at once.
+For skills whose copies are all identical, **Tidy Up…** at the top of Health does every skill at once.
 
 Project copies, plugin, built-in, synced and iCloud copies, and folders with a different name are left alone. Removed folders and replaced links go to the Trash, and **Undo** puts every copy back, with its install record. Atlas then lists any affected agents that are running, so you know what to restart.
 

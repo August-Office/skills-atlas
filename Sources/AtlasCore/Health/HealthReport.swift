@@ -98,6 +98,8 @@ public struct HealthReport: Sendable {
     public let cachedPackageCount: Int
     /// Manually reviewed items and findings from trusted sources, excluded from the counts.
     public var dismissed: [HealthItem] = []
+    /// Warnings and notes about skills an agent built in or syncs, excluded from the counts.
+    public var agentOwned: [HealthItem] = []
 
     public func items(of kind: HealthItemKind) -> [HealthItem] { items.filter { $0.kind == kind } }
     public var countsBySeverity: [FindingSeverity: Int] { items.reduce(into: [:]) { $0[$1.severity, default: 0] += 1 } }
@@ -190,8 +192,16 @@ struct HealthAnalyzer: Sendable {
         func isReviewed(_ item: HealthItem) -> Bool {
             item.trustedSource != nil || context.reviewedKeys.contains(item.reviewKey)
         }
-        var report = HealthReport(items: items.filter { !isReviewed($0) }, locationFindings: locationFindings,
+        // Built-in and account-synced copies belong to their agent: nobody here can fix them, so
+        // what isn't critical stays out of the list and the badge.
+        let agentFolders = Set(catalog.skills.flatMap(\.locations).filter { [.builtIn, .account].contains($0.scope) }.map(\.folder.path))
+        func isAgentOwned(_ item: HealthItem) -> Bool {
+            item.severity < .critical && !item.paths.isEmpty && item.paths.allSatisfy(agentFolders.contains)
+        }
+        let open = items.filter { !isReviewed($0) }
+        var report = HealthReport(items: open.filter { !isAgentOwned($0) }, locationFindings: locationFindings,
                                   packageCount: jobs.count, cachedPackageCount: cached)
+        report.agentOwned = open.filter(isAgentOwned)
         report.dismissed = items.filter(isReviewed)
         return report
     }

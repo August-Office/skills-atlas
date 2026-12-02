@@ -160,6 +160,10 @@ Analysis is static and read-only: it never runs scripts or acts on instructions 
 - `Library.health(for:context:)` is `nonisolated`, so it runs on the global executor rather than the main actor or the `Library` actor. It analyses distinct packages in a bounded task group, up to 8 at a time, and throws `CancellationError` when cancelled. Results are cached in `HealthCache`, keyed by package fingerprint plus folder name. The folder name is part of the key because the name-matches-folder rule depends on it. After each run, the cache drops entries for packages no longer in the library.
 - `HealthReport.locationFindings` keeps per-copy findings, so the inspector's Security tab doesn't need a second review.
 
+A `curl … | sh` that a script only prints to standard error, such as an install hint, is a note titled "Suggests an install command" instead of a critical finding (`SecurityScanner.isPrintedHint`). The rule is narrow: one literal string the shell can't expand, nothing else on the line, and nothing in the package that could run printed text or change what `echo` does. Anything else stays critical, and printed lines don't use up the per-file limit. `PrintedHintTests` holds the attempts to hide behind it.
+
+`HealthReport.agentOwned` holds warnings and notes whose every copy is built-in or account-synced. They're left out of `items`, so out of the counts, `atlas health` and `--fail-on`; critical ones stay.
+
 ## Performance baseline
 
 Measured on 2026-11-24 with `ATLAS_BENCHMARK=1 ./scripts/test.sh -c release --filter Benchmarks`, on a real library of 295 skills and 597 copies, including the Codex plugin cache:

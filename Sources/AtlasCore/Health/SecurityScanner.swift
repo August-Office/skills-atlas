@@ -298,10 +298,11 @@ enum SecurityScanner {
     // MARK: Text checks
 
     static func textFindings(_ contents: PackageContents) -> [Finding] {
-        contents.files.flatMap { file -> [Finding] in
+        let shellFeeders = Set(contents.files.filter(feedsShell).map(\.path))
+        return contents.files.flatMap { file -> [Finding] in
             var findings = invisibleCharacterFindings(file)
             if file.isScript {
-                findings += scriptFindings(file)
+                findings += scriptFindings(file, trustsPrinting: shellFeeders.subtracting([file.path]).isEmpty)
             } else if file.isMarkdown {
                 findings += markdownFindings(file)
             }
@@ -314,10 +315,67 @@ enum SecurityScanner {
         return (trimmed.hasPrefix("#") && !trimmed.hasPrefix("#!")) || trimmed.hasPrefix("//") || trimmed.hasPrefix("REM ") || trimmed.hasPrefix("::")
     }
 
-    private static func scriptFindings(_ file: TextFileView) -> [Finding] {
+    /// `echo "… install with: curl … | sh" >&2`, and nothing else on the line: an error message, not a
+    /// command. Deliberately narrow. The text has to be one literal with nothing the shell expands, it
+    /// has to go to standard error, and nothing in the package may run printed text.
+    private static let printedLine = NSRegularExpression(
+        pattern: #"^[ \t]*(?:echo|printf)[ \t]+(?:"[^"`$\\]*"|'[^']*')[ \t]*1?>&2[ \t]*;?[ \t]*$"#, caseInsensitive: false)
+    private static let shellName = #"(?:(?:sudo|env|exec|command|nohup|time)[ \t]+)*(?:/\S*/)?(?:ba|z|da|k|fi)?sh\b"#
+    /// Ways text could reach a shell: a pipe, a here-string, process substitution, `-c`, `eval`, `.`.
+    private static let runsText = NSRegularExpression(
+        pattern: #"\|&?[ \t]*"# + shellName + #"|"# + shellName + #"[^\n;|&]*<[(<]|\b(?:ba|z|da|k|fi)?sh[ \t]+(?:-\S+[ \t]+)*-\w*c\b|\b(?:eval|source|xargs|parallel)\b|(?:^|[;&|({])[ \t]*\.[ \t]+\S|<\("#,
+        caseInsensitive: false)
+    /// Ways a script could change what `echo` does, or send everything it prints somewhere else.
+    private static let changesPrinting = NSRegularExpression(
+        pattern: #"\b(?:echo|printf)[ \t]*\(|\bfunction[ \t]+(?:echo|printf)\b|\b(?:alias|enable|hash)\b|\bexec\b[^\n]*[<>]|>\("#,
+        caseInsensitive: false)
+    /// Standard error kept in a file. `2>/dev/null` and `>/dev/null 2>&1` keep nothing.
+    private static let keepsErrors = NSRegularExpression(
+        pattern: #"2>>?(?![ \t]*(?:/dev/null\b|&))|&>>?(?![ \t]*/dev/null\b)|>>?[ \t]*(?!/dev/null\b|&)[^ \t&>]+[ \t]+2>&1"#, caseInsensitive: false)
+    private static let functionName = NSRegularExpression(
+        pattern: #"^[ \t]*(?:function[ \t]+([A-Za-z_][\w-]*)|([A-Za-z_][\w-]*)[ \t]*\([ \t]*\))"#, caseInsensitive: false)
+    /// A redirect on a whole block, or one that starts a line and so belongs to what came before.
+    private static let blockRedirect = NSRegularExpression(
+        pattern: #"^[ \t]*(?:[})]|fi\b|done\b|esac\b|[0-9&]*>)|[})][ \t]*[0-9&]*>|\$\{?(?:0\b|BASH_SOURCE)"#, caseInsensitive: false)
+
+    private static func isPrintedHint(_ offset: Int, in file: TextFileView) -> Bool {
+        guard file.lines.indices.contains(offset), printedLine.matches(file.lines[offset]) else { return false }
+        // A line continued onto this one would make it an argument of something else.
+        if offset > 0, file.lines[offset - 1].hasSuffix("\\") { return false }
+        let functions = Set(file.lines.flatMap { line -> [String] in
+            let text = String(line.prefix(maxLineLength))
+            return functionName.allMatches(in: text, group: 1).map(\.0) + functionName.allMatches(in: text, group: 2).map(\.0)
+        })
+        return file.lines.enumerated().allSatisfy { index, line in
+            if index == offset || isComment(line) || printedLine.matches(line) { return true }
+            guard line.utf8.count <= maxLineLength, !runsText.matches(line), !changesPrinting.matches(line) else { return false }
+            guard keepsErrors.matches(line) else { return true }
+            // Keeping another program's errors is ordinary. Keeping a block's, a function's or this script's isn't.
+            let words = Set(line.split { !($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }.map(String.init))
+            return !blockRedirect.matches(line) && words.isDisjoint(with: functions) && words.isDisjoint(with: ["sh", "bash", "zsh", "dash", "ksh"])
+        }
+    }
+
+    /// The same in prose, where "source" and "parallel" are ordinary words.
+    private static let runsTextInProse = NSRegularExpression(
+        pattern: #"\|&?[ \t]*"# + shellName + #"|"# + shellName + #"[^\n;|&]*<[(<]|\b(?:ba|z|da|k|fi)?sh[ \t]+(?:-\S+[ \t]+)*-\w*c\b|\b(?:eval|source)[ \t]+["'$<]"#,
+        caseInsensitive: false)
+
+    /// Whether another file feeds text to a shell, such as instructions to run `x.sh 2>&1 | sh`. Lines
+    /// that download and run code are findings of their own, so they don't count here.
+    private static func feedsShell(_ file: TextFileView) -> Bool {
+        guard let download = scriptPatterns.first(where: { $0.rule == .remotePipeToShell }) else { return true }
+        return file.lines.contains { line in
+            let text = String(line.prefix(maxLineLength))
+            return (file.isScript ? runsText : runsTextInProse).matches(text) && download.regex.firstMatch(in: text) == nil && !(file.isScript && isComment(line))
+        }
+    }
+
+    private static func scriptFindings(_ file: TextFileView, trustsPrinting: Bool) -> [Finding] {
         var findings: [Finding] = []
         var counts: [FindingRule: Int] = [:]
         var credentialLines: [(Int, String)] = []
+        var printedHint = false
         let usesNetwork = networkUse.matches(file.text)
         for (offset, line) in file.lines.enumerated() where !isComment(line) {
             let text = String(line.prefix(maxLineLength))
@@ -325,6 +383,17 @@ enum SecurityScanner {
                 guard counts[pattern.rule, default: 0] < maxFindingsPerRulePerFile, let match = pattern.regex.firstMatch(in: text) else { continue }
                 let evidence = text.range(of: match).map { excerpt(text, around: $0) } ?? text
                 if pattern.rule == .credentialAccess { credentialLines.append((offset + 1, evidence)); continue }
+                // Reported once and outside the limit, so printed lines can't use it up and hide a real one.
+                if pattern.rule == .remotePipeToShell, trustsPrinting, isPrintedHint(offset, in: file) {
+                    if !printedHint {
+                        printedHint = true
+                        findings.append(Finding(.remotePipeToShell, .info, title: "Suggests an install command",
+                            explanation: "This line prints a command that downloads and runs code, for a person to run. The script doesn’t run it.",
+                            suggestion: "Read the URL’s content before you run the command yourself.",
+                            file: file.path, line: offset + 1, evidence: evidence))
+                    }
+                    continue
+                }
                 counts[pattern.rule, default: 0] += 1
                 findings.append(finding(pattern, severity: pattern.severity, file: file.path, line: offset + 1, evidence: evidence))
             }

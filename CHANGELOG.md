@@ -28,6 +28,8 @@ All notable changes to Skills Atlas are documented here. The format is based on
   and Keep One Copy never picks them.
 - Health says a broken settings block stops some agents, since current Claude Code and Codex still read
   one broken by a colon.
+- Health lists the same problem once, with the skills under it and **Fix All…**, and has one **Tidy Up…**
+  button instead of three. **Copy Prompt for an Agent** hands over problems Atlas won't fix.
 - Less text on screen: background sits behind ⓘ tips, Health rows are shorter, and sidebar tools and
   Undo have tooltips.
 - The inspector no longer suggests reinstalling linked, plugin or synced copies.
@@ -35,6 +37,10 @@ All notable changes to Skills Atlas are documented here. The format is based on
 
 ### Fixed
 
+- Health no longer calls a script critical for printing an install command as an error message. It's a
+  note, unless anything in the skill could run the printed text.
+- Warnings and notes about skills an agent built in or syncs no longer count. They're under **From Your
+  Agents**. Critical findings still count.
 - Health can fix a settings block that a colon or quotes in a value break. **Fix…** puts quotes around
   the value, and only when every field then reads as you wrote it.
 - Health finds the editable original of a linked copy, or offers **Reveal Original**. For plugin,

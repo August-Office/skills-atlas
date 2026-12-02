@@ -96,7 +96,7 @@ struct TidyUpSheet: View {
                         header("Saved More Than Once", count: plan.copies.count)
                         ForEach(plan.copies) { copy in
                             row(isOn: binding(copy.id, in: $copies), title: copy.skillName, path: nil,
-                                detail: KeepOneCopyAllSheet.summary(copy))
+                                detail: copy.shortSummary)
                             if copy.id != plan.copies.last?.id { AtlasDivider().padding(.horizontal, AtlasSpace.m) }
                         }
                     }
@@ -238,5 +238,18 @@ struct TidyUpSheet: View {
         undone = undoProblems.isEmpty
         working = false
         await model.reload()
+    }
+}
+
+extension KeepOneCopyPlan {
+    /// What happens to the copies, in one line.
+    var shortSummary: String {
+        let links = steps.filter { $0.action == .link || $0.action == .relink }.count
+        let removals = steps.filter { $0.action == .remove }.count
+        var parts = ["Keep \((home.path as NSString).abbreviatingWithTildeInPath)"]
+        if links > 0 { parts.append("link \(links)") }
+        if removals > 0 { parts.append("remove \(removals)") }
+        if !untouched.isEmpty { parts.append("leave \(untouched.count)") }
+        return parts.joined(separator: " · ")
     }
 }

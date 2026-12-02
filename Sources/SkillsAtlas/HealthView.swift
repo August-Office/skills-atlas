@@ -17,8 +17,6 @@ struct HealthView: View {
     @State private var resolvingSkill: Skill?
     @State private var fixRequest: HealthFixRequest?
     @State private var keepingOneCopy: Skill?
-    @State private var keepAllPlans: [KeepOneCopyPlan] = []
-    @State private var keepingAll = false
     /// Local fixes can run a trial up front. Script pins are only checked for eligibility here.
     @State private var fixableItemIDs: Set<String> = []
     @State private var scriptPins: [String: [HealthScriptPin]] = [:]
@@ -28,6 +26,7 @@ struct HealthView: View {
     /// Keep One Copy plans, worked out once per scan rather than on every render.
     @State private var copyPlans = CopyPlans()
     @AppStorage("showHealthChecks") private var showChecks = false
+    @AppStorage("showAgentOwnedHealth") private var showAgentOwned = false
     @Environment(\.atlasReduceMotion) private var reduceMotion
 
     private struct ReportKey: Equatable {
@@ -52,8 +51,6 @@ struct HealthView: View {
         var catalogVersion: Int?
         /// Skills whose copies Keep One Copy can sort out.
         var skillIDs: Set<String> = []
-        /// Skills saved in several folders with identical files, for Keep One Copy of Each.
-        var identical: [KeepOneCopyPlan] = []
     }
 
     var body: some View {
@@ -64,11 +61,11 @@ struct HealthView: View {
                     Label(error, systemImage: "exclamationmark.triangle")
                 }
                 if !model.iCloudConflicts.isEmpty { iCloudConflictCallout }
-                if let tidy = model.tidyUpPlan, !tidy.isEmpty { tidyUpCallout(tidy) }
                 if let report {
                     verdict(report)
                     summary(report)
                     findings(report)
+                    if !report.agentOwned.isEmpty { agentOwnedCard(report) }
                     if !report.dismissed.isEmpty { reviewedCard(report) }
                     checksCard
                 } else if error == nil {
@@ -94,9 +91,6 @@ struct HealthView: View {
         .sheet(item: $keepingOneCopy) { skill in
             KeepOneCopySheet(skill: skill, model: model)
         }
-        .sheet(isPresented: $keepingAll) {
-            KeepOneCopyAllSheet(plans: keepAllPlans, model: model)
-        }
     }
 
     /// Skills that changed here and on another Mac. They aren't Health findings (nothing is wrong
@@ -121,33 +115,6 @@ struct HealthView: View {
                 .fixedSize()
                 .disabled(model.presentsSheet)
                 .help(ICloudConflict.resolveHelp)
-        }
-        .padding(AtlasSpace.l)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .atlasCallout()
-        .accessibilityElement(children: .contain)
-    }
-
-    /// The fixes and identical copies Atlas can sort out in one pass, offered where the findings are.
-    private func tidyUpCallout(_ tidy: TidyUpPlan) -> some View {
-        HStack(spacing: AtlasSpace.m) {
-            Image(systemName: "wrench.and.screwdriver")
-                .font(AtlasFont.system(.heading, weight: .medium))
-                .foregroundStyle(AtlasColor.muted)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Quick Fixes Ready")
-                    .font(AtlasFont.section)
-                Text(tidy.summary)
-                    .font(AtlasFont.caption)
-                    .foregroundStyle(AtlasColor.muted)
-            }
-            Spacer(minLength: AtlasSpace.s)
-            Button("Tidy Up…") { model.tidyingUp = true }
-                .buttonStyle(AtlasButtonStyle())
-                .fixedSize()
-                .disabled(model.presentsSheet)
-                .help("Choose which fixes to apply and which identical copies to combine.")
         }
         .padding(AtlasSpace.l)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -202,10 +169,12 @@ struct HealthView: View {
             else if warnings > 0 { ("exclamationmark.triangle.fill", .orange, "\(warnings) \(warnings == 1 ? "warning is" : "warnings are") worth a look") }
             else { ("checkmark.circle.fill", .green, "No problems found") }
         // Keeping one copy means choosing a version, so it stays on its own row's button.
+        let tidy = model.tidyUpPlan.flatMap { $0.isEmpty ? nil : $0 }
+        let tidied = Set(tidy?.fixes.flatMap(\.resolvedItemIDs) ?? [])
+        // Tidy Up covers the warnings and the identical copies; this is what it leaves, such as notes.
         let fixable = report.items.filter {
-            $0.severity >= minimum && fixableItemIDs.contains($0.id) && copySkill(for: $0) == nil
+            $0.severity >= minimum && fixableItemIDs.contains($0.id) && copySkill(for: $0) == nil && !tidied.contains($0.id)
         }
-        let identical = copyPlans.identical
         let heading = HStack(spacing: AtlasSpace.m) {
             Image(systemName: icon)
                 .font(AtlasFont.system(.heading, weight: .medium))
@@ -213,9 +182,11 @@ struct HealthView: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(AtlasFont.section).accessibilityAddTraits(.isHeader)
-                Text("\(report.packageCount) \(report.packageCount == 1 ? "copy" : "copies") of \(model.skills.count) skills checked")
+                Text(tidy.map { "Atlas can sort out: \($0.summary)" }
+                     ?? "\(report.packageCount) \(report.packageCount == 1 ? "copy" : "copies") of \(model.skills.count) skills checked")
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
+                    .help("\(report.packageCount) \(report.packageCount == 1 ? "copy" : "copies") of \(model.skills.count) skills checked")
             }
         }
         let actions = HStack(spacing: AtlasSpace.s) {
@@ -224,20 +195,18 @@ struct HealthView: View {
                     .buttonStyle(AtlasButtonStyle())
                     .help("Include informational findings.")
             }
-            if !identical.isEmpty {
-                Button(identical.count == 1 ? "Keep One Copy…" : "Keep One Copy of \(identical.count) Skills…") {
-                    keepAllPlans = identical
-                    keepingAll = true
-                }
-                .buttonStyle(AtlasButtonStyle())
-                .help("These skills are saved in several folders with identical files. Keep one folder and point every agent to it.")
-            }
             if !fixable.isEmpty {
-                Button(fixable.count == 1 ? "Fix 1 Problem…" : "Fix \(fixable.count) Problems…") {
+                Button(fixable.count == 1 ? "Fix 1 More…" : "Fix \(fixable.count) More…") {
                     fixRequest = HealthFixRequest(items: fixable)
                 }
-                .buttonStyle(AtlasButtonStyle(prominent: true))
-                .help("Preview fixes for the problems in this list.")
+                .buttonStyle(AtlasButtonStyle(prominent: tidy == nil))
+                .help("Preview fixes for the rest of this list")
+            }
+            if tidy != nil {
+                Button("Tidy Up…") { model.tidyingUp = true }
+                    .buttonStyle(AtlasButtonStyle(prominent: true))
+                    .disabled(model.presentsSheet)
+                    .help("Choose what to fix and which identical copies to combine. You can undo it.")
             }
         }
         .fixedSize()
@@ -355,7 +324,8 @@ struct HealthView: View {
                                                       let pins = scriptPins[item.id]?.filter { $0.url == url } ?? []
                                                       fixRequest = HealthFixRequest(items: [item], pins: pins)
                                                   }
-                                              })
+                                              },
+                                              fixAll: { fixRequest = HealthFixRequest(items: $0) })
                         }
                     }
                 }
@@ -385,8 +355,7 @@ struct HealthView: View {
             .filter { [.duplicatePackage, .conflictingVersions].contains($0.kind) && $0.skillIDs.count == 1 }
             .map { $0.skillIDs[0] })
         let ids = model.skills.filter { listed.contains($0.id) && $0.keepOneCopyPlan() != nil }.map(\.id)
-        copyPlans = CopyPlans(catalogVersion: catalogVersion, skillIDs: Set(ids),
-                              identical: KeepOneCopyAllSheet.plans(for: model.skills))
+        copyPlans = CopyPlans(catalogVersion: catalogVersion, skillIDs: Set(ids))
     }
 
     /// Checks local fix availability off the main thread. Pins defer their download and trial.
@@ -396,6 +365,34 @@ struct HealthView: View {
             let local = Set(library.healthFixes(for: items, catalog: catalog).flatMap(\.improvedItemIDs))
             return (local, Dictionary(grouping: library.healthScriptPins(for: items, catalog: catalog), by: \.itemID))
         }.value
+    }
+
+    /// Skills an agent built in or syncs: worth knowing, but only their agent can change them.
+    private func agentOwnedCard(_ report: HealthReport) -> some View {
+        let skills = Dictionary(model.skills.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let count = report.agentOwned.count
+        return AtlasCard {
+            DisclosureGroup(isExpanded: $showAgentOwned) {
+                VStack(alignment: .leading, spacing: AtlasSpace.s) {
+                    ForEach(report.agentOwned) { item in
+                        let names = item.skillIDs.compactMap { skills[$0]?.displayName }.joined(separator: ", ")
+                        HStack(alignment: .firstTextBaseline, spacing: AtlasSpace.s) {
+                            SeverityBadge(severity: item.severity)
+                            Text(names.isEmpty ? item.title : names).font(AtlasFont.label)
+                            Text(names.isEmpty ? "" : item.title).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                            Spacer(minLength: 0)
+                        }
+                        .help(item.explanation)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                .padding(.top, AtlasSpace.s)
+            } label: {
+                Text("From Your Agents (\(count))").font(AtlasFont.section)
+                    .infoTip("These skills are built into an agent or synced by it, so only an update from the agent can change them. Critical findings are listed above instead.")
+            }
+            .padding(AtlasSpace.l)
+        }
     }
 
     private func reviewedCard(_ report: HealthReport) -> some View {
@@ -500,6 +497,7 @@ private struct HealthKindSection: View {
     let fixable: Set<String>
     let scriptPins: [String: [HealthScriptPin]]
     let fix: (HealthItem, URL?) -> Void
+    let fixAll: ([HealthItem]) -> Void
     @State private var showingAll = false
     private static let limit = 12
 
@@ -513,19 +511,72 @@ private struct HealthKindSection: View {
             .font(AtlasFont.label)
             .foregroundStyle(AtlasColor.muted)
             .padding(.top, AtlasSpace.xs)
-            ForEach(showingAll ? items : Array(items.prefix(Self.limit))) { item in
-                HealthItemRow(item: item, skills: item.skillIDs.compactMap { skills[$0] }, model: model,
-                              openSkill: openSkill, openUpdates: openUpdates, resolveVersions: resolveVersions,
-                              canFix: fixable.contains(item.id), pinURLs: Set(scriptPins[item.id]?.map(\.url) ?? []),
-                              // Scan problems belong to no skill, so they have no siblings.
-                              siblings: item.skillIDs.isEmpty ? [] : items.filter { $0.skillIDs == item.skillIDs }, fix: fix)
-                if item.id != items.last?.id { AtlasDivider() }
+            let shown = showingAll ? items : Array(items.prefix(Self.limit))
+            let groups = Self.groups(shown)
+            ForEach(groups, id: \.first!.id) { group in
+                if group.count > 1 {
+                    groupHeader(group)
+                    ForEach(group) { item in
+                        row(item, inGroup: true, headingHasAdvice: Set(group.map(\.suggestion)).count == 1)
+                            .padding(.leading, AtlasSpace.xl)
+                    }
+                } else {
+                    row(group[0], inGroup: false)
+                }
+                if group.first?.id != groups.last?.first?.id { AtlasDivider() }
             }
             if items.count > Self.limit {
                 Button(showingAll ? "Show Fewer" : "Show All \(items.count)") { showingAll.toggle() }
                     .buttonStyle(AtlasButtonStyle())
             }
         }
+    }
+}
+
+extension HealthKindSection {
+    /// The same problem in several skills reads once, with the skills under it. Order is kept.
+    static func groups(_ items: [HealthItem]) -> [[HealthItem]] {
+        var order: [String] = []
+        var groups: [String: [HealthItem]] = [:]
+        for item in items {
+            if groups[item.title] == nil { order.append(item.title) }
+            groups[item.title, default: []].append(item)
+        }
+        return order.compactMap { groups[$0] }
+    }
+
+    private func row(_ item: HealthItem, inGroup: Bool, headingHasAdvice: Bool = false) -> some View {
+        HealthItemRow(item: item, skills: item.skillIDs.compactMap { skills[$0] }, model: model,
+                      openSkill: openSkill, openUpdates: openUpdates, resolveVersions: resolveVersions,
+                      canFix: fixable.contains(item.id), pinURLs: Set(scriptPins[item.id]?.map(\.url) ?? []),
+                      // Scan problems belong to no skill, so they have no siblings.
+                      siblings: item.skillIDs.isEmpty ? [] : items.filter { $0.skillIDs == item.skillIDs },
+                      inGroup: inGroup, headingHasAdvice: headingHasAdvice, fix: fix)
+    }
+
+    private func groupHeader(_ group: [HealthItem]) -> some View {
+        // Choosing a version or a script to pin is a decision per skill, so those keep their own buttons.
+        let together = group.filter { fixable.contains($0.id) && ![.duplicatePackage, .conflictingVersions].contains($0.kind) }
+        let advice = Set(group.map(\.suggestion))
+        return HStack(alignment: .firstTextBaseline, spacing: AtlasSpace.s) {
+            SeverityBadge(severity: group[0].severity)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(group[0].title).font(AtlasFont.rowTitle).fixedSize(horizontal: false, vertical: true)
+                Text("\(group.count) skills").font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                if advice.count == 1, let text = advice.first, !text.isEmpty {
+                    Text(atlasMessage: text).font(AtlasFont.caption).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if together.count > 1 {
+                Button(together.count == group.count ? "Fix All \(together.count)…" : "Fix \(together.count) of \(group.count)…") { fixAll(together) }
+                    .buttonStyle(AtlasButtonStyle(prominent: true))
+                    .fixedSize()
+                    .help("Preview the changes Atlas can make to these skills")
+            }
+        }
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -540,14 +591,18 @@ private struct HealthItemRow: View {
     let pinURLs: Set<URL>
     /// Items of the same kind for the same skill, such as one finding in each of six copies.
     let siblings: [HealthItem]
+    /// Under a heading that already shows the title and, when it's the same for all, the advice.
+    let inGroup: Bool
+    let headingHasAdvice: Bool
     let fix: (HealthItem, URL?) -> Void
     @State private var expanded: Bool
+    @State private var copiedPrompt = false
     @State private var sourceToTrust: String?
 
     init(item: HealthItem, skills: [Skill], model: LibraryModel,
          openSkill: @escaping (String, InspectorTab?, String?) -> Void, openUpdates: @escaping () -> Void,
          resolveVersions: @escaping (Skill) -> Void, canFix: Bool, pinURLs: Set<URL>,
-         siblings: [HealthItem], fix: @escaping (HealthItem, URL?) -> Void) {
+         siblings: [HealthItem], inGroup: Bool, headingHasAdvice: Bool, fix: @escaping (HealthItem, URL?) -> Void) {
         self.item = item
         self.skills = skills
         self.model = model
@@ -557,8 +612,10 @@ private struct HealthItemRow: View {
         self.canFix = canFix
         self.pinURLs = pinURLs
         self.siblings = siblings
+        self.inGroup = inGroup
+        self.headingHasAdvice = headingHasAdvice
         self.fix = fix
-        _expanded = State(initialValue: item.severity == .critical)
+        _expanded = State(initialValue: item.severity == .critical && !inGroup)
     }
 
     private var folder: URL? { item.paths.first.map { URL(fileURLWithPath: $0) } }
@@ -566,20 +623,25 @@ private struct HealthItemRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                SeverityBadge(severity: item.severity)
+                if !inGroup { SeverityBadge(severity: item.severity) }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(item.title).font(AtlasFont.rowTitle).fixedSize(horizontal: false, vertical: true)
+                    if !inGroup { Text(item.title).font(AtlasFont.rowTitle).fixedSize(horizontal: false, vertical: true) }
                     if !item.skillIDs.isEmpty { skillLinks }
                     // With findings, the explanation is in them, one click away.
                     if item.findings.isEmpty || item.suggestion.isEmpty {
                         Text(atlasMessage: item.explanation).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    if !item.suggestion.isEmpty {
+                    // Under a heading, a skill Atlas can fix needs a button, not instructions.
+                    if !item.suggestion.isEmpty, !headingHasAdvice, !(inGroup && canFix) {
                         Text(atlasMessage: item.suggestion)
                             .font(AtlasFont.caption)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 3)
+                    }
+                    if copiedPrompt {
+                        Label("Copied. Paste it into Claude Code, Codex or another agent.", systemImage: "checkmark")
+                            .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                     }
                     if let managedNote {
                         Text(managedNote).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
@@ -597,7 +659,7 @@ private struct HealthItemRow: View {
                     .help("Choose which script to download and preview")
                 } else if canFix || !pinURLs.isEmpty {
                     Button(fixTitle) { fix(item, pinURLs.first) }
-                        .buttonStyle(AtlasButtonStyle(prominent: true))
+                        .buttonStyle(AtlasButtonStyle(prominent: !inGroup))
                         .fixedSize()
                         .help(!pinURLs.isEmpty ? "Download the script to preview a local copy" : "Preview the changes Atlas can make to fix this")
                 } else if let action = recommendedAction {
@@ -619,7 +681,7 @@ private struct HealthItemRow: View {
                         }
                     }
                 }
-                .padding(.leading, AtlasSpace.xl)
+                .padding(.leading, inGroup ? 0 : AtlasSpace.xl)
             }
         }
         .padding(.vertical, 6)
@@ -663,6 +725,13 @@ private struct HealthItemRow: View {
             Divider()
             ForEach(untrustedSources, id: \.self) { source in
                 Button("Trust \(source)…") { sourceToTrust = source }
+            }
+            if let prompt = item.agentPrompt {
+                Button("Copy Prompt for an Agent") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(prompt, forType: .string)
+                    copiedPrompt = true
+                }
             }
             Button("Mark as Reviewed") { model.setHealthItems([item], reviewed: true) }
             if siblings.count > 1 {
