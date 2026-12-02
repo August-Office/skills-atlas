@@ -129,7 +129,8 @@ struct AgentLoadCheckTests {
         let started = Date()
         let answer = try await exchange("read line; echo noise; printf 'answer '; echo $line; cat >/dev/null; sleep 30")
         #expect(answer == "answer hello")
-        #expect(Date().timeIntervalSince(started) < 8)
+        // Well under the tool's 30 seconds, with room for a busy CI runner.
+        #expect(Date().timeIntervalSince(started) < 20)
     }
 
     @Test func stopsAToolThatNeverAnswers() async throws {

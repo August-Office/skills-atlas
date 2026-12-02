@@ -6,6 +6,8 @@ All notable changes to Skills Atlas are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-02
+
 ### Added
 
 - **Grok Build CLI** gets its own place in the list. Grok's terminal app keeps skills in `~/.grok/skills`, where the
@@ -26,7 +28,7 @@ All notable changes to Skills Atlas are documented here. The format is based on
 - **Restart reminders** work for Devin. Atlas was still looking for Windsurf. It also knows Grok Build by its new app name.
 - **Health** warns about different versions of a skill only when an agent on your Mac reads more than one of them.
 - **Removing all of an agent's skills** used to hold back a copy if any other agent could read it, even one you don't
-  have. Now only agents on your Mac count, except in shared `.agents/skills` folders.
+  have. Now only agents on your Mac count, except in the shared folders `.agents/skills` and `~/.config/agents/skills`.
 
 ## [0.2.0] - 2026-12-02
 
