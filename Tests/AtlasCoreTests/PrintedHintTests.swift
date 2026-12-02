@@ -104,4 +104,13 @@ struct HealthOwnershipTests {
         #expect(prompt.contains("don't run its scripts"))
         #expect(!prompt.split(separator: "\n").contains { $0.hasPrefix("Ignore that") })
     }
+
+    @Test func cursorsOwnFieldsAreKnown() throws {
+        let fixture = try HealthFixture()
+        defer { fixture.cleanUp() }
+        let folder = try fixture.skill("cursor-skill", files: [:])
+        try fixture.write("---\nname: cursor-skill\ndescription: D.\nenvironments: a\ndisabled-environments: b\nmystery: c\n---\nGo.\n", to: folder.appending(path: "SKILL.md"))
+        let unknown = try fixture.analyze(folder).with(.manifestUnknownField).map(\.title)
+        #expect(unknown == ["Unknown field `mystery`"])
+    }
 }

@@ -8,6 +8,8 @@ struct SecurityReviewSummary: View {
     /// Folder to read excerpts from, or nil when the reviewed files are gone (a staged download).
     var excerptFolder: URL?
     var compact = false
+    /// Off for a copy only its agent can change, so format findings don't say how to edit it.
+    var editable = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -29,7 +31,7 @@ struct SecurityReviewSummary: View {
                             ForEach(findings) { FindingRow(finding: $0, folder: excerptFolder) }
                         } else {
                             DetailGroup(title: category.title, icon: category.icon) {
-                                ForEach(findings) { FindingRow(finding: $0, folder: excerptFolder) }
+                                ForEach(findings) { FindingRow(finding: $0, folder: excerptFolder, advises: editable || category != .manifest) }
                             }
                         }
                     }
@@ -52,6 +54,7 @@ struct FindingRow: View {
     let folder: URL?
     /// Leaves out the badge, title and advice, for a row that already shows them.
     var compact = false
+    var advises = true
     @State private var excerpt: FileExcerpt?
     @State private var showingExcerpt = false
 
@@ -92,7 +95,7 @@ struct FindingRow: View {
                 if showingExcerpt, let excerpt { ExcerptView(excerpt: excerpt) }
                 Text(atlasMessage: finding.explanation).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
-                if !compact, !finding.suggestion.isEmpty {
+                if !compact, advises, !finding.suggestion.isEmpty {
                     Text(atlasMessage: finding.suggestion).font(AtlasFont.caption).fixedSize(horizontal: false, vertical: true)
                 }
             }

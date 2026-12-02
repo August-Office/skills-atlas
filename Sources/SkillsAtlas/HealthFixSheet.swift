@@ -56,7 +56,7 @@ struct HealthFixSheet: View {
                 if fixes.isEmpty {
                     AtlasCard(fill: AtlasColor.inset) {
                         Text(request.pins.isEmpty
-                             ? "This one needs a person. Open the skill to edit it, or mark it as reviewed."
+                             ? "This one needs a person. Open the skill to edit it, or choose Looks OK."
                              : "Atlas couldn’t save a copy of this script.")
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(AtlasSpace.l)

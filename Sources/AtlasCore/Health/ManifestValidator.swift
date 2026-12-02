@@ -12,6 +12,8 @@ public enum ManifestValidator {
         "version", "author", "authors", "tags", "when_to_use", "when-to-use", "effort", "paths", "shell", "source", "homepage",
         "repository", "category", "keywords", "title", "icon", "mode", "triggers", "dependencies", "requires",
         "platforms", "globs", "always-apply", "alwaysApply",
+        // Cursor, seen in the skills it ships.
+        "environments", "disabled-environments",
     ] + SkillManifest.publicationDateKeys + SkillManifest.updateDateKeys)
     public static let maxNameLength = 64
     public static let maxDescriptionLength = 1024
@@ -209,7 +211,7 @@ public enum ManifestValidator {
             default:
                 if !agentFields.contains(key) {
                     add(.manifestUnknownField, .info, "Unknown field `\(key)`",
-                        "`\(key)` isn’t defined by the Agent Skills specification or a supported agent. Agents ignore it, so it has no effect.",
+                        "`\(key)` isn’t in the Agent Skills specification or used by an agent Atlas knows, so it probably has no effect.",
                         "Move custom values under `metadata:`, or remove the field.", line: keyLine)
                 }
             }

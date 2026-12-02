@@ -30,6 +30,8 @@ All notable changes to Skills Atlas are documented here. The format is based on
   one broken by a colon.
 - Health lists the same problem once, with the skills under it and **Fix All…**, and has one **Tidy Up…**
   button instead of three. **Copy Prompt for an Agent** hands over problems Atlas won't fix.
+- Every finding has something to do about it: **Looks OK**, **Ask an Agent**, **Remove…**, or a command that
+  turns its Claude Code plugin off, on the Security tab and in Health.
 - Less text on screen: background sits behind ⓘ tips, Health rows are shorter, and sidebar tools and
   Undo have tooltips.
 - The inspector no longer suggests reinstalling linked, plugin or synced copies.
@@ -41,6 +43,8 @@ All notable changes to Skills Atlas are documented here. The format is based on
   note, unless anything in the skill could run the printed text.
 - Warnings and notes about skills an agent built in or syncs no longer count. They're under **From Your
   Agents**. Critical findings still count.
+- Cursor’s `environments` and `disabled-environments` fields aren’t reported as unknown, and Atlas no longer
+  suggests edits to files only an agent can change.
 - Health can fix a settings block that a colon or quotes in a value break. **Fix…** puts quotes around
   the value, and only when every field then reads as you wrote it.
 - Health finds the editable original of a linked copy, or offers **Reveal Original**. For plugin,

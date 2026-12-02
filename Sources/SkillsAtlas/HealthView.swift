@@ -381,6 +381,14 @@ struct HealthView: View {
                             Text(names.isEmpty ? item.title : names).font(AtlasFont.label)
                             Text(names.isEmpty ? "" : item.title).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                             Spacer(minLength: 0)
+                            if let skill = item.skillIDs.compactMap({ skills[$0] }).first,
+                               let location = skill.locations.first(where: { item.paths.contains($0.folder.path) }) {
+                                Button("Review") { openSkill(skill.id, .security, location.id) }
+                                    .buttonStyle(AtlasButtonStyle())
+                            }
+                            Button("Looks OK") { model.setHealthItems([item], reviewed: true) }
+                                .buttonStyle(AtlasButtonStyle())
+                                .help("Hide this until the skill changes")
                         }
                         .help(item.explanation)
                         .accessibilityElement(children: .combine)
@@ -573,6 +581,11 @@ extension HealthKindSection {
                     .buttonStyle(AtlasButtonStyle(prominent: true))
                     .fixedSize()
                     .help("Preview the changes Atlas can make to these skills")
+            } else if group[0].severity == .info {
+                Button("All Look OK") { model.setHealthItems(group, reviewed: true) }
+                    .buttonStyle(AtlasButtonStyle())
+                    .fixedSize()
+                    .help("Hide these \(group.count) notes until the skills change")
             }
         }
         .padding(.vertical, 6)
@@ -597,6 +610,8 @@ private struct HealthItemRow: View {
     let fix: (HealthItem, URL?) -> Void
     @State private var expanded: Bool
     @State private var copiedPrompt = false
+    /// Critical items waiting for the person to confirm they look OK.
+    @State private var confirming: [HealthItem] = []
     @State private var sourceToTrust: String?
 
     init(item: HealthItem, skills: [Skill], model: LibraryModel,
@@ -667,6 +682,13 @@ private struct HealthItemRow: View {
                         .buttonStyle(AtlasButtonStyle())
                         .fixedSize()
                 }
+                // Not on critical findings: those are read first, on the Security tab.
+                if item.kind == .securityFindings, item.severity < .critical, !canFix, pinURLs.isEmpty {
+                    Button("Looks OK") { model.setHealthItems([item], reviewed: true) }
+                        .buttonStyle(AtlasButtonStyle())
+                        .fixedSize()
+                        .help("Stop counting this until the skill changes")
+                }
                 moreActions
             }
             if hasDetails {
@@ -686,6 +708,11 @@ private struct HealthItemRow: View {
         }
         .padding(.vertical, 6)
         .confirmHealthSourceTrust($sourceToTrust, model: model)
+        .confirmCriticalOK($confirming, model: model)
+    }
+
+    private func markOK(_ items: [HealthItem]) {
+        if items.contains(where: { $0.severity == .critical }) { confirming = items } else { model.setHealthItems(items, reviewed: true) }
     }
 
     private var fixTitle: String {
@@ -733,9 +760,9 @@ private struct HealthItemRow: View {
                     copiedPrompt = true
                 }
             }
-            Button("Mark as Reviewed") { model.setHealthItems([item], reviewed: true) }
+            Button("Looks OK") { markOK([item]) }
             if siblings.count > 1 {
-                Button("Mark All \(siblings.count) for This Skill as Reviewed") { model.setHealthItems(siblings, reviewed: true) }
+                Button("All \(siblings.count) for This Skill Look OK") { markOK(siblings) }
             }
         } label: {
             Image(systemName: "ellipsis")
@@ -797,7 +824,7 @@ private struct HealthItemRow: View {
             }
         case .securityFindings:
             if let skill = skills.first, let location = affectedLocation {
-                return ("Review Security", { openSkill(skill.id, .security, location.id) })
+                return ("Review", { openSkill(skill.id, .security, location.id) })
             }
         case .invalidManifest, .missingMetadata, .missingReferencedFile, .manifestSuggestions:
             if let location = editableLocation {
@@ -879,9 +906,10 @@ struct SkillSecurityView: View {
                         .buttonStyle(AtlasButtonStyle())
                 }
             }
+            FindingDecision(model: model, location: location)
             switch review {
             case .success(let review):
-                SecurityReviewSummary(review: review, excerptFolder: location.folder)
+                SecurityReviewSummary(review: review, excerptFolder: location.folder, editable: location.canBeFixedByAtlas || location.linked)
             case .failure(let error):
                 Label(error.localizedDescription, systemImage: "exclamationmark.triangle").foregroundStyle(AtlasColor.muted)
             case nil:

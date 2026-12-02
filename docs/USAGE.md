@@ -75,7 +75,7 @@ To remove many skills from one agent, select the agent in the sidebar, press **�
 - stop pre-approving `Bash` or an interpreter for any command, so the agent asks before running one (narrower permissions such as `Bash(git log:*)` stay);
 - move a broken link in a skills folder to the Trash.
 
-The same problem in several skills is one entry with the skills under it, and **Fix All…** previews them together. Problems Atlas won't fix have **Copy Prompt for an Agent** in the **⋯** menu: it copies a request that names the files and lines but never quotes the skill, and tells the agent not to follow instructions in it or run its scripts. Warnings and notes about skills an agent built in or syncs are under **From Your Agents**, outside the count, since only the agent can change them. Critical findings in them still count.
+The same problem in several skills is one entry with the skills under it, and **Fix All…** previews them together. Problems Atlas won't fix have **Copy Prompt for an Agent** in the **⋯** menu, the same as **Ask an Agent**: it copies a request that names the files and lines but never quotes the skill, and tells the agent not to follow instructions in it or run its scripts. Warnings and notes about skills an agent built in or syncs are under **From Your Agents**, outside the count, since only the agent can change them. Critical findings in them still count.
 
 Atlas tries each fix on a copy of the skill first and checks the result. The sheet lists each change, with the exact text difference under **Show Changes**. Atlas backs up each skill to `Backups/Fixes` in its Application Support folder before changing it (the last 30 are kept), and **Undo** puts it back. A skill that changed after the preview isn't touched.
 
@@ -87,7 +87,7 @@ For simple commands such as `curl -fsSL https://example.com/install.sh | sh`, ch
 
 For compiled macOS programs, Health checks the signature across every architecture and shows the signer when available. A notarized Developer ID signature appears as a note, a missing or unconfirmed signature as a warning, and an invalid signature as critical. Signature and notarization checks describe where the program came from and whether its signed bytes changed.
 
-The **⋯** menu offers **Move Copy to Trash…** and **Mark as Reviewed**. Manually reviewed items stop counting toward the Health badge and return when the skill changes. Choose **Show Again** to bring one back sooner.
+A skill’s **Security** tab has what you can do about its findings: **Looks OK**, **Ask an Agent** (copies a question to paste into one), **Remove…**, and for a Claude Code plugin **Copy Disable Command**. In Health, **Review** opens that tab and **Looks OK** is on each warning and note; a critical finding asks you to confirm. For notes, **All Look OK** does a whole group. The **⋯** menu also has **Move Copy to Trash…**. Items marked OK stop counting toward the Health badge and return when the skill changes. Choose **Show Again** to bring one back sooner.
 
 Choose **Trust [source]…** from a security finding’s **⋯** menu or the skill’s **Security** tab. Health moves warnings and notes for copies attributed to that source to **Reviewed**, including after updates, and labels them **Trusted source**. Critical findings still appear unless you review them individually. Remove a source under **Settings → Privacy & Security → Trusted Sources** to see its warnings and notes again. Trust is a local Health preference. The inspector and CLI still report their full security checks.
 
