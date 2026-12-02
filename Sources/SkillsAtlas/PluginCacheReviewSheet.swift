@@ -38,8 +38,8 @@ struct PluginCacheReviewSheet: View {
                 Label("No cached plugin versions found.", systemImage: "shippingbox")
             } else {
                 Text(removable.isEmpty
-                     ? "Atlas found no unused versions to remove."
-                     : "Choose the older versions to move to Trash, including their skills and supporting files. Atlas lists a version for removal only when a newer one exists and no agent or project uses it.")
+                     ? "Nothing to remove."
+                     : "Choose older versions to move to the Trash. Only versions nothing uses are listed.")
                 if versions.count > 8 {
                     AtlasSearchField(prompt: "Find a plugin", accessibilityTitle: "Find a Plugin", text: $search, focus: $searchFocused)
                         .disabled(moving)
@@ -84,7 +84,7 @@ struct PluginCacheReviewSheet: View {
                 }.frame(maxHeight: 72)
             }
             if !protected.isEmpty && !loading {
-                Text(copiedCommand.map { "Copied the uninstall command for " + $0 + ". Running it removes the plugin and its cache." } ?? "To uninstall a plugin and remove its cache, open its menu and choose Copy Plugin Uninstall Command.")
+                Text(copiedCommand.map { "Copied the uninstall command for " + $0 + ". Running it removes the plugin and its cache." } ?? "To uninstall a whole plugin, copy its uninstall command from its menu.")
                     .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
             }
             Divider()
@@ -214,8 +214,8 @@ struct PluginCacheSummary: View {
                 }
                 Label {
                     Text(removable.isEmpty
-                         ? "Atlas keeps current versions, versions still in use and any version it can’t verify."
-                         : "\(removable.count) older \(removable.count == 1 ? "version has" : "versions have") a newer copy in the cache and no agent or project reads from \(removable.count == 1 ? "it" : "them"). You can restore \(removable.count == 1 ? "it" : "them") from Trash.")
+                         ? "No spare versions to remove."
+                         : "\(removable.count) older \(removable.count == 1 ? "version" : "versions") nothing uses. You can restore \(removable.count == 1 ? "it" : "them") from the Trash.")
                 } icon: {
                     Image(systemName: removable.isEmpty ? "checkmark.shield" : "arrow.3.trianglepath")
                 }
@@ -228,7 +228,7 @@ struct PluginCacheSummary: View {
                 .buttonStyle(AtlasButtonStyle(prominent: !removable.isEmpty))
                 .help("Choose which older plugin versions to move to Trash")
             } else if failed {
-                Text("Codex keeps plugin versions here. Review the cache to see which older versions you can remove.")
+                Text("See which older plugin versions you can remove.")
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
                 Button("Review Cache…") { model.reviewingPluginCache = true }

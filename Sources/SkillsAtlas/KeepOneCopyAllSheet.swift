@@ -61,7 +61,7 @@ struct KeepOneCopyAllSheet: View {
                     .frame(maxHeight: 340)
                 }
                 .disabled(working)
-                Text("These copies have identical files. Atlas keeps one folder per skill and links each agent to it as needed. If an agent already reads that folder, its extra copy goes to the Trash. You can undo these changes.")
+                Text("These copies are identical. Your agents link to the one that stays, and the others go to the Trash. You can undo this.")
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)

@@ -283,7 +283,8 @@ public final class AgentRegistry: @unchecked Sendable {
             agent: .claude, name: "Claude Code", symbol: "asterisk", support: .verified,
             globalRoots: [
                 RootRule(.environment("CLAUDE_CONFIG_DIR", fallback: ".claude", path: "skills"), excludedFolders: ["synced"]),
-                RootRule(.environment("CLAUDE_CONFIG_DIR", fallback: ".claude", path: "skills/synced"),
+                // `synced/<skill>` and `synced/<account-and-org-ids>/<skill>`; hidden folders such as `.staging` are skipped.
+                RootRule(.environment("CLAUDE_CONFIG_DIR", fallback: ".claude", path: "skills/synced"), depth: 2,
                          scope: .account, namespace: "anthropic-skills")
             ],
             projectRoots: [RootRule(.home(".claude/skills"), excludedFolders: ["synced"], walksParents: true)],
@@ -298,7 +299,8 @@ public final class AgentRegistry: @unchecked Sendable {
             globalRoots: [
                 .home(".cursor/skills", depth: 8), .home(".agents/skills", depth: 8),
                 RootRule(.environment("CLAUDE_CONFIG_DIR", fallback: ".claude", path: "skills"), depth: 8, excludedFolders: ["synced"]),
-                RootRule(.environment("CODEX_HOME", fallback: ".codex", path: "skills"), depth: 8)
+                RootRule(.environment("CODEX_HOME", fallback: ".codex", path: "skills"), depth: 8),
+                RootRule(.home(".cursor/skills-cursor"), depth: 1, scope: .builtIn)
             ],
             projectRoots: [
                 .home(".cursor/skills", depth: 8), .home(".agents/skills", depth: 8),

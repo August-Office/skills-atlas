@@ -61,6 +61,22 @@ enum LibraryFilter: Hashable {
         }
     }
 
+    /// What a sidebar row is for, on hover. Agents and projects have their own.
+    var help: String {
+        switch self {
+        case .home: "What needs you, and where you left off"
+        case .all: "Every skill on this Mac"
+        case .favourites: "Skills you’ve starred"
+        case .updates: "See which skills have a newer version"
+        case .activity: "See which skills your agents use"
+        case .recentChanges: "What Atlas changed, and how to undo it"
+        case .health: "Problems in your skills, and how to fix them"
+        case .variants: "Skills whose copies don’t match"
+        case .cache: "Plugin skills Codex keeps, including old versions"
+        case .agent, .project: ""
+        }
+    }
+
     func contains(_ skill: Skill, favourites: Set<String> = []) -> Bool {
         switch self {
         case .home, .activity, .recentChanges, .updates, .health: false

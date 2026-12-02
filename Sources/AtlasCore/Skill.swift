@@ -236,6 +236,9 @@ public struct SkillLocation: Identifiable, Equatable, Sendable {
     /// The saved project this copy belongs to, set by `scan(projects:)`. Nil for personal copies
     /// and for single-project scans.
     public internal(set) var projectID: UUID? = nil
+    /// How this copy got here, from install records and managed folders, set by a scan. Nil when
+    /// nothing records it.
+    public internal(set) var attribution: SkillInstallAttribution? = nil
 
     /// True when Atlas installed this copy and its files have changed since.
     public var hasLocalModifications: Bool {
@@ -293,16 +296,24 @@ public struct Skill: Identifiable, Equatable, Sendable {
         return active.isEmpty ? locations : active
     }
 
+    /// The copies a person can compare and choose between. Built-in and account-synced copies belong
+    /// to their agent: nobody can edit or remove them, and an agent invokes them separately, so a
+    /// same-named copy elsewhere isn't a conflict. They count only when nothing else is installed.
+    var comparableLocations: [SkillLocation] {
+        let own = activeLocations.filter { $0.scope != .builtIn && $0.scope != .account }
+        return own.isEmpty ? Array(activeLocations.prefix(1)) : own
+    }
+
     public var hasDifferentInstructions: Bool {
-        Set(activeLocations.map(\.manifest.digest)).count > 1
+        Set(comparableLocations.map(\.manifest.digest)).count > 1
     }
 
     /// True when active copies differ anywhere in the package, including supporting files.
     public var hasDifferentPackages: Bool { versionCount > 1 }
 
-    /// Number of distinct package versions among active copies.
+    /// Number of distinct package versions among comparable copies.
     public var versionCount: Int {
-        Set(activeLocations.map { $0.fingerprint ?? "unknown:" + $0.id }).count
+        Set(comparableLocations.map { $0.fingerprint ?? "unknown:" + $0.id }).count
     }
 
     public var hasLocalModifications: Bool { locations.contains(where: \.hasLocalModifications) }

@@ -308,18 +308,18 @@ struct HealthAnalyzer: Sendable {
         if skill.hasDifferentPackages, !skill.isCacheOnly {
             // Copies that differ matter most when one agent sees more than one of them.
             var seenBy: [Agent: Set<String>] = [:]
-            for location in active {
+            for location in skill.comparableLocations {
                 for agent in location.agents { seenBy[agent, default: []].insert(location.fingerprint ?? "unknown:" + location.id) }
             }
             let confused = seenBy.filter { $0.value.count > 1 }.keys.sorted()
-            let scopes = Set(active.map(\.scope.rawValue)).sorted().joined(separator: ", ")
+            let scopes = Set(skill.comparableLocations.map(\.scope.rawValue)).sorted().joined(separator: ", ")
             let explanation = confused.isEmpty
                 ? "\(skill.versionCount) versions are installed (\(scopes)). No agent reads more than one, so each agent gets one consistent copy."
                 : "\(skill.versionCount) different versions are installed (\(scopes)). \(confused.map(\.name).prefix(4).joined(separator: ", ")) \(confused.count == 1 ? "reads" : "read") more than one, so the agent decides which version it uses."
             items.append(HealthItem(id: "conflictingVersions|\(skill.id)", kind: .conflictingVersions,
                                     severity: confused.isEmpty ? .info : .warning, title: "Different versions of this skill",
                                     explanation: explanation, suggestion: "Compare the copies and choose the version each agent should use.",
-                                    skillIDs: [skill.id], paths: active.map(\.folder.path), findings: [], reviewing: copies))
+                                    skillIDs: [skill.id], paths: skill.comparableLocations.map(\.folder.path), findings: [], reviewing: copies))
         }
         if skill.isCacheOnly {
             items.append(HealthItem(id: "cacheOnly|\(skill.id)", kind: .cacheOnly, severity: .info, title: "Only in a plugin cache",
@@ -361,7 +361,8 @@ struct HealthAnalyzer: Sendable {
     private func duplicateItems(_ catalog: Catalog) -> [HealthItem] {
         var byFingerprint: [String: [(skill: String, location: SkillLocation)]] = [:]
         for skill in catalog.skills {
-            for location in skill.locations where location.scope != .cache {
+            // Built-in and account-synced copies can't be linked or removed, so they aren't duplicates to tidy.
+            for location in skill.locations where ![.cache, .builtIn, .account].contains(location.scope) {
                 if let fingerprint = location.fingerprint { byFingerprint[fingerprint, default: []].append((skill.id, location)) }
             }
         }

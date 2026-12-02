@@ -92,7 +92,7 @@ struct SkillVersionsView: View {
             if receipt != nil || lock != nil {
                 fact("Local Changes", localChanges)
             } else if loaded {
-                Text("Atlas has no install record for this copy, so its source and local changes are unknown.")
+                Text("Nothing records where this copy came from.")
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -116,7 +116,7 @@ struct SkillVersionsView: View {
     private var versions: some View {
         DetailGroup(title: "Earlier Versions", icon: "clock.arrow.circlepath") {
             if history.isEmpty && loaded {
-                Text("No backups yet. Atlas saves one before every update or restore.")
+                Text("No earlier versions yet. Atlas saves one before every update.")
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)

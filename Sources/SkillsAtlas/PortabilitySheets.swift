@@ -32,7 +32,7 @@ struct ExportSkillSheet: View {
                 .pickerStyle(.segmented)
             }
             .formStyle(.columns)
-            Text("Atlas copies every file except .git and .DS_Store. Nothing is uploaded.")
+            Text("Nothing is uploaded.")
                 .font(AtlasFont.caption)
                 .foregroundStyle(AtlasColor.muted)
             if let error { ErrorLine(message: error) }
@@ -314,7 +314,7 @@ struct WriteLockfileSheet: View {
                     .frame(maxHeight: 300)
                 }
             }
-            Text("Commit the file with the project so teammates can check their copies match. It has no timestamps, so it changes only when the skills change.")
+            Text("Commit this file so teammates can check their copies match.")
                 .font(AtlasFont.caption)
                 .foregroundStyle(AtlasColor.muted)
                 .fixedSize(horizontal: false, vertical: true)

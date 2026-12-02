@@ -10,6 +10,8 @@ struct LibraryView: View {
     @State var filter: LibraryFilter? = .home
     /// All Skills narrowed to skills installed or first seen in the last two weeks.
     @State var recentOnly = false
+    /// The list narrowed to one installer, on the page where that was chosen.
+    @State var installedBy = InstallerSelection()
     /// Something Home should do when it next shows: consumed and cleared by Home.
     @State var homeRequest: HomeRequest?
     @FocusState var sidebarFocused: Bool
@@ -43,7 +45,7 @@ struct LibraryView: View {
     /// them doesn't filter and sort the catalog again.
     var visible: VisibleSkills {
         cache.visible(model: model, filter: currentFilter, search: "", recentOnly: recentOnly,
-                      sort: LibrarySort(rawValue: sortOrder) ?? .name)
+                      installedBy: installedBy[currentFilter], sort: LibrarySort(rawValue: sortOrder) ?? .name)
     }
 
     var body: some View {
@@ -54,6 +56,10 @@ struct LibraryView: View {
         .modifier(QuickFindBackdrop(presented: QuickFind.shared.state.isPresented))
         .font(AtlasFont.body)
         .toolbar { libraryToolbar }
+        .welcomeTour(model) {
+            filter = .home
+            homeRequest = .searchSkillsSh
+        }
         .task { await model.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: RiskySkillNotifications.openSkillNotification)) { note in
             guard let skillID = note.userInfo?["skillID"] as? String else { return }
@@ -78,6 +84,7 @@ struct LibraryView: View {
         }
         .task(id: currentFilter) {
             model.multiSelection = []
+            installedBy.leave(for: currentFilter)
             // A section never hides the row that's selected, wherever the selection came from.
             if Self.toolFilters.contains(currentFilter) { showLibraryTools = true }
             if case .project = currentFilter { showProjects = true }
@@ -256,6 +263,7 @@ struct LibraryView: View {
     private func openLibrary(skillID: String? = nil, tab: InspectorTab? = nil, locationID: String? = nil) {
         filter = .all
         recentOnly = false
+        installedBy[.all] = .anyone
         if let skillID {
             model.selectedSkillID = skillID
             if let tab {
@@ -381,18 +389,29 @@ struct LibraryView: View {
     private func libraryList(_ skills: [Skill]) -> some View {
         @Bindable var model = model
         let visible = self.visible
-        let showScope = currentFilter == .all && (!skills.isEmpty || recentOnly)
-        let showSort = skills.count > 1
+        let installer = installedBy[currentFilter]
+        let options = visible.installerOptions
+        let showScope = currentFilter == .all && (!skills.isEmpty || recentOnly || installer != .anyone)
+        let showInstallerMenu = currentFilter == .all && (options.count > 1 || installer != .anyone)
+        let ownFilter = currentAgent.map { InstallerFilter.by(.agent($0)) }
+            .flatMap { own in options.contains { $0.filter == own } ? own : nil }
+        // Narrowing to one skill leaves the header's controls where they were.
+        let showSort = skills.count > 1 || (installer != .anyone && !skills.isEmpty)
 
         return VStack(alignment: .leading, spacing: 0) {
-            if showScope || showSort || currentFilter == .cache {
+            if showScope || showSort || ownFilter != nil || currentFilter == .cache {
                 VStack(alignment: .leading, spacing: AtlasSpace.m) {
-                    if showScope || showSort {
+                    if showScope || showSort || ownFilter != nil {
                         HStack(spacing: AtlasSpace.s) {
                             recentSwitch
-                            Spacer(minLength: AtlasSpace.s)
+                            if let ownFilter { ownSwitch(ownFilter).layoutPriority(1) }
+                            Spacer(minLength: 0)
+                            if showInstallerMenu { installerMenu(options) }
                             if showSort { sortMenu }
                         }
+                    }
+                    if currentFilter == .all && installer != .anyone {
+                        InstallerFilterBar(filter: installer) { installedBy[.all] = .anyone }
                     }
                     if currentFilter == .cache { PluginCacheSummary(model: model) }
                 }
@@ -440,7 +459,7 @@ struct LibraryView: View {
                     List(skills, selection: selection) { skill in
                         // The row reads the selection itself. A closure that read it would run again for
                         // every skill in the list each time the selection moved, not just the visible rows.
-                        SkillListRow(skill: skill, usualAgents: usualAgents, model: model)
+                        SkillListRow(skill: skill, usualAgents: usualAgents, install: visible.installs[skill.id], model: model)
                             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                             // Spacing and the avatar column separate rows; lines between them only added noise.
                             .listRowSeparator(.hidden)
@@ -526,21 +545,54 @@ struct LibraryView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(AtlasColor.canvas)
+        .onChange(of: options.map(\.filter), initial: true) { _, present in
+            // A rescan can leave the page without anything from the chosen installer.
+            let chosen = installedBy[currentFilter]
+            if chosen != .anyone, !present.contains(chosen) { installedBy[currentFilter] = .anyone }
+        }
+    }
+
+    /// "From Codex" on Codex's page: what Codex brought, out of everything it loads.
+    private func ownSwitch(_ own: InstallerFilter) -> some View {
+        // A long agent name doesn't fit beside the sort menu in the narrowest list. The title has it too.
+        ViewThatFits(in: .horizontal) {
+            ForEach(["From \(own.title)", "From Agent"], id: \.self) { label in
+                AtlasSegmentedControl(title: "Show", options: [.anyone, own], selection: $installedBy[currentFilter],
+                                      label: { $0 == own ? label : "All" },
+                                      help: { $0 == own ? "What \(own.title) brought: built in, synced or from a plugin"
+                                                        : "Everything \(own.title) loads, whoever installed it" })
+            }
+        }
+    }
+
+    private func installerMenu(_ options: [InstallerFilter.Option]) -> some View {
+        let chosen = installedBy[.all]
+        return ListHeaderMenu(title: "Installed By",
+                              icon: "line.3.horizontal.decrease.circle" + (chosen == .anyone ? "" : ".fill"),
+                              value: chosen.title, help: "Show skills by who installed them") {
+            Picker("Installed By", selection: $installedBy[.all]) {
+                Text(InstallerFilter.anyone.title).tag(InstallerFilter.anyone)
+                ForEach(options, id: \.filter) { option in
+                    Label {
+                        Text("\(option.filter.title) (\(option.count))")
+                    } icon: {
+                        if case .by(let installer) = option.filter { InstallerMark.image(for: installer) }
+                    }
+                    .tag(option.filter)
+                }
+            }
+            .pickerStyle(.inline)
+        }
     }
 
     private var sortMenu: some View {
-        Menu {
+        ListHeaderMenu(title: "Sort Skills", icon: "arrow.up.arrow.down",
+                       value: (LibrarySort(rawValue: sortOrder) ?? .name).title, help: "Sort skills") {
             Picker("Sort By", selection: $sortOrder) {
                 ForEach(LibrarySort.allCases) { Text($0.title).tag($0.rawValue) }
             }
             .pickerStyle(.inline)
-        } label: {
-            Label("Sort Skills", systemImage: "arrow.up.arrow.down").labelStyle(.iconOnly)
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .accessibilityValue((LibrarySort(rawValue: sortOrder) ?? .name).title)
-        .help("Sort skills")
     }
 
     @ViewBuilder
@@ -565,21 +617,28 @@ struct LibraryView: View {
 
     private var emptyLibraryDetail: String {
         switch currentFilter {
-        case .favourites: "Choose Add to Favourites on a skill to keep it here."
+        case .all where installedBy[.all] != .anyone:
+            if case .by(let installer) = installedBy[.all] {
+                "Nothing new from \(installer.name) in the last two weeks."
+            } else {
+                "Every recent skill has an install record."
+            }
+        case .favourites: "Star a skill to keep it here."
         case .all where recentOnly: "New skills appear here for two weeks after installation."
-        case .variants: "All copies of each skill match, including their supporting files."
+        case .variants: "All good. Every copy matches."
         case .cache: "Codex hasn’t cached any plugin skills on this Mac."
-        case .agent(let agent): "To install a skill for \(agent.name), select the agent in the install window."
-        case .project: "To install a skill here, select this project in the install window."
-        default: "Choose a folder containing SKILL.md or search the skills directory."
+        case .agent(let agent): "Choose \(agent.name) when you install a skill."
+        case .project: "Choose this project when you install a skill."
+        default: "Find one on Skills.sh, or install a folder you already have."
         }
     }
 
     private var emptyLibraryTitle: String {
         switch currentFilter {
+        case .all where installedBy[.all] != .anyone: "No Matching Skills"
         case .all where recentOnly: "No Recently Added Skills"
         case .home, .activity, .recentChanges, .updates, .health, .all: "No Skills Yet"
-        case .favourites: "No Favourites"
+        case .favourites: "No Favourites Yet"
         case .variants: "No Different Versions"
         case .cache: "No Cached Skills"
         case .agent(let agent): "No Skills for \(agent.name)"

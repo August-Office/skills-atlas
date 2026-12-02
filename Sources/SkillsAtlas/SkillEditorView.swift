@@ -43,7 +43,7 @@ struct SkillEditorView: View {
             switch self {
             case .close: "Your edits to SKILL.md will be lost."
             case .revert: "The editor will return to the version you opened."
-            case .overwrite: "Another app changed this file after you opened it. Overwrite replaces those changes with yours."
+            case .overwrite: "Another app changed this file while you were editing. Overwrite replaces its changes with yours."
             }
         }
     }
@@ -104,6 +104,7 @@ struct SkillEditorView: View {
 
             HStack {
                 Button("Revert…") { alert = .revert }
+                    .help("Go back to the version you opened")
                     .disabled(!document.hasChanges || saving)
                 Spacer()
                 if saving { AtlasProgress("Saving") }

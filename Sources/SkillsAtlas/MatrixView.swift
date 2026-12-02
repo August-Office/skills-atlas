@@ -67,7 +67,7 @@ struct AvailabilityMatrixView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Skills Across Projects").atlasHeading().accessibilityAddTraits(.isHeader)
-            Text("Personal and project copies for each agent. Plugins and caches aren’t included.")
+            Text("Personal and project copies, by agent")
                 .foregroundStyle(AtlasColor.muted)
         }
     }

@@ -91,8 +91,8 @@ extension LibraryView {
     }
 
     /// Walks every screen and writes PNGs when `ATLAS_SNAPSHOTS` is set. `ATLAS_SNAPSHOT_ONLY`
-    /// picks one mode: promo, health, settings, command, cache-review, bulk, sidebar, narrow, portability or
-    /// light. Quits when done. `scripts/snapshots.sh` runs a fixed set of them against a fixture library.
+    /// picks one mode: promo, health, settings, welcome, command, cache-review, bulk, sidebar, narrow, installers,
+    /// portability or light. Quits when done. `scripts/snapshots.sh` runs a fixed set of them against a fixture library.
     func runSnapshots() async {
         guard SnapshotCapture.folder != nil else { return }
         let only = ProcessInfo.processInfo.environment["ATLAS_SNAPSHOT_ONLY"]
@@ -116,7 +116,7 @@ extension LibraryView {
             return
         }
         if only == "settings" {
-            // Open the app's Settings scene so AppKit installs the same tab toolbar people use.
+            // Open the app's own Settings scene, so the window is the one people use.
             let previous = NSApp.windows.filter(\.isVisible)
             UserDefaults.standard.set(SettingsTab.general.rawValue, forKey: SettingsTab.key)
             openSnapshotSettings()
@@ -321,6 +321,11 @@ extension LibraryView {
             NSApp.terminate(nil)
             return
         }
+        if only == "welcome" {
+            await runWelcomeSnapshots()
+            NSApp.terminate(nil)
+            return
+        }
         if only == "highlight" {
             await runHighlightSnapshots()
             NSApp.terminate(nil)
@@ -482,6 +487,32 @@ extension LibraryView {
             filter = .home
             await SnapshotCapture.settle(1)
             SnapshotCapture.capture("sidebar-discover-920")
+            NSApp.terminate(nil)
+            return
+        }
+        if only == "installers" {
+            // Who installed each skill: the rows, the All Skills filter, an agent's own page, the inspector.
+            model.inspectorTab = .overview
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                NSApp.appearance = NSAppearance(named: appearance)
+                let mode = appearance == .aqua ? "light" : "dark"
+                for width in [920.0, 1240] {
+                    SnapshotCapture.prepareWindow(width: width, height: 700)
+                    func shot(_ name: String) async {
+                        await SnapshotCapture.settle(1)
+                        SnapshotCapture.capture("installers-\(mode)-\(Int(width))-\(name)")
+                    }
+                    filter = .all
+                    model.selectedSkillID = model.skills.first { $0.installers.contains(.skillsCLI) }?.id
+                    await shot("all")
+                    installedBy[.all] = .by(.agent(.codex))
+                    await shot("filtered")
+                    filter = .agent(.codex)
+                    await shot("codex")
+                    installedBy[.agent(.codex)] = .by(.agent(.codex))
+                    await shot("from-codex")
+                }
+            }
             NSApp.terminate(nil)
             return
         }

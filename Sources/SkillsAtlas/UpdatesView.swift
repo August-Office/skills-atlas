@@ -177,7 +177,7 @@ struct UpdatesView: View {
                         ContentUnavailableView {
                             Label("No Skills to Check", systemImage: "arrow.down.circle")
                         } description: {
-                            Text("Atlas checks skills installed from GitHub, through Discover or the Skills CLI. Other copies have no source to compare with.")
+                            Text("Skills you install from GitHub or Skills.sh show up here.")
                         }
                         .frame(maxWidth: .infinity, minHeight: 280)
                     }
@@ -206,10 +206,12 @@ struct UpdatesView: View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Updates").atlasTitle().accessibilityAddTraits(.isHeader)
+                    .infoTip("Atlas checks skills installed from GitHub, through Discover or the Skills CLI. It never replaces your edits without asking.")
                 Text(subtitle)
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
+                    .help(limitHelp)
             }
             Spacer()
             Toggle("Check Daily", isOn: $store.checksDaily)
@@ -230,14 +232,16 @@ struct UpdatesView: View {
     private var subtitle: String {
         guard let checkedAt = store.checkedAt else {
             return store.checksDaily
-                ? "Atlas checks GitHub once a day while it’s open. It never replaces local changes without asking."
-                : "Atlas contacts GitHub only when you check. It never replaces local changes without asking."
+                ? "Checks once a day"
+                : "Not checked yet"
         }
-        var text = "Checked \(checkedAt.formatted(date: .omitted, time: .shortened))"
-        if let limit = store.rateLimit {
-            text += " · \(limit.remaining) of \(limit.limit) GitHub requests left, resets at \(limit.reset.formatted(date: .omitted, time: .shortened))"
-        }
-        return text
+        return "Checked \(checkedAt.formatted(date: .omitted, time: .shortened))"
+    }
+
+    /// How much of GitHub's hourly limit is left, on hover.
+    private var limitHelp: String {
+        guard store.checkedAt != nil, let limit = store.rateLimit else { return "" }
+        return "\(limit.remaining) of \(limit.limit) GitHub requests left, resets at \(limit.reset.formatted(date: .omitted, time: .shortened))"
     }
 
     private var rateLimitNotice: some View {
@@ -341,7 +345,7 @@ struct UpdatesView: View {
             if !updated, local != .unmodified {
                 tag(local == .modified ? "Local Changes" : "No Install Record",
                     help: local == .modified ? "Edited after install. Updating asks what to keep."
-                        : "Atlas didn’t record what was installed, so it can’t tell whether this copy was edited. Updating asks what to keep.")
+                        : "Atlas can’t tell whether you edited this copy. It asks before updating.")
             }
             stateLabel(status, updated: updated)
             if !updated, let status, status.state == .updateAvailable {
@@ -691,7 +695,7 @@ private struct BatchUpdateSheet: View {
         case .preparing:
             "Downloading \(min(plans.count + skipped.count + 1, statuses.count)) of \(statuses.count) to show what changes"
         case .ready, .applying:
-            "Atlas backs up every copy before updating it. Copies with possible local changes get a permanent backup."
+            "Every copy is backed up first."
         case .done:
             "\(results.count) updated · \(failures.count + skipped.count) couldn’t update"
         }

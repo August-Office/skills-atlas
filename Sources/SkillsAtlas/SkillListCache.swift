@@ -9,10 +9,17 @@ final class VisibleSkills: Sendable {
     let idSet: Set<String>
     /// The agent set most skills in the list share.
     let usualAgents: [Agent]
+    /// Who installed each listed skill's copies on this page, by skill ID.
+    let installs: [String: InstallSummary]
+    /// The installers the page has, before narrowing to one of them.
+    let installerOptions: [InstallerFilter.Option]
 
     /// `agentSets` holds each listed skill's agents, in any order.
-    init(_ skills: [Skill], agentSets: [[Agent]]) {
+    init(_ skills: [Skill], agentSets: [[Agent]], installs: [String: InstallSummary] = [:],
+         installerOptions: [InstallerFilter.Option] = []) {
         self.skills = skills
+        self.installs = installs
+        self.installerOptions = installerOptions
         ids = skills.map(\.id)
         idSet = Set(ids)
         var counts: [[Agent]: Int] = [:]
@@ -39,6 +46,7 @@ final class SkillListCache {
         var filter: LibraryFilter
         var query: String
         var recentOnly: Bool
+        var installedBy: InstallerFilter
         var sort: LibrarySort
         var favourites: Set<String>
     }
@@ -59,27 +67,41 @@ final class SkillListCache {
     private var libraryOnly: [Skill] = []
     private var libraryOnlyVersion = -1
 
-    func visible(model: LibraryModel, filter: LibraryFilter, search: String, recentOnly: Bool, sort: LibrarySort) -> VisibleSkills {
+    func visible(model: LibraryModel, filter: LibraryFilter, search: String, recentOnly: Bool,
+                 installedBy: InstallerFilter = .anyone, sort: LibrarySort) -> VisibleSkills {
         guard filter.showsSkills, !filter.isProject || model.hasLoadedProject else { return .empty }
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         // Favourites only matter to the Favourites list, so other lists don't rebuild when one changes.
         let favourites = filter == .favourites ? model.favourites : []
         let key = ListKey(version: model.skillsVersion, filter: filter, query: query, recentOnly: recentOnly && filter == .all,
-                          sort: sort, favourites: favourites)
+                          installedBy: installedBy, sort: sort, favourites: favourites)
         if key == listKey { return list }
         let searchable = query.isEmpty ? [] : searchFields(for: model)
         let agentSets = agentSets(for: model)
         var matches: [Skill] = []
         var matchedAgents: [[Agent]] = []
+        var installs: [String: InstallSummary] = [:]
+        var installerCounts: [InstallerFilter: Int] = [:]
         for (index, skill) in model.skills.enumerated() {
             guard filter.contains(skill, favourites: favourites),
-                  !key.recentOnly || skill.isRecentlyAdded,
                   query.isEmpty || searchable[index].contains(where: { $0.localizedStandardContains(query) })
             else { continue }
+            let install = InstallSummary(filter.shownCopies(of: skill))
+            let isIncluded = !key.recentOnly || skill.isRecentlyAdded
+            // Recent leaves an installer in the menu even when none of its skills are recent.
+            for option in install?.installers.map(InstallerFilter.by) ?? [.noRecord] {
+                installerCounts[option, default: 0] += isIncluded ? 1 : 0
+            }
+            guard isIncluded, installedBy.includes(install) else { continue }
             matches.append(skill)
             matchedAgents.append(agentSets[index])
+            installs[skill.id] = install
         }
-        list = VisibleSkills(sort.sorted(matches), agentSets: matchedAgents)
+        let installers = installerCounts.keys.compactMap { if case .by(let installer) = $0 { installer } else { nil } }.sorted()
+        let options = (installers.map(InstallerFilter.by) + [.noRecord]).compactMap { option in
+            installerCounts[option].map { InstallerFilter.Option(filter: option, count: $0) }
+        }
+        list = VisibleSkills(sort.sorted(matches), agentSets: matchedAgents, installs: installs, installerOptions: options)
         listKey = key
         return list
     }

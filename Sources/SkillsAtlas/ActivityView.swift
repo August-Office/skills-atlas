@@ -61,7 +61,7 @@ struct ActivityView: View {
                     ContentUnavailableView {
                         Label("No Activity Scan Yet", systemImage: "chart.bar")
                     } description: {
-                        Text("Scan your agents’ local history to see which skills they used. Your history stays on this Mac.")
+                        Text("See which skills your agents use. Your history stays on this Mac.")
                     } actions: {
                         Button("Scan Local History") { Task { await model.scanActivity() } }
                             .buttonStyle(AtlasButtonStyle(prominent: true))
@@ -102,7 +102,7 @@ struct ActivityView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Activity").atlasTitle().accessibilityAddTraits(.isHeader)
                 Text(model.activity.map { "Updated \($0.generatedAt.formatted(date: .abbreviated, time: .shortened))" }
-                     ?? "Counts cover only the history available on this Mac.")
+                     ?? "Based on the history on this Mac")
                     .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
             }
             Spacer()
@@ -114,6 +114,7 @@ struct ActivityView: View {
             .help("Save activity counts and scan progress on this Mac. Prompts and messages stay out of the index.")
             if model.activity != nil {
                 Button("Clear") { Task { await model.clearActivity() } }
+                    .help("Forget these counts. Your agents’ history isn’t touched.")
                     .disabled(model.activityWorking)
                 Button { Task { await model.scanActivity() } } label: {
                     Label(model.activityWorking ? "Scanning…" : "Scan", systemImage: "arrow.clockwise")
@@ -128,9 +129,9 @@ struct ActivityView: View {
     private func totals(_ summary: ActivitySummary) -> some View {
         let counts = summary.totals
         return HStack(spacing: AtlasSpace.s) {
-            metric("Confirmed Uses", counts.observed, "Successful uses recorded by the agent")
-            metric("Possible Uses", counts.inferred, "A model read the skill’s SKILL.md")
-            metric("Failed", counts.failures, "Activations that returned an error")
+            metric("Confirmed Uses", counts.observed, "Times an agent recorded using a skill")
+            metric("Possible Uses", counts.inferred, "An agent opened the skill’s SKILL.md, so it probably used it")
+            metric("Failed", counts.failures, "Times an agent tried a skill and got an error")
             metric("Skills Used", summary.usage.values.count { $0.counts.observed > 0 }, "Skills with at least one confirmed use")
         }
         .fixedSize(horizontal: false, vertical: true)

@@ -8,7 +8,7 @@ enum Reports {
             SkillRow(
                 id: skill.id, name: skill.manifest.name,
                 sources: Set(skill.locations.compactMap(\.provenance)).sorted(),
-                agents: skill.agents.map(\.rawValue),
+                agents: skill.agents.map(\.rawValue), installedBy: skill.installers.map(\.name),
                 copies: skill.locations.count, copiesDiffer: skill.hasDifferentPackages
             )
         }.sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) }

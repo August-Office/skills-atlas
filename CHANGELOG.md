@@ -6,10 +6,34 @@ All notable changes to Skills Atlas are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Welcome Tour** opens once, on a first launch, with five short steps built from your own library.
+  Choose **Help → Welcome Tour** to open it again, and press Esc to skip it.
+- **Installed By** in All Skills filters skills by who installed them, with **No Record** for copies
+  that nothing on this Mac explains. Rows and the inspector name the installer, agent pages add an
+  **All** / **From** switch, and Quick Find matches installer names.
+- `atlas list` adds an INSTALLED BY column. JSON output, the MCP server and the inventory export add
+  `installedBy`.
+
 ### Changed
 
 - Installing with Homebrew takes one command again: `brew install --cask august-office/tap/skills-atlas`.
   It trusts only this cask, so you no longer need to trust the whole tap.
+- Atlas finds Cursor’s own skills in `~/.cursor/skills-cursor` and Claude’s account-synced skills one
+  folder deeper. Built-in and account-synced copies no longer count as version conflicts or duplicates,
+  and Keep One Copy never picks them.
+- Less text on screen: background sits behind ⓘ tips, Health rows are shorter, and sidebar tools and
+  Undo have tooltips.
+- The inspector no longer suggests reinstalling linked, plugin or synced copies.
+- Settings tabs sit in a spaced row.
+
+### Fixed
+
+- Health can fix a settings block that a colon or quotes in a value break. **Fix…** puts quotes around
+  the value, and only when every field then reads as you wrote it.
+- Health finds the editable original of a linked copy, or offers **Reveal Original**. For plugin,
+  account-synced and built-in skills, it says where the fix belongs.
 
 ## [0.1.1] - 2026-12-01
 

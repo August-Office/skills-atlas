@@ -223,7 +223,7 @@ struct VersionResolver: View {
             return ("Keep Project Copy", "Keep this installation for the agents working in its project.")
         }
         if preferred { return ("Keep Copy", "Keep this installation of the recommended version.") }
-        return ("Compare First", "Review this copy’s files and check whether its agents have another copy before removing it.")
+        return ("Compare First", "Check that its agents have another copy before removing it.")
     }
 
     private func cleanupSummary(_ recommendation: SkillVersionRecommendation?) -> String {
@@ -232,17 +232,17 @@ struct VersionResolver: View {
             return "More than one version has local edits. Compare and merge the edits you want to keep."
         }
         if recommendation.removableCopies.isEmpty {
-            return "Keep these copies until you’ve reviewed the differences and checked which agents need them."
+            return "Compare these before you remove any."
         }
-        return "Copies marked Can Remove have an identical copy available to the same agents. Compare the other versions before removing them."
+        return "Copies marked Can Remove have an identical twin. Compare the others first."
     }
 
     private func reasonText(_ reason: SkillVersionRecommendation.Reason) -> String {
         switch reason {
         case .localEdits: "This version contains local edits worth preserving."
-        case .newerVersion: "It has the highest version number, so it’s the newest release of this skill."
-        case .agentCoverage: "More agents can find this version than any other."
-        case .recentChanges: "Its SKILL.md was edited most recently among versions available to the same number of agents."
+        case .newerVersion: "It’s the newest release."
+        case .agentCoverage: "Most agents use this version."
+        case .recentChanges: "It was edited most recently."
         case .comparableCopy: "Start with this version when comparing copies."
         }
     }

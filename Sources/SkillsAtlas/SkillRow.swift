@@ -7,6 +7,7 @@ private struct SkillRow: View {
     /// The agent set most skills in the list share. A row shows its agents only when they differ,
     /// so the strip marks the exceptions instead of repeating "+14" on every row.
     let usualAgents: [Agent]
+    var install: InstallSummary?
     var iCloudState: ICloudSkillState?
     @AppStorage(AuthorProfiles.settingKey) private var showProfiles = true
 
@@ -45,7 +46,7 @@ private struct SkillRow: View {
                     if agents != usualAgents {
                         AgentStrip(agents: agents, limit: 3)
                             .foregroundStyle(AtlasColor.muted)
-                            .help(readers.isEmpty ? "No agent loads this copy" : "Loaded by \(readers)")
+                            .help(readers.isEmpty ? "No agent loads this copy" : "Read by \(readers)")
                     }
                 }
                 Text(skill.manifest.description.isEmpty ? "No description" : skill.manifest.description)
@@ -53,12 +54,20 @@ private struct SkillRow: View {
                     .foregroundStyle(AtlasColor.muted)
                     .lineLimit(2)
                     .lineSpacing(1)
+                if let install {
+                    InstallerLabel(installers: Array(install.installers.prefix(1)), text: install.shortLabel,
+                                   more: install.installers.count - 1, help: install.sentence)
+                        .padding(.top, 1)
+                        // The row's value has the whole sentence.
+                        .accessibilityHidden(true)
+                }
             }
         }
         .foregroundStyle(AtlasColor.ink)
         .padding(.vertical, 10)
         .accessibilityElement(children: .combine)
-        .accessibilityValue([author?.byline, "\(skill.locations.count) \(skill.locations.count == 1 ? "copy" : "copies")", readers]
+        .accessibilityValue([author?.byline, "\(skill.locations.count) \(skill.locations.count == 1 ? "copy" : "copies")",
+                              install?.sentence, readers.isEmpty ? nil : "Read by \(readers)"]
             .compactMap { $0 }.joined(separator: ", "))
     }
 
@@ -100,10 +109,11 @@ struct HighlightedSkillRow: View {
     let skill: Skill
     let highlighted: Bool
     var usualAgents: [Agent] = []
+    var install: InstallSummary?
     var iCloudState: ICloudSkillState?
 
     var body: some View {
-        SkillRow(skill: skill, usualAgents: usualAgents, iCloudState: iCloudState)
+        SkillRow(skill: skill, usualAgents: usualAgents, install: install, iCloudState: iCloudState)
             // Matches the list's own rounded selection, reaching past the row insets.
             .background {
                 if highlighted { SkillRowSelection.shape.fill(AtlasColor.selected).padding(SkillRowSelection.outset) }
@@ -116,6 +126,7 @@ struct HighlightedSkillRow: View {
 struct SkillListRow: View {
     let skill: Skill
     let usualAgents: [Agent]
+    let install: InstallSummary?
     let model: LibraryModel
 
     var body: some View {
@@ -124,7 +135,7 @@ struct SkillListRow: View {
         // The highlight is a row input: the table doesn't redraw row backgrounds when selection is
         // set from code (⌘A from the sidebar), only when the row changes.
         HighlightedSkillRow(skill: skill, highlighted: several && highlighted, usualAgents: usualAgents,
-                            iCloudState: model.iCloudState(for: skill))
+                            install: install, iCloudState: model.iCloudState(for: skill))
             // A rounded pill inset from the edges, like the sidebar, instead of a full-width slab.
             .listRowBackground(
                 ZStack {

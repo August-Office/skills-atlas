@@ -19,7 +19,7 @@ struct ICloudConflictSheet: View {
         VStack(alignment: .leading, spacing: AtlasSpace.l) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Resolve iCloud Conflicts").atlasHeading().accessibilityAddTraits(.isHeader)
-                Text("Compare the copy on this Mac with the one in iCloud. Choose which to sync. Atlas saves the other in Earlier Versions on this Mac.")
+                Text("Choose the copy to keep. The other is saved in Earlier Versions.")
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -161,7 +161,7 @@ extension ICloudConflict {
     }
 
     static func explanation(count: Int) -> String {
-        "Atlas kept both copies. To resume syncing, choose a version\(count == 1 ? "" : " for each skill")."
+        "Both copies are safe. Choose which \(count == 1 ? "one" : "ones") to keep."
     }
 
     static let resolveHelp = "Compare this Mac’s copy with iCloud’s and keep one"

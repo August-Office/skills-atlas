@@ -52,11 +52,7 @@ struct MCPSettingsView: View {
     var body: some View {
         Form {
             Section {
-                Text("""
-                    Connected agents can search your library, review a skill folder before installation and run health checks. \
-                    You can also let them read skill files. \
-                    Review installs, updates and removals in the app.
-                    """)
+                Text("Let your agents search your skills and check them for problems. They can’t install, change or remove anything.")
                 .foregroundStyle(AtlasColor.muted)
                 .fixedSize(horizontal: false, vertical: true)
             }
@@ -71,17 +67,17 @@ struct MCPSettingsView: View {
                     }
                     if let error { ErrorLine(message: error) }
                 } header: {
-                    Text("Agents")
+                    Text("Agents").infoTip("Connecting adds a \(MCPClient.serverName) entry to the agent’s settings. Atlas saves a backup of them first.")
                 } footer: {
-                    Text("Atlas backs up the agent’s settings before adding the \(MCPClient.serverName) entry. Restart the agent to load it.")
+                    Text("Restart an agent after connecting it.")
                         .foregroundStyle(AtlasColor.muted)
                 }
                 Section {
                     Toggle("Let Agents Read Skill Files", isOn: $allowFileContents)
                 } footer: {
                     Text(allowFileContents
-                         ? "Agents can read skill instructions and package text files. Reconnect each agent after changing this setting."
-                         : "Agents can see names, descriptions, locations and findings. Reconnect each agent to turn off access to instructions and file contents.")
+                         ? "Agents can read skill files. Reconnect them after changing this."
+                         : "Agents see names, locations and findings only. Reconnect them to apply this.")
                         .foregroundStyle(AtlasColor.muted)
                 }
                 Section {
@@ -98,12 +94,12 @@ struct MCPSettingsView: View {
                 } header: {
                     Text("Other Agents")
                 } footer: {
-                    Text("For OpenCode, VS Code and other agents, paste the configuration into their MCP settings as a stdio server.")
+                    Text("Paste this into any other agent’s MCP settings.")
                         .foregroundStyle(AtlasColor.muted)
                 }
                 if !BundledCLI.isInStableLocation {
                     Section {
-                        Label("Move Skills Atlas to Applications first. Agents start the server from the app’s current folder, which changes when it’s opened from a disk image.", systemImage: "exclamationmark.triangle")
+                        Label("Move Skills Atlas to Applications first, so agents can always find it.", systemImage: "exclamationmark.triangle")
                             .foregroundStyle(AtlasColor.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }

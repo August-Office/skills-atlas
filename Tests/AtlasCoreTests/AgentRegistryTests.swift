@@ -25,7 +25,7 @@ struct AgentRegistryTests {
     static let verifiedFolders: [(agent: Agent, global: Set<String>, project: Set<String>)] = [
         (.codex, [".agents/skills", ".codex/skills", ".codex/skills/.system"], [".agents/skills", ".codex/skills"]),
         (.claude, [".claude/skills", ".claude/skills/synced"], [".claude/skills"]),
-        (.cursor, [".cursor/skills", ".agents/skills", ".claude/skills", ".codex/skills"],
+        (.cursor, [".cursor/skills", ".agents/skills", ".claude/skills", ".codex/skills", ".cursor/skills-cursor"],
          [".cursor/skills", ".agents/skills", ".claude/skills", ".codex/skills"]),
         (.gemini, [".gemini/skills", ".agents/skills"], [".gemini/skills", ".agents/skills"]),
         (.openCode, [".config/opencode/skills", ".claude/skills", ".agents/skills"], [".opencode/skills", ".claude/skills", ".agents/skills"]),

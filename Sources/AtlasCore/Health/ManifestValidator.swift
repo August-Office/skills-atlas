@@ -90,9 +90,12 @@ public enum ManifestValidator {
             node = try Yams.compose(yaml: frontmatter)
         } catch {
             let (line, problem) = describe(error)
+            let place = line.map { "Line \($0 + 1) of SKILL.md" } ?? "The settings block"
+            let colon = problem.contains("mapping values are not allowed")
             add(.manifestYAMLError, .warning, "Settings block has a formatting error",
-                "Agents can’t read the name or description while the formatting is broken. \(problem)",
-                "Fix the YAML on the line shown. Quote values that contain `: ` or start with a special character.",
+                colon ? "\(place) has a colon that’s read as the start of another setting, so agents can’t read the skill’s name or description."
+                      : "\(place) can’t be read, so agents miss the skill’s name or description. \(problem)",
+                (colon ? "Put quotes around the whole value" : "Check the quotes and indentation") + (line.map { " on line \($0 + 1)." } ?? "."),
                 line: line.map { $0 + 1 })
             checkBody(&result, folderPaths: paths)
             return result

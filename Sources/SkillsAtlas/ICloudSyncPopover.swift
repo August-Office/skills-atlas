@@ -26,7 +26,7 @@ struct ICloudSyncPopover: View {
             }
 
             if !model.iCloudEnabled {
-                Text("Choose which personal skills to sync across Macs signed in to your Apple Account.")
+                Text("Keep your skills in step across your Macs.")
                     .foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
             } else if let error = model.iCloudError {
@@ -42,6 +42,7 @@ struct ICloudSyncPopover: View {
             HStack {
                 if model.iCloudEnabled {
                     Button("Turn Off") { Task { await model.disableICloud() } }
+                        .help("Stop syncing on this Mac. Your skills stay here.")
                         .help("Stop syncing. Skills already on this Mac stay where they are.")
                     Spacer()
                     Button("Choose Skills…") {

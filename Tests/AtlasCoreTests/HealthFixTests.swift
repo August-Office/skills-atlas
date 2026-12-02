@@ -84,6 +84,52 @@ struct HealthFixTests {
         #expect(try Data(contentsOf: folder.appending(path: "SKILL.md")) == Data(original.utf8))
     }
 
+    @Test(arguments: [
+        ("description: Use when planning. Triggers: \"plan the week\", standup", "Use when planning. Triggers: \"plan the week\", standup"),
+        ("description: Figma: make a canvas", "Figma: make a canvas"),
+        ("description: \"Use \"plan\" when asked\"", "Use \"plan\" when asked"),
+        ("description: \"plan\" or \"schedule\"", "\"plan\" or \"schedule\""),
+        ("description: 'Don't run: ever'", "Don't run: ever"),
+        ("description: @mentions and more", "@mentions and more"),
+        ("description: [Beta] Plans it: well", "[Beta] Plans it: well"),
+        ("description: Use when: asked\n  and also: later", "Use when: asked and also: later"),
+        ("description: It's a \"test\": yes", "It's a \"test\": yes"),
+    ])
+    func quotesAValueThatBreaksTheSettingsBlock(line: String, text: String) async throws {
+        let home = try Home()
+        defer { home.fixture.cleanUp() }
+        let original = "---\nname: planner\n# Kept.\n\(line)\nlicense: MIT\n---\n# Planner\n\nPlan it.\n"
+        let folder = try home.skill(".claude/skills/planner", manifest: original)
+        let (report, fixes) = try await home.fixes()
+        #expect(report.items(of: .invalidManifest).count == 1)
+        let fix = try #require(fixes.first)
+        #expect(!fix.resolvedItemIDs.isEmpty)
+        #expect(await home.library.applyHealthFixes(fixes).failures.isEmpty)
+
+        let manifest = try SkillManifest.read(Data(contentsOf: folder.appending(path: "SKILL.md")), fallback: "x")
+        #expect(manifest.description == text)
+        #expect(manifest.name == "planner")
+        #expect(manifest.metadata["license"] == "MIT")
+        #expect(try Self.text(folder.appending(path: "SKILL.md")).contains("# Kept.\n"))
+        #expect(try await home.report().1.items(of: .invalidManifest).isEmpty)
+    }
+
+    @Test(arguments: [
+        "allowed-tools: [Read, Grep",
+        "metadata:\n  a: b: c",
+        "description: one\ndescription: two",
+        "\tdescription: tabbed: x",
+        "description: \"never closed",
+        "description: fine\n   extra: - x\n- stray",
+    ])
+    func leavesASettingsBlockItCannotReadAlone(lines: String) async throws {
+        let home = try Home()
+        defer { home.fixture.cleanUp() }
+        try home.skill(".claude/skills/planner", manifest: "---\nname: planner\n\(lines)\n---\nPlan it.\n")
+        let (_, fixes) = try await home.fixes()
+        #expect(!fixes.contains { $0.changes.contains { $0.contains("quotes") } })
+    }
+
     @Test func preservesQuotedSettingsNextToAFieldThatNeedsRepair() async throws {
         let home = try Home()
         defer { home.fixture.cleanUp() }

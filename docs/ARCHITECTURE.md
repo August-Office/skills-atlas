@@ -77,6 +77,20 @@ Limits are 10,000 entries and 128 MB. Past either limit the fingerprint is `nil`
 
 `installTargets(for:project:)` picks the fewest install folders that cover a set of agents. It also reports any unrequested agents that read the same folder.
 
+## Installed by
+
+`SkillInstaller` answers who put a copy on this Mac: an agent (`.agent(Agent)`, for what the agent itself brings), Skills Atlas, the Skills CLI or iCloud. It is separate from who can read a copy (`SkillLocation.agents`) and from who published it (`provenance`).
+
+A scan sets `SkillLocation.attribution` from records only, using the same `installationDetails` code the review sheets use, so the two always agree:
+
+- Built-in roots (Codex `.system`, Cursor `skills-cursor`): the agent. Account-synced copies (`~/.claude/skills/synced`, one or two levels deep): the agent. Claude and Gemini plugins and the Codex plugin cache: the agent.
+- Personal and project copies: an Atlas install or iCloud restore receipt, else an entry in the Skills CLI lock. A link takes the record of the real folder it points at, when that folder is in the scan.
+- A personal copy with no record has no installer, whichever folder it sits in. Any tool can write to `~/.cursor/skills` or `~/.agents/skills`, so Atlas never guesses from the path.
+
+`Skill.installers` lists the installers of the active copies once each, agents first in registry order, then the Skills CLI, Atlas and iCloud. CLI and MCP output show them as `installedBy` (display name; a list per skill and one name per copy, omitted when unrecorded), and so does the inventory export. These are additive keys, so the inventory stays at `version: 1`.
+
+Built-in and account-synced copies belong to their agent. They can't be removed, edited or synced, and `Skill.comparableLocations` leaves them out of version comparisons and Health duplicate checks, so a same-named personal copy doesn't raise a conflict against them.
+
 ## Availability
 
 Atlas reports only what it can check:
@@ -221,7 +235,7 @@ One folder with `manifest.json` (`format: "skills-atlas.backup"`, `version`, `cr
 
 ### Inventory export
 
-`<name>.json` (`format: "skills-atlas.inventory"`) and `<name>.md`: agents, projects with their scopes, and every skill with its copies (path, scope, project, agents, version, fingerprints, local edits, link, source). Never file contents.
+`<name>.json` (`format: "skills-atlas.inventory"`) and `<name>.md`: agents, projects with their scopes, and every skill with its copies (path, scope, project, agents, version, fingerprints, local edits, link, source, installedBy). Skills carry an `installedBy` list too. Never file contents.
 
 ## Distribution
 
@@ -303,9 +317,15 @@ After an update or a rollback replaces a copy in `~/.agents/skills/<name>` or `<
 - A lock that is damaged, has duplicate keys, or has a version Atlas doesn't write is never changed.
 - Every backup saves the entry's old values (`lock` in `manifest.json`), so a rollback restores them, `updatedAt` included, and undoing a rollback does the same. Backups from before this change have no snapshot: the hash is worked out from the backup's files and the commit comes from its receipt, or is removed.
 
+## Welcome Tour and tips
+
+`WelcomeTour.swift` holds whether the Welcome Tour is up and which of its five steps it is on. `WelcomeTourView.swift` and `WelcomeTourSteps.swift` draw it over the library, using `WelcomeLibrary`, a summary of the person's own skills and agents built once per scan. The show-once rule is `WelcomeTourRecord.opensAtLaunch` in AtlasCore. It opens the tour when the saved record is `pending` (opened but not finished), or when there is no record and the library has no saved state yet. Someone updating from an older version has saved state and no record, so the tour stays closed for them. `startIfFirstLaunch` decides before the first scan writes that state. Finishing or skipping saves `seen`. Screenshot, fixture and performance runs never open the tour or save a record. While it is up, the library leaves the window and Sparkle doesn't start. Risky-skill notifications wait for it to close, and Health refreshes then.
+
+`InfoTip` (`InfoTip.swift`) moves background a person reads once behind an ⓘ: a tooltip on hover, a popover on click, and a VoiceOver hint. Its rule is that it never hides deletion, security or privacy consequences. Those stay on screen beside the control, where the person reads them before acting.
+
 ## Screenshot checks
 
-`scripts/snapshots.sh` renders the app's screens and compares them with the PNGs in `Tests/Snapshots`. It builds the debug app and runs the debug snapshot modes (`ATLAS_SNAPSHOTS`, `ATLAS_SNAPSHOT_ONLY`; see `LibraryView+Snapshots.swift`) for home, quickfind, highlight, health, activity, iCloud, narrow, sidebar and settings. The current references were reviewed on macOS 27.0.1 with a Retina display. Native controls and window chrome can differ on the macOS 15 CI runner. Modes that draw both appearances run once. Narrow, sidebar and settings draw one, so they run twice with `ATLAS_SNAPSHOT_APPEARANCE=light` and `dark`. The animated modes (orb, breath) and the ones that need the network or a project folder (routes, command, portability, promo) are left out. Tour repeats other modes, so it is left out too.
+`scripts/snapshots.sh` renders the app's screens and compares them with the PNGs in `Tests/Snapshots`. It builds the debug app and runs the debug snapshot modes (`ATLAS_SNAPSHOTS`, `ATLAS_SNAPSHOT_ONLY`; see `LibraryView+Snapshots.swift`) for home, quickfind, welcome, highlight, health, activity, iCloud, installers, narrow, sidebar and settings. The current references were reviewed on macOS 27.0.1 with a Retina display. Native controls and window chrome can differ on the macOS 15 CI runner. Modes that draw both appearances run once. Narrow, sidebar and settings draw one, so they run twice with `ATLAS_SNAPSHOT_APPEARANCE=light` and `dark`. The animated modes (orb, breath) and the ones that need the network or a project folder (routes, command, portability, promo) are left out. Tour repeats other modes, so it is left out too.
 
 Nothing reads the real home folder. `ATLAS_SNAPSHOT_FIXTURE` points at a copy of `Tests/Fixtures/SnapshotLibrary`, which holds a fake `home/` with a few skills for Claude Code and `.agents/skills`, plus a Claude transcript for the Activity screens. In that mode (debug builds only, see `FixtureMode.swift`):
 

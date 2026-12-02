@@ -20,6 +20,7 @@ struct SkillsAtlasApp: App {
         let library = LibraryModel()
         #endif
         _library = State(initialValue: library)
+        library.tour.startIfFirstLaunch(library.library)
         // The Quick Find shortcut works from any app, so it's registered at launch, not with a window.
         QuickFind.shared.register(model: library)
         RiskySkillNotifications.configure()
@@ -37,7 +38,11 @@ struct SkillsAtlasApp: App {
                 // from opening the library window at all.
                 .onAppear {
                     AtlasPerf.mark("first window appeared")
-                    AtlasPerf.measure("sparkle start") { updater.start() }
+                    // During the Welcome Tour a prompt would cover it, so Sparkle starts when that closes.
+                    if !library.tour.isPresented { AtlasPerf.measure("sparkle start") { updater.start() } }
+                }
+                .onChange(of: library.tour.isPresented) { _, touring in
+                    if !touring { updater.start() }
                 }
                 #if DEBUG
                 .fixtureStill()
@@ -46,27 +51,29 @@ struct SkillsAtlasApp: App {
         .defaultSize(width: 1180, height: 770)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("New Skill…") { library.creatingSkill = true }
+                // The menu can stay enabled for a moment after a sheet or the tour opens, so actions check too.
+                Button("New Skill…") { if !library.presentsSheet { library.creatingSkill = true } }
                     .keyboardShortcut("n")
                     .disabled(library.presentsSheet)
             }
             CommandGroup(after: .appInfo) {
-                Button("Check for Updates…") { updater.checkForUpdates() }
-                    .disabled(!updater.canCheckForUpdates)
+                Button("Check for Updates…") { if !library.tour.isPresented { updater.checkForUpdates() } }
+                    .disabled(!updater.canCheckForUpdates || library.tour.isPresented)
             }
             CommandGroup(after: .newItem) {
-                Button("Install from a Folder…") { library.chooseImport() }
+                Button("Install from a Folder…") { if !library.presentsSheet { library.chooseImport() } }
                     .keyboardShortcut("i", modifiers: [.command, .shift])
                     .disabled(library.presentsSheet)
-                Button("Review Plugin Cache…") { library.reviewingPluginCache = true }
+                Button("Review Plugin Cache…") { if !library.presentsSheet { library.reviewingPluginCache = true } }
                     .disabled(library.presentsSheet)
                 Button("Refresh Library") { Task { await library.refresh() } }
                     .keyboardShortcut("r")
-                    .disabled(library.loading)
+                    .disabled(library.loading || library.tour.isPresented)
             }
         }
 
         .commands { PortabilityCommands(model: library) }
+        .commands { WelcomeTourCommands(model: library) }
 
         Settings {
             SettingsView(model: library)
@@ -142,6 +149,7 @@ final class AppUpdater {
 @Observable
 final class LibraryModel {
     let library: Library
+    let tour = WelcomeTour()
     private(set) var skills: [Skill] = [] { didSet { skillsVersion &+= 1 } }
     /// Changes whenever `skills` is replaced. Views that cache what they work out from the catalog key
     /// on it, and reading it is what tells them to redraw when the catalog changes.
@@ -228,12 +236,12 @@ final class LibraryModel {
     /// setting the next one while the first is still up is ignored.
     var afterSheet: (() -> Void)?
 
-    /// True while one of the library window's sheets is up. Menu commands that open another sheet
+    /// True while one of the library window's sheets, or the Welcome Tour, is up. Menu commands that open another sheet
     /// are disabled meanwhile, so the same sheet can't be asked for twice.
     var presentsSheet: Bool {
         importing != nil || removing != nil || bulkRemoval != nil || editing != nil || creatingSkill
             || planRequest != nil || reviewingPluginCache || showingCollections || showingMatrix || portabilitySheet != nil
-            || tidyingUp || resolvingICloudConflicts || choosingICloudSkills
+            || tidyingUp || resolvingICloudConflicts || choosingICloudSkills || tour.isPresented
     }
 
     /// Skills that changed both here and in iCloud since they last matched, from the last sync pass.
@@ -408,6 +416,8 @@ final class LibraryModel {
            FileManager.default.fileExists(atPath: path) {
             project = URL(fileURLWithPath: path, isDirectory: true)
         }
+        // Risky skills found during the tour weren't announced over it; see handleRiskyNewSkills.
+        tour.onEnd = { [weak self] in self?.refreshHealth() }
     }
 
     func reload() async {
@@ -881,6 +891,9 @@ final class LibraryModel {
             suppressRiskyLocationIDs.subtract(seen)
             return
         }
+        // Announcing one can ask for permission to send notifications. Leave it for the pass that
+        // runs when the Welcome Tour closes.
+        guard !tour.isPresented else { return }
         let candidates = RiskyNewSkillDetector.candidates(
             known: known,
             skills: catalog.skills,

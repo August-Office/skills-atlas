@@ -29,6 +29,7 @@ struct TidyUpSheet: View {
                 Text(outcome == nil ? "Tidy Up" : undone ? "Tidy Up Undone" : "Tidied Up")
                     .atlasHeading()
                     .accessibilityAddTraits(.isHeader)
+                    .infoTip("Atlas tries each fix on a copy first. For identical copies, it keeps one folder and links your agents to it.")
                 Text(subtitle).foregroundStyle(AtlasColor.muted)
             }
             if let outcome {
@@ -36,13 +37,13 @@ struct TidyUpSheet: View {
             } else if let plan {
                 if plan.isEmpty {
                     AtlasCard(fill: AtlasColor.inset) {
-                        Text("Atlas found no automatic Health fixes or identical copies to combine.")
+                        Text("All tidy. There’s nothing to fix or combine.")
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(AtlasSpace.l)
                     }
                 } else {
                     list(plan)
-                    Text("Atlas tests each fix on a copy and backs up the skill before changing it. For identical copies, Atlas keeps one folder and links agents to it as needed. Extra copies go to the Trash. You can undo these changes.")
+                    Text("Extra copies go to the Trash. Every change is backed up and can be undone.")
                         .font(AtlasFont.caption)
                         .foregroundStyle(AtlasColor.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -177,6 +178,7 @@ struct TidyUpSheet: View {
             if let outcome {
                 if !undoTried, outcome.changedCount > 0 {
                     Button("Undo") { Task { await undo(outcome) } }
+                        .help("Put everything back as it was")
                         .buttonStyle(AtlasButtonStyle())
                         .disabled(working)
                 }

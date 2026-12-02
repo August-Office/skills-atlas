@@ -39,11 +39,11 @@ struct KeepOneCopySheet: View {
             } else {
                 if groups.count > 1 { versionPicker }
                 if let plan { preview(plan) } else {
-                    Text("Choose a version with a personal folder Atlas can keep. This version has only links, project copies or copies managed by their source.")
+                    Text("This version has no personal folder to keep. Choose another.")
                         .foregroundStyle(AtlasColor.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Text("Atlas links agents to the copy you keep. If an agent already reads that copy, its extra folder goes to the Trash. You can undo these changes.")
+                Text("Your agents link to the copy you keep. Other copies go to the Trash. You can undo this.")
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -236,6 +236,7 @@ struct KeepOneCopySheet: View {
             if let result {
                 if !undone, result.changedCount > 0 {
                     Button("Undo") { Task { await undo(result) } }
+                        .help("Put the copies back as they were")
                         .buttonStyle(AtlasButtonStyle())
                         .disabled(working)
                 }

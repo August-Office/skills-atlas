@@ -56,7 +56,7 @@ final class SourceBrowser {
     private func listGit(_ url: String, command: SkillsCLICommand?) async {
         let git: GitSource
         do { git = try GitSource(url: url) } catch {
-            fail("Paste a GitHub link, a git URL (https://, ssh:// or git@host:path), a website that publishes skills (example.com) or a Skills CLI command.")
+            fail("That doesn’t look like a source. Try a GitHub link, a Git URL, a website or a Skills CLI command.")
             return
         }
         listingName = git.displayName
@@ -64,7 +64,7 @@ final class SourceBrowser {
         let available = await GitSource.isGitAvailable()
         listingWorking = false
         guard available else {
-            fail("Git isn’t installed. Install the Xcode Command Line Tools, or use a GitHub link or ZIP file.")
+            fail("This needs Git. Install the Xcode Command Line Tools, or use a GitHub link or ZIP file.")
             return
         }
         await list(git, command: command)
@@ -179,10 +179,7 @@ struct DiscoverSourcesSection: View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Install From a Source").font(AtlasFont.label).accessibilityAddTraits(.isHeader)
-                Text("Paste a Git repository URL, a website that publishes skills, or a Skills CLI command. You can also choose a ZIP file or folder. Atlas reads pasted commands without running them. Choose Review to download a skill before installing it.")
-                    .font(AtlasFont.caption)
-                    .foregroundStyle(AtlasColor.muted)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .infoTip("Atlas reads pasted commands without running them. You review every skill before it’s installed.")
             }
             controls
             if browser.listingWorking {

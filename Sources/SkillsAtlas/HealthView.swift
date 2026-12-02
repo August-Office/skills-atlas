@@ -136,7 +136,7 @@ struct HealthView: View {
                 .foregroundStyle(AtlasColor.muted)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Available cleanup")
+                Text("Quick Fixes Ready")
                     .font(AtlasFont.section)
                 Text(tidy.summary)
                     .font(AtlasFont.caption)
@@ -178,7 +178,7 @@ struct HealthView: View {
 
     private var subtitle: String {
         if running || rescanning, report != nil { return "Checking again" }
-        guard report != nil, let checkedAt else { return "Find skills with missing files, conflicting copies or security warnings." }
+        guard report != nil, let checkedAt else { return "Checking your skills" }
         return "Last checked at \(checkedAt.formatted(date: .omitted, time: .shortened))"
     }
 
@@ -402,8 +402,9 @@ struct HealthView: View {
         let skills = Dictionary(model.skills.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return DetailGroup(title: "Reviewed (\(report.dismissed.count))", icon: "checkmark.seal") {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Reviewed items reappear when the skill changes. Manage trusted sources in Settings.")
+                Text("These come back if the skill changes.")
                     .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                    .infoTip("Manage trusted sources in Settings → Privacy & Security.")
                 ForEach(report.dismissed) { item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         SeverityBadge(severity: item.severity)
@@ -424,6 +425,7 @@ struct HealthView: View {
                         Spacer(minLength: AtlasSpace.s)
                         if item.trustedSource == nil {
                             Button("Show Again") { model.setHealthItems([item], reviewed: false) }
+                                .help("Move this back to the list of problems")
                                 .buttonStyle(AtlasButtonStyle())
                                 .fixedSize()
                         }
@@ -446,9 +448,6 @@ struct HealthView: View {
 
     private var checks: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Atlas runs these checks on each copy. It also reports conflicting versions, duplicates, broken links, shared names and scan errors.")
-                .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-                .fixedSize(horizontal: false, vertical: true)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 16, alignment: .topLeading)], alignment: .leading, spacing: 10) {
                 ForEach(SecurityCheck.all) { SecurityCheckRow(check: $0) }
             }
@@ -571,13 +570,20 @@ private struct HealthItemRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.title).font(AtlasFont.rowTitle).fixedSize(horizontal: false, vertical: true)
                     if !item.skillIDs.isEmpty { skillLinks }
-                    Text(atlasMessage: item.explanation).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-                        .fixedSize(horizontal: false, vertical: true)
+                    // With findings, the explanation is in them, one click away.
+                    if item.findings.isEmpty || item.suggestion.isEmpty {
+                        Text(atlasMessage: item.explanation).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if !item.suggestion.isEmpty {
                         Text(atlasMessage: item.suggestion)
                             .font(AtlasFont.caption)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 3)
+                    }
+                    if let managedNote {
+                        Text(managedNote).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -627,7 +633,7 @@ private struct HealthItemRow: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(item.findings) { FindingRow(finding: $0, folder: folder) }
+            ForEach(item.findings) { FindingRow(finding: $0, folder: folder, compact: repeatsTitle) }
             if item.paths.count > 1 {
                 ForEach(item.paths, id: \.self) { path in
                     HStack {
@@ -686,6 +692,31 @@ private struct HealthItemRow: View {
         skills.lazy.flatMap(\.locations).first { item.paths.contains($0.folder.path) }
     }
 
+    /// The copy to edit: the first the person owns outright. An item can list a link to it first, or
+    /// only links to it.
+    private var editableLocation: SkillLocation? {
+        let copies = skills.flatMap(\.locations)
+        let affected = copies.filter { item.paths.contains($0.folder.path) }
+        let originals = Set(affected.filter(\.linked).map(\.resolvedFolder))
+        return affected.first(where: \.canBeFixedByAtlas)
+            ?? copies.first { $0.canBeFixedByAtlas && originals.contains($0.resolvedFolder) }
+    }
+
+    /// Where to fix a skill file Atlas can't edit, because its owner would overwrite the change.
+    private var managedNote: String? {
+        guard [.invalidManifest, .missingMetadata, .missingReferencedFile].contains(item.kind),
+              editableLocation == nil, let location = affectedLocation else { return nil }
+        return switch location.attribution {
+        case .plugin(let agent), .cache(let agent):
+            "This skill comes from a \(agent == .gemini ? "Gemini CLI extension" : "\(agent.name) plugin"). Update it or tell its author, since an update would replace your edit."
+        case .account(let agent):
+            "\(agent.name) syncs this skill from your account. Fix it there, since the next sync would replace your edit."
+        case .builtIn(let agent):
+            "This skill is built into \(agent.name). A fix has to come with an update to \(agent.name)."
+        default: nil
+        }
+    }
+
     private var recommendedAction: (title: String, perform: () -> Void)? {
         switch item.kind {
         case .duplicatePackage, .nameCollision:
@@ -700,8 +731,14 @@ private struct HealthItemRow: View {
                 return ("Review Security", { openSkill(skill.id, .security, location.id) })
             }
         case .invalidManifest, .missingMetadata, .missingReferencedFile, .manifestSuggestions:
-            if let location = affectedLocation, !location.linked, [.personal, .project].contains(location.scope) {
+            if let location = editableLocation {
                 return ("Edit Instructions…", { model.edit(location) })
+            }
+            // The original of a linked copy, outside the folders Atlas scans.
+            if let location = affectedLocation, location.linked, [.personal, .project].contains(location.scope) {
+                return ("Reveal Original", {
+                    NSWorkspace.shared.activateFileViewerSelecting([location.resolvedFolder.appending(path: "SKILL.md")])
+                })
             }
         case .oversizedPackage:
             if let skill = skills.first, let location = affectedLocation {
@@ -736,9 +773,16 @@ private struct HealthItemRow: View {
 
     private var hasDetails: Bool { !item.findings.isEmpty || item.paths.count > 1 }
 
+    /// One finding that says what the row already says: its details leave out the title and advice.
+    private var repeatsTitle: Bool {
+        item.findings.count == 1 && item.findings[0].title == item.title && item.findings[0].suggestion == item.suggestion
+    }
+
     private var detailLabel: String {
         var parts: [String] = []
-        if !item.findings.isEmpty { parts.append("\(item.findings.count) \(item.findings.count == 1 ? "Finding" : "Findings")") }
+        if repeatsTitle {
+            parts.append("Details")
+        } else if !item.findings.isEmpty { parts.append("\(item.findings.count) \(item.findings.count == 1 ? "Finding" : "Findings")") }
         if item.paths.count > 1 { parts.append("\(item.paths.count) Folders") }
         return parts.joined(separator: ", ")
     }
@@ -794,7 +838,7 @@ private extension View {
             Button("Trust Source") { model.setHealthSource(name, trusted: true) }
             Button("Cancel", role: .cancel) {}
         } message: { name in
-            Text("Health will move warnings and notes for copies from \(name) to Reviewed, including in future updates. Critical findings still appear unless you mark them as reviewed. You can remove trust in Settings.")
+            Text("Warnings and notes from \(name) move to Reviewed, including after updates. Critical findings still appear. You can remove trust in Settings → Privacy & Security.")
         }
     }
 }

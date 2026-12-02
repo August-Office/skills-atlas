@@ -263,7 +263,7 @@ extension LibraryView {
                 countOpacity: value == .cache ? Self.quietCountOpacity : 1
             )
         }
-        .help(agent.map(agentHelp) ?? "")
+        .help(agent.map(agentHelp) ?? value.help)
         .buttonStyle(SidebarButtonStyle(selected: selected, focused: selected && sidebarFocused, namespace: sidebarSelection))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

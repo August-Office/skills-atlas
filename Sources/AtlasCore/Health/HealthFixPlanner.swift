@@ -48,7 +48,7 @@ public struct HealthFix: Identifiable, Sendable {
 enum HealthFixPlanner {
     /// Rules Atlas has a fix for. Health shows a Fix button only when an item has one of these.
     static let fixableRules: Set<FindingRule> = [
-        .manifestByteOrderMark, .manifestMissingFrontmatter, .manifestMissingName, .manifestMissingDescription,
+        .manifestByteOrderMark, .manifestYAMLError, .manifestMissingFrontmatter, .manifestMissingName, .manifestMissingDescription,
         .manifestInvalidName, .manifestNameTooLong, .manifestNameMismatch, .manifestDescriptionTooLong,
         .manifestCompatibilityLength, .manifestUnknownField, .manifestInvalidFieldType,
         .bidiControl, .invisibleTag, .zeroWidth, .hiddenComment, .unrestrictedShell, .interpreterShell,
@@ -365,6 +365,10 @@ struct ManifestEditor {
         }
         guard let range = frontmatter else { return changes }
         var block = Array(lines[range])
+        if rules.contains(.manifestYAMLError), let repaired = Self.quoteBrokenValues(in: block) {
+            block = repaired.block
+            changes += repaired.keys.map { "Put quotes around `\($0)` so it’s read as text" }
+        }
         // The line editor can preserve neighboring fields only if it recognizes every key.
         // YAML also accepts quoted keys, flow mappings and explicitly marked complex keys.
         let values: [String: Any]
@@ -494,6 +498,60 @@ struct ManifestEditor {
             let index = key == "name" ? 0 : key == "description" ? (fieldRange("name", in: block)?.upperBound ?? 0) : block.count
             block.insert(line, at: index)
         }
+    }
+
+    /// Quotes each value that stops the block from parsing, such as a description with `: ` in it.
+    /// Nil unless every field then reads as the text the author typed, so a block that's broken in
+    /// any other way stays as it is.
+    static func quoteBrokenValues(in block: [String]) -> (block: [String], keys: [String])? {
+        guard (try? Yams.compose(yaml: block.joined(separator: "\n"))) == nil else { return nil }
+        var result = block
+        var texts: [String: String] = [:]
+        var keys: [String] = []
+        for key in block.compactMap(topLevelKey) {
+            guard let range = fieldRange(key, in: result),
+                  (try? Yams.compose(yaml: result[range].joined(separator: "\n"))) == nil,
+                  let text = brokenValue(key, lines: Array(result[range])) else { continue }
+            result.replaceSubrange(range, with: ["\(key): \(quoted(text))"])
+            texts[key] = text
+            keys.append(key)
+        }
+        guard !keys.isEmpty,
+              let node = try? Yams.compose(yaml: result.joined(separator: "\n")),
+              let fields = SafeYAML.construct(node) as? [String: Any],
+              texts.allSatisfy({ fields[$0.key] as? String == $0.value }) else { return nil }
+        return (result, keys)
+    }
+
+    /// The text a person meant by a one-line value YAML can't read, or by a description that
+    /// continues on indented lines. Nil when it could be anything else, such as a list.
+    private static func brokenValue(_ key: String, lines: [String]) -> String? {
+        let prose = key == "description"
+        guard let colon = lines[0].firstIndex(of: ":") else { return nil }
+        let rest = lines.dropFirst()
+        guard rest.isEmpty || prose, rest.allSatisfy({ line in
+            let text = line.trimmingCharacters(in: .whitespaces)
+            return line.hasPrefix(" ") && !text.isEmpty && !text.hasPrefix("- ") && !text.hasPrefix("#")
+        }) else { return nil }
+        let parts = [String(lines[0][lines[0].index(after: colon)...])] + rest
+        let value = parts.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
+        guard let first = value.first, !"|>".contains(first) else { return nil }
+        // A list, a mapping or a comment may be meant to be one. A description never is.
+        guard prose || (!"[{&*!".contains(first) && !value.contains(" #")) else { return nil }
+        guard first == "\"" || first == "'" else { return value }
+        // Quotes inside quotes: the outer pair is the author's, the inner ones are text.
+        guard rest.isEmpty, !value.contains("\\") else { return nil }
+        guard value.count > 1, value.last == first else { return value.filter { $0 == first }.count > 1 ? value : nil }
+        let inner = String(value.dropFirst().dropLast())
+        // `"a" or "b"` starts and ends with a quote, but not the same pair.
+        return inner.firstMatch(of: /^[^"']*["']\s[^"']*\s["'][^"']*$/) == nil ? inner : value
+    }
+
+    /// A one-line quoted scalar. Yams wraps long values, which would reflow the author's line.
+    private static func quoted(_ text: String) -> String {
+        text.contains("\"") || text.contains("\\")
+            ? "'" + text.replacingOccurrences(of: "'", with: "''") + "'"
+            : "\"" + text + "\""
     }
 
     static func remove(_ key: String, from block: inout [String]) {

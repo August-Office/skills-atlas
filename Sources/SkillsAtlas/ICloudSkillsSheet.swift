@@ -31,7 +31,7 @@ struct ICloudSkillsSheet: View {
         VStack(alignment: .leading, spacing: AtlasSpace.l) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Choose Skills to Sync").atlasHeading().accessibilityAddTraits(.isHeader)
-                Text("Checked skills sync with your other Macs signed in to the same Apple Account.")
+                Text("Checked skills sync with your other Macs.")
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -40,11 +40,12 @@ struct ICloudSkillsSheet: View {
             Toggle(isOn: $syncNewSkills) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Sync new skills automatically").font(AtlasFont.label)
-                    Text("When this is on, Atlas syncs new skills you add directly to a personal skills folder. Atlas skips skills you leave unchecked here.")
+                    Text("New skills in your personal folders, except ones you uncheck here.")
                         .font(AtlasFont.caption)
                         .foregroundStyle(AtlasColor.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .toggleStyle(.switch)
             .controlSize(.small)
@@ -83,7 +84,7 @@ struct ICloudSkillsSheet: View {
             VStack(alignment: .leading, spacing: AtlasSpace.xs) {
                 Text(changeSummary).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
                 if !toStop.isEmpty {
-                    Label("Unchecking a synced skill removes it from iCloud. Each Mac keeps the copy it has.", systemImage: "icloud.slash")
+                    Label("Unchecked skills leave iCloud. Each Mac keeps its copy.", systemImage: "icloud.slash")
                         .font(AtlasFont.caption)
                         .foregroundStyle(AtlasColor.muted)
                         .fixedSize(horizontal: false, vertical: true)

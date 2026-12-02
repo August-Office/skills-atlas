@@ -78,6 +78,9 @@ enum SnapshotCapture {
     /// taken again every 0.4 seconds for up to 10 seconds, long enough for a Mission Control visit
     /// to end. Returns false when no matching image could be taken.
     private static func screenCapture(_ window: NSWindow, to url: URL) -> Bool {
+        // The window server gives no window images while the screen is locked, so don't wait for one.
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        if session?["CGSSessionScreenIsLocked"] as? Bool == true { return false }
         let scale = window.backingScaleFactor
         // screencapture photographs a sheet together with the window it's attached to.
         let frame = (window.sheetParent ?? window).frame

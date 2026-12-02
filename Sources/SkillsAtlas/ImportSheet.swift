@@ -132,7 +132,7 @@ struct ImportSheet: View {
             Button("Cancel", role: .cancel) {}
             Button("\(action) Anyway", role: .destructive) { Task { await install() } }
         } message: {
-            Text("Atlas found \(criticalCount) critical \(criticalCount == 1 ? "pattern" : "patterns") in this skill. Read the findings and the files they point to before an agent uses it.")
+            Text("Atlas found \(criticalCount) critical \(criticalCount == 1 ? "pattern" : "patterns") in this skill. Read the findings before an agent uses it.")
         }
         .task(id: destinationKey) {
             guard !isReinstall else { return }
@@ -227,7 +227,7 @@ struct ImportSheet: View {
                     Text(abbreviatedPath(location.folder))
                         .font(AtlasFont.mono)
                         .textSelection(.enabled)
-                    Text("Atlas backs up this copy before reinstalling. You can restore it from Versions.")
+                    Text("This copy is backed up first.")
                         .font(AtlasFont.caption)
                         .foregroundStyle(AtlasColor.muted)
                 }
@@ -319,7 +319,7 @@ struct ImportSheet: View {
                 AtlasDivider()
                 VStack(alignment: .leading, spacing: AtlasSpace.s) {
                     if let linkedPlan, let place = destinations[linkedPlan.real.agent] {
-                        Label("One copy goes in \(abbreviatedPath(place.deletingLastPathComponent())). The other \(linkedPlan.links.count == 1 ? "folder links" : "\(linkedPlan.links.count) folders link") to it. Each agent sees updates to that copy.",
+                        Label("One copy goes in \(abbreviatedPath(place.deletingLastPathComponent())). The other \(linkedPlan.links.count == 1 ? "folder links" : "\(linkedPlan.links.count) folders link") to it.",
                               systemImage: "link")
                             .font(AtlasFont.caption)
                             .foregroundStyle(AtlasColor.muted)

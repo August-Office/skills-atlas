@@ -14,6 +14,8 @@ struct AgentLogo: View {
 
     @Environment(\.colorScheme) private var colorScheme
     let agent: Agent
+    /// Replaces the agent's name on hover, where the logo stands for more than the agent.
+    var help: String?
 
     var body: some View {
         Group {
@@ -29,7 +31,7 @@ struct AgentLogo: View {
         .frame(width: Self.side, height: Self.side)
         // Hovering anywhere in the square, not just the drawn pixels, names the agent.
         .contentShape(Rectangle())
-        .help(agent.name)
+        .help(help ?? agent.name)
         .accessibilityHidden(true)
     }
 

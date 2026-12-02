@@ -216,6 +216,9 @@ public actor Library {
             catch { issues.append(ScanIssue(.history, path: historyFile.path, "Atlas couldn’t save its history. \(error.localizedDescription)")) }
         }
 
+        let details = installationDetails(for: locations, project: project, history: history)
+        for index in locations.indices { locations[index].attribution = details[locations[index].id]?.attribution }
+
         // A partial scan keeps the cached manifests of the roots it skipped.
         scannedManifests = skipsRoots ? scannedManifests.merging(nextManifests) { $1 } : nextManifests
         return Catalog(skills: SkillGrouping.group(locations), issues: issues)

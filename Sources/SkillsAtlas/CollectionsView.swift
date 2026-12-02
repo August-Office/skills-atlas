@@ -124,6 +124,7 @@ struct CollectionsView: View {
                 items(collection)
                 HStack(spacing: 8) {
                     Button("Add Selected Skill") { addSelected(to: collection) }
+                        .help("Add the skill selected in the library")
                         .disabled(selectedSkill == nil || selectedSkill.map { contains($0, in: collection) } == true)
                         .help(selectedSkill.map { "Add \($0.manifest.name)" } ?? "Select a skill in the library first.")
                     Button("Apply To…") {
@@ -149,7 +150,7 @@ struct CollectionsView: View {
             ContentUnavailableView {
                 Label("No Collection Selected", systemImage: "square.stack")
             } description: {
-                Text("Create a collection, then add skills from the library.")
+                Text("Make a set of skills to install or share together.")
             }
         }
     }
@@ -157,7 +158,7 @@ struct CollectionsView: View {
     private func items(_ collection: SkillCollection) -> some View {
         AtlasCard {
             if collection.items.isEmpty {
-                Text("Add skills here, or right-click a skill in the library and choose Add to Collection.")
+                Text("Right-click a skill and choose Add to Collection.")
                     .foregroundStyle(AtlasColor.muted)
                     .multilineTextAlignment(.center)
                     .padding(20)
