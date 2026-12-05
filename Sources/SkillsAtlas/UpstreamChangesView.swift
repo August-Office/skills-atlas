@@ -126,7 +126,9 @@ struct UpstreamChangesSection: View {
         return HStack(spacing: AtlasSpace.m) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(name).font(AtlasFont.rowTitle).lineLimit(1)
-                Text(item.repository).font(AtlasFont.mono).foregroundStyle(AtlasColor.muted).lineLimit(1)
+                Text("\(item.repository) · \(InstructionView.shortPath(item.candidate.location))")
+                    .font(AtlasFont.mono).foregroundStyle(AtlasColor.muted).lineLimit(1).truncationMode(.middle)
+                    .help(item.candidate.location.folder.path)
                 Text(item.evidence)
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
@@ -153,7 +155,9 @@ struct UpstreamChangesSection: View {
     private func movedRow(_ item: UpstreamChanges.Moved) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(item.candidate.location.manifest.name).font(AtlasFont.rowTitle).lineLimit(1)
-            Text(item.repository).font(AtlasFont.mono).foregroundStyle(AtlasColor.muted).lineLimit(1)
+            Text("\(item.repository) · \(InstructionView.shortPath(item.candidate.location))")
+                    .font(AtlasFont.mono).foregroundStyle(AtlasColor.muted).lineLimit(1).truncationMode(.middle)
+                    .help(item.candidate.location.folder.path)
             Text("Moved to \(item.newPath.isEmpty ? "the repository root" : item.newPath). Atlas can’t update it from the old folder.")
                 .font(AtlasFont.caption)
                 .foregroundStyle(AtlasColor.muted)
