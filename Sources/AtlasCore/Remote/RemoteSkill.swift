@@ -131,6 +131,8 @@ public struct RemoteListing: Sendable {
     public var warnings: [String]
     /// Commit or tree the listing was read from, when known.
     public var revision: String?
+    /// The name a skills.sh pack gives itself, when its index has one.
+    public var title: String? = nil
 }
 
 /// A place skills come from. Listing and staging only happen when the person asks.
