@@ -286,7 +286,7 @@ struct UpdatesView: View {
             switch status.state {
             case .updateAvailable: return 0
             case .failed, .notFound: return 1
-            case .upToDate: return 2
+            case .upToDate, .pinned: return 2
             }
         }
         return store.candidates.enumerated().sorted { a, b in
@@ -333,7 +333,7 @@ struct UpdatesView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .help(candidate.reference.path.isEmpty ? candidate.location.folder.path
-                          : "\(candidate.reference.path) in \(candidate.reference.owner)/\(candidate.reference.repo)\(candidate.lockEntry != nil ? ", installed with the Skills CLI" : "")")
+                          : "\(candidate.reference.path) in \(candidate.reference.owner)/\(candidate.reference.repo)\(installedWith(candidate))")
                 if !updated, case .failed(let reason) = status?.state {
                     Text(reason)
                         .font(AtlasFont.caption)
@@ -342,8 +342,8 @@ struct UpdatesView: View {
                 }
             }
             Spacer(minLength: 8)
-            if !updated, local != .unmodified {
-                tag(local == .modified ? "Local Changes" : "No Install Record",
+            if !updated, local != .unmodified, !isPinned(status) {
+                tag(local == .modified ? "Local Changes" : candidate.gitHubCLI != nil ? "Edits Unknown" : "No Install Record",
                     help: local == .modified ? "Edited after install. Updating asks what to keep."
                         : "Atlas can’t tell whether you edited this copy. It asks before updating.")
             }
@@ -370,6 +370,16 @@ struct UpdatesView: View {
         }
         .padding(.horizontal, AtlasSpace.l)
         .padding(.vertical, 10)
+    }
+
+    private func installedWith(_ candidate: UpdateCandidate) -> String {
+        if candidate.lockEntry != nil { return ", installed with the Skills CLI" }
+        return candidate.gitHubCLI != nil ? ", installed with GitHub CLI" : ""
+    }
+
+    private func isPinned(_ status: UpdateStatus?) -> Bool {
+        if case .pinned? = status?.state { return true }
+        return false
     }
 
     private func sourceLine(_ candidate: UpdateCandidate) -> String {
@@ -402,6 +412,9 @@ struct UpdatesView: View {
                     Label("Not Found", systemImage: "questionmark.circle")
                         .help("The repository no longer has this skill at \(status.remotePath ?? "the recorded folder")")
                 case .failed: Label("Can’t Check", systemImage: "exclamationmark.triangle")
+                case .pinned(let ref):
+                    Label("Pinned to \(ref)", systemImage: "pin")
+                        .help("Installed with gh skill install --pin, so Atlas doesn’t check it for updates")
                 }
             } else {
                 Label("Not Checked", systemImage: "circle.dashed")

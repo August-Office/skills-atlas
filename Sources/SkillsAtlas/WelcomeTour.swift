@@ -332,6 +332,7 @@ struct WelcomeLibrary: Equatable {
         case .agent(let agent): .agent(agent)
         case .atlas: .atlas
         case .skillsCLI: .symbol("terminal")
+        case .githubCLI: .symbol("chevron.left.forwardslash.chevron.right")
         case .iCloud: .symbol("icloud")
         }
     }
@@ -341,6 +342,7 @@ struct WelcomeLibrary: Equatable {
         case .agent(let agent): "Came with \(agent.name) or its plugins"
         case .atlas: "Installed with Skills Atlas"
         case .skillsCLI: "Installed with the Skills CLI"
+        case .githubCLI: "Installed with GitHub CLI"
         case .iCloud: "Synced from another Mac"
         }
     }
@@ -350,7 +352,7 @@ struct WelcomeLibrary: Equatable {
         case .builtIn: "built in"
         case .plugin, .cache: "from plugins"
         case .account: "synced"
-        case .atlas, .atlasManaged, .skillsCLI, .iCloud: ""
+        case .atlas, .atlasManaged, .skillsCLI, .githubCLI, .iCloud: ""
         }
     }
 

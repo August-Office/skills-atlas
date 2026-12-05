@@ -43,7 +43,7 @@ A name is not an identity, because two authors can publish skills with the same 
 
 1. their package fingerprints match (identical content),
 2. they resolve to the same folder (a link and its target),
-3. they come from the same known source: `github.com/owner/repo` from an Atlas receipt or a Skills CLI lock file, or `plugin:name@marketplace`.
+3. they come from the same known source: `github.com/owner/repo` from an Atlas receipt, a Skills CLI lock file or GitHub CLI's `github-repo` metadata, or `plugin:name@marketplace`. A GitHub CLI copy from another host (`*.ghe.com`) keeps its host in the key, so it stays a different source.
 
 Copies with no known source join the name's only attributed group. When two or more distinct sources share a name, the groups stay separate. Their IDs become `name@source`, and an unattributed copy that matches neither gets `name@local-<fingerprint prefix>`.
 
@@ -79,15 +79,17 @@ Limits are 10,000 entries and 128 MB. Past either limit the fingerprint is `nil`
 
 ## Installed by
 
-`SkillInstaller` answers who put a copy on this Mac: an agent (`.agent(Agent)`, for what the agent itself brings), Skills Atlas, the Skills CLI or iCloud. It is separate from who can read a copy (`SkillLocation.agents`) and from who published it (`provenance`).
+`SkillInstaller` answers who put a copy on this Mac: an agent (`.agent(Agent)`, for what the agent itself brings), Skills Atlas, the Skills CLI, GitHub CLI or iCloud. It is separate from who can read a copy (`SkillLocation.agents`) and from who published it (`provenance`).
 
 A scan sets `SkillLocation.attribution` from records only, using the same `installationDetails` code the review sheets use, so the two always agree:
 
 - Built-in roots (Codex `.system`, Grok Build `skills-cursor`): the agent. Account-synced copies (`~/.claude/skills/synced`, one or two levels deep): the agent. Claude and Gemini plugins and the Codex plugin cache: the agent.
-- Personal and project copies: an Atlas install or iCloud restore receipt, else an entry in the Skills CLI lock. A link takes the record of the real folder it points at, when that folder is in the scan.
+- Personal and project copies: an Atlas install or iCloud restore receipt, else an entry in the Skills CLI lock, else GitHub CLI's record in SKILL.md (below), else a receipt Atlas wrote when it updated the copy. A link takes the record of the real folder it points at, when that folder is in the scan.
 - A personal copy with no record has no installer, whichever folder it sits in. Any tool can write to `~/.cursor/skills` or `~/.agents/skills`, so Atlas never guesses from the path.
 
-`Skill.installers` lists the installers of the active copies once each, agents first in registry order, then the Skills CLI, Atlas and iCloud. CLI and MCP output show them as `installedBy` (display name; a list per skill and one name per copy, omitted when unrecorded), and so does the inventory export. These are additive keys, so the inventory stays at `version: 1`.
+`gh skill install` keeps no lock of its own for this. It re-serialises the frontmatter with `github-repo` (`https://<host>/<owner>/<repo>`), `github-repo-id`, `github-ref`, `github-tree-sha`, `github-path` and, with `--pin`, `github-pinned` in the `metadata` map; a local install gets `local-path`. A copy counts as GitHub CLI's when it has `github-repo` and a valid `github-tree-sha`, or `local-path` (`GitHubCLIRecord`). gh also writes every GitHub install into `~/.agents/.skill-lock.json`, so a lock entry with the same repository, folder and tree SHA as the copy's metadata is gh's, not the Skills CLI's. The Skills CLI never writes these keys, and a tree SHA can't name the folder that contains it, so the match can't come from a published SKILL.md that happens to carry gh's keys.
+
+`Skill.installers` lists the installers of the active copies once each, agents first in registry order, then the Skills CLI, GitHub CLI, Atlas and iCloud. CLI and MCP output show them as `installedBy` (display name; a list per skill and one name per copy, omitted when unrecorded), and so does the inventory export. These are additive keys, so the inventory stays at `version: 1`.
 
 Built-in and account-synced copies belong to their agent. They can't be removed, edited or synced, and `Skill.comparableLocations` leaves them out of version comparisons and Health duplicate checks, so a same-named personal copy doesn't raise a conflict against them.
 
@@ -312,12 +314,23 @@ Skills installed by the `skills` CLI are read from `~/.agents/.skill-lock.json` 
 
 ## Updates, backups and rollback
 
-1. `Library.updateCandidates(in:project:)` finds copies with a GitHub receipt, a legacy skills.sh/GitHub origin, or a CLI lock entry.
+1. `Library.updateCandidates(in:project:)` finds copies with a GitHub receipt, a legacy skills.sh/GitHub origin, a CLI lock entry, or GitHub CLI metadata for a github.com repository.
 2. `UpdateChecker.check` makes one trees call per repository and ref and compares the folder's tree SHA with the recorded one. Local modifications come from the receipt fingerprint, or the CLI tree hash; when neither exists the state is `unknown` and treated as modified.
 3. `UpdateChecker.plan` stages the new version and diffs it against the current copy (`PackageDifference`, with Myers line diffs).
 4. `Library.applyUpdate(_:decision:)` refuses `.update` when the copy has (or may have) local changes; `.overwriteLocalChanges` and `.keepBoth` (a pinned, never-pruned backup of the edits) are explicit. It re-checks the local fingerprint, backs up, stages next to the target, checks the staged fingerprint, writes the receipt, swaps with `renamex_np(RENAME_SWAP)`, then verifies the swapped-out folder is the one it backed up and swaps back if not. Links are never replaced. Last, it syncs the CLI lock (below).
 
 Backups live in `stateDirectory/backups/<skill>/<epoch-ms>-<fingerprint prefix>/` with `package/` and `manifest.json`. `BackupPolicy` keeps 5 unpinned versions per skill and 200 MB in total, pruning oldest first and never the backup just taken. `rollback(location:to:)` backs up the current copy first (so a rollback can be undone), restores through the same swap, and records `restoredFrom`. `compare` works between any two folders, a copy and a staged version, or a copy and a backup.
+
+### GitHub CLI copies
+
+Checked the way `gh skill update` does it (cli/cli `pkg/cmd/skills/update`, read on 2026-12-05):
+
+- A copy with `github-pinned` isn't checked. Its state is `pinned(ref)`, the Updates list shows "Pinned to <ref>", and Update All leaves it out.
+- The rest follow the latest release, else the default branch, whatever `github-ref` says: `GET /repos/{o}/{r}` (ID and default branch), then `GET /repos/{o}/{r}/releases/latest` (a 404 means no release), once per repository. A recorded `github-repo-id` that no longer matches fails the check, so a reused owner/name isn't trusted. Then one trees call as usual, compared with `github-tree-sha`.
+- Local edits: gh rewrites the frontmatter, so the copy never has the upstream bytes. Offline, Atlas removes gh's lines from the `metadata` block and compares the folder's tree SHA. That matches when only lines were added, as Atlas writes them. Otherwise, only when an update is available, it reads the installed tree (`git/trees/{github-tree-sha}`) and SKILL.md's blob: any other file that differs, or a different body, is `modified`; equal frontmatter values (gh's keys left out, timestamps compared as text) are `unmodified`; different values are `unknown`, since they can come from gh's YAML rewrite. gh writes every file 0644, so modes aren't compared.
+- After an Atlas receipt for the same tree SHA exists (from an update), its fingerprint decides instead.
+- `plan` writes gh's keys into the staged SKILL.md before the diff, so the review shows them: the new `github-tree-sha`, the ref it checked (`refs/tags/<tag>` or `refs/heads/<branch>`), and `github-repo`, `github-repo-id` and `github-path` as recorded. `github-owner`, `github-sha` and `github-pinned` are removed, as gh does when it rewrites. The edit is line by line inside the `metadata` block (`GitHubCLIFrontmatter`), so comments, quoting, key order and nested maps stay. A block Atlas can't edit that way (a flow map, an anchor, tabs, duplicate keys) is left as published, and the copy then reads as managed by Atlas. A copy in `~/.agents/skills` also gets gh's lock entry synced, as below.
+- Copies on other hosts aren't checked: the GitHub client only talks to api.github.com.
 
 ### Keeping the Skills CLI lock in step
 

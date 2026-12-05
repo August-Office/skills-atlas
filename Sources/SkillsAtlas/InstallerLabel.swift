@@ -8,7 +8,7 @@ extension SkillInstallAttribution {
     /// A few words for a list row, beside the installer's mark.
     var shortLabel: String {
         switch self {
-        case .atlas, .atlasManaged, .skillsCLI, .iCloud: installer.name
+        case .atlas, .atlasManaged, .skillsCLI, .githubCLI, .iCloud: installer.name
         case .plugin(let agent): agent == .gemini ? "\(agent.name) extension" : "\(agent.name) plugin"
         case .cache(let agent): "\(agent.name) cache"
         case .builtIn, .account: caption(linked: false)
@@ -20,6 +20,7 @@ extension SkillInstallAttribution {
         case .atlas: linked ? "Original installed by Skills Atlas" : "Installed by Skills Atlas"
         case .atlasManaged: linked ? "Original managed by Skills Atlas" : "Managed by Skills Atlas"
         case .skillsCLI: linked ? "Original installed by Skills CLI" : "Installed by Skills CLI"
+        case .githubCLI: linked ? "Original installed by GitHub CLI" : "Installed by GitHub CLI"
         case .iCloud: linked ? "Original restored from iCloud" : "Restored from iCloud"
         case .plugin(let agent): agent == .gemini ? "Provided by a Gemini CLI extension" : "Provided by a \(agent.name) plugin"
         case .cache(let agent): "Cached by \(agent.name). This copy may be inactive."
@@ -115,7 +116,7 @@ struct InstallerMark: View {
         Group {
             switch installer {
             case .agent(let agent): AgentLogo(agent: agent, help: help)
-            case .atlas, .skillsCLI, .iCloud: Self.image(for: installer).font(AtlasFont.caption)
+            case .atlas, .skillsCLI, .githubCLI, .iCloud: Self.image(for: installer).font(AtlasFont.caption)
             }
         }
         .frame(width: AgentLogo.side, height: AgentLogo.side)
@@ -128,6 +129,7 @@ struct InstallerMark: View {
         case .agent(let agent): AgentLogo.menuImage(for: agent)
         case .atlas: Image(nsImage: MenuBarOrb.image(alert: false, points: Int(AgentLogo.side)))
         case .skillsCLI: Image(systemName: "terminal")
+        case .githubCLI: Image(systemName: "chevron.left.forwardslash.chevron.right")
         case .iCloud: Image(systemName: "icloud")
         }
     }
