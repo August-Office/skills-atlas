@@ -1,6 +1,6 @@
 # Roadmap
 
-Status as of 2026-11-24. "Done" means implemented, covered by tests, and checked on a real library where noted. Source code alone doesn't count.
+Status as of 2026-12-05. "Done" means implemented, covered by tests, and checked on a real library where noted. Source code alone doesn't count.
 
 ## Phase 1: Foundation (done, except UI verification)
 
@@ -64,11 +64,13 @@ Sources and constraints are in [research/activity-and-discovery.md](research/act
 | ZIP archives | Done | Own reader. Traversal, absolute paths, links, special files, duplicates, case collisions, entry-count and size bombs rejected. Tested, including an archive made by `ditto`. |
 | Remote metadata | Done | Name, description, author, repository, licence, version, last updated (commit date), installs (skills.sh), `compatibility` verbatim (nil = unknown), installed status by provenance key and name. Repository-level licence isn't fetched (it would cost a REST call). |
 | Provenance receipts | Done | Source kind, repository, path, ref, commit, tree SHA, version, dates, fingerprint. Old `catalog.json` decodes (tested). |
-| Skills CLI lock files | Done | Global v3 and project v1–2, with offline local-modification checks. The `computedHash` port matches a hash written by `skills@1.9.0` (pinned in `SkillsCLIHashTests`). |
+| Skills CLI lock files | Done | Global v3 (v1 and v2 migrated on read, as the CLI does since 1.10.0) and project v1–2, with offline local-modification checks. The `computedHash` port matches a hash written by `skills@1.9.0` and `skills@1.10.1`. The writer sorts keys like 1.10.1. |
+| GitHub CLI (`gh skill`) installs | Done | Read from the `github-*` keys gh writes into `SKILL.md` metadata. Installer, provenance, update checks that follow gh's ref rules, pinned copies, local-edit detection, and the metadata rewritten after an Atlas update. Built from cli/cli source; not checked against a real `gh skill` install yet. |
+| Upstream removals and additions | Done | After an update check: skills removed upstream (verified like the CLI's `--prune`), moved, and new in the repository. No extra GitHub REST calls. |
 | Update checks and plans | Done | Tree SHA comparison, file and line diffs, local-modification state; `.update` refused on modified or unknown copies. Tested. |
 | Backups, rollback, comparison | Done | Transactional `RENAME_SWAP`, pruning by count and size, pinned "keep both" backups, rollback with its own backup. Tested, including failures that must leave the original intact. |
 | Atlas-applied updates and the CLI lock | Done | Update, rollback and restore rewrite the matching lock entry (global v3, project v2) in the CLI's own format. Damaged, unknown-version and v1 locks are left alone with a note. Only entries for folders under `.agents/skills` are matched. |
-| Well-known (`/.well-known/agent-skills`) sources | Done | `WellKnownSource`: discovery RFC v0.2.0 (`skill-md` and `archive` entries, `.zip` and `.tar.gz`, sha256 digests enforced) with a v0.1 fallback that warns there are no checksums. Paste a site address in Install From a Source. Tested with a stubbed transport; a live check (`ATLAS_NETWORK=1`) listed and staged docs.langchain.com on 2026-11-25. Update checks by digest aren't built yet. |
+| Well-known (`/.well-known/agent-skills`) sources | Done | `WellKnownSource`: discovery RFC v0.2.0 (`skill-md` and `archive` entries, `.zip` and `.tar.gz`, sha256 digests enforced) with a v0.1 fallback that warns there are no checksums. Paste a site address in Install From a Source. Tested with a stubbed transport; a live check (`ATLAS_NETWORK=1`) listed and staged docs.langchain.com on 2026-11-25. Update checks by digest exist in AtlasCore (`WellKnownUpdateChecker`), for Atlas receipts and Skills CLI `wellKnownDigest` entries; the Updates screen doesn't show them yet, and applying them isn't built. Skills.sh pack links (`skills.sh/p/<id>`) are read as a legacy index under the pack path, with the CLI's source-pointer rules. |
 
 ## Phase 5: Intelligence
 

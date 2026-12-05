@@ -12,7 +12,7 @@ Press ⌥⌘K from any app, or click the search button in the toolbar (⌘F), to
 
 In the sidebar, each agent shows who makes it and what kind of tool it is, and agents with no skills yet are dimmed. Collapse **Library Tools**, **Projects** and **Agents** with the chevron next to each heading.
 
-Use **Installed By** in **All Skills** to show only the skills one installer put on this Mac: an agent (including its built-in, synced and plugin skills), the Skills CLI, Skills Atlas or iCloud. Choose **No Record** to see the skills nothing on this Mac explains. Atlas doesn’t guess from a folder, so a copy with no record shows no installer. On an agent’s page, the **All** / **From** switch shows either what that agent brought itself or everything it loads. Each row and the inspector name the installer.
+Use **Installed By** in **All Skills** to show only the skills one installer put on this Mac: an agent (including its built-in, synced and plugin skills), the Skills CLI, the GitHub CLI (`gh skill`), Skills Atlas or iCloud. Choose **No Record** to see the skills nothing on this Mac explains. Atlas doesn’t guess from a folder, so a copy with no record shows no installer. On an agent’s page, the **All** / **From** switch shows either what that agent brought itself or everything it loads. Each row and the inspector name the installer.
 
 Under **Library Tools**, **Multiple Versions** shows skills whose copies differ anywhere in the package, including supporting files. Built-in and account-synced copies are left out, since their agent owns them. Skills that share a name but come from different sources are listed separately. To look inside a repo, use **Add Project…** in the sidebar.
 
@@ -56,6 +56,8 @@ To find new skills, use the search box under **Discover** on **Home**: search by
 **Featured Collections** on Home lists well-known open-source skill collections on GitHub, such as Superpowers and Anthropic's examples, with how many of their skills you already have. Choose one to list its skills under **Install From a Source**. Nothing is downloaded until you review a skill. Some collections, marked **Mixed licences**, give each skill its own licence; check it in the review.
 
 To install from a link, website, ZIP file or folder instead, paste a GitHub or git link into **Install From a Source**, or choose a ZIP file or folder. A website that publishes skills at `/.well-known/agent-skills/index.json` works too: paste its address, such as `docs.langchain.com`. Atlas checks every download against the checksum the site lists and refuses anything that doesn’t match. You can also paste a Skills CLI command such as `npx skills@latest add emilkowalski/skills`, here or in the search field. Atlas reads the command but never runs it. It lists the source, narrows the list to any skills named with `--skill` or `owner/repo@skill`, and starts the review with the agents named with `--agent` (`-g` means personal folders). Atlas still shows the review before installing anything.
+
+A Skills.sh skill pack link, such as `https://skills.sh/p/abc123`, lists the skills in the pack. After you install two or more of them, **Save as Collection** keeps them together under **Collections**.
 
 When Atlas recognizes the source of a copy on this Mac, the Skills.sh results show **Installed** and open that skill in your library. Atlas uses its install receipts and the Skills CLI lockfiles for GitHub skills in shared folders.
 
@@ -122,9 +124,11 @@ Atlas applies the fixes first, then keeps one copy of each chosen skill. If a fi
 
 ## Update skills
 
-Open **Library Tools → Updates** and choose **Check for Updates**. Atlas compares each skill installed from GitHub, from Skills.sh or with the Skills CLI with its source, using one GitHub request per repository. Skills you copied in by hand or wrote yourself have no source to compare with.
+Open **Library Tools → Updates** and choose **Check for Updates**. Atlas compares each skill installed from GitHub, from Skills.sh, with the Skills CLI or with `gh skill` with its source, using one GitHub request per repository. A `gh skill` copy is checked against the latest release, or the default branch when there is none, as `gh skill update` does; one pinned with `--pin` shows **Pinned to** its ref and isn't updated. Skills you copied in by hand or wrote yourself have no source to compare with.
 
 Turn on **Check Daily** to have Atlas check once a day while it's open. The **Updates** row in the sidebar then shows how many skills have a newer version. Atlas never installs an update by itself: choose **Review Update…** to see the changes, or **Update All Without Local Changes…** for every skill you haven't edited. Atlas backs up the current copy first; restore it from the skill's **Versions** tab. If the copy was installed by the Skills CLI, Atlas also updates its entry in the CLI's lock file (`~/.agents/.skill-lock.json` or the project's `skills-lock.json`), so `skills check` doesn't report an update you already applied. Restoring a version puts the entry back too. If the lock is damaged or has a version Atlas doesn't know, Atlas leaves it alone and says so after the update.
+
+After a check, **Removed Upstream** lists skills whose folder is gone from their repository. Atlas lists one only when it read the whole repository and no skill with the same name is left in it; if the skill moved, the row says where. Choose **Move to Trash…** to remove your copy, or **Keep** to hide the row until the repository changes. **New in owner/repo** lists skills a repository has that you don't; **Review and Install…** opens the usual review.
 
 Without a token, GitHub allows 60 requests an hour. For a large library, add one with **GitHub Token…** on the Updates screen, or in **Settings → GitHub**. A token needs no scopes to read public repositories. Atlas keeps it in your Keychain.
 

@@ -6,6 +6,25 @@ All notable changes to Skills Atlas are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Skills installed with `gh skill`** now show **GitHub CLI** under Installed By, and group with other copies of
+  the same skill. Updates checks them the way `gh skill update` does, and after Atlas updates one it keeps the
+  record in its `SKILL.md` current, so `gh` agrees. Copies pinned with `--pin` show **Pinned to** their ref and are
+  left alone.
+- **Skill pack links.** Paste a `skills.sh/p/…` link into **Install From a Source** to list the pack's skills.
+  Once you've installed two or more, **Save as Collection** keeps them together. Pack skills that point at their
+  original GitHub repository group with other copies from there.
+- **Removed Upstream** and **New in owner/repo** on the Updates screen, after a check. A skill counts as removed
+  only when Atlas could read the whole repository and no skill of the same name is left in it. **Move to Trash…**
+  and **Review and Install…** go through the usual review.
+
+### Changed
+
+- Atlas reads Skills CLI lock files written by older versions of the CLI instead of ignoring them, as Skills CLI
+  1.10 does. One damaged entry no longer hides the rest of the lock.
+- When Atlas updates a Skills CLI lock, it writes the keys in the same order as Skills CLI 1.10.1.
+
 ## [0.3.0] - 2026-12-02
 
 ### Added
