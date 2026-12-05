@@ -12,6 +12,8 @@ public struct UpdateCandidate: Identifiable, Sendable {
     public let recordedTree: String?
     public let installedFingerprint: String?
     public let lockEntry: SkillsCLILockEntry?
+    /// What `gh skill install` wrote into SKILL.md, when GitHub CLI installed the copy.
+    public var gitHubCLI: GitHubCLIRecord? = nil
 }
 
 public enum LocalModificationState: Sendable, Hashable {
@@ -28,6 +30,8 @@ public struct UpdateStatus: Identifiable, Sendable {
         /// The repository no longer has this skill at the recorded place.
         case notFound
         case failed(String)
+        /// Installed with `gh skill install --pin`. Not checked, like `gh skill update` does.
+        case pinned(String)
     }
 
     public var id: String { candidate.id }
@@ -36,6 +40,8 @@ public struct UpdateStatus: Identifiable, Sendable {
     public let remotePath: String?
     public let remoteTree: String?
     public let localModifications: LocalModificationState
+    /// For a GitHub CLI copy: the ref checked, as gh records it (`refs/tags/v2`, `refs/heads/main`).
+    public internal(set) var resolvedRef: String? = nil
 }
 
 /// A reviewed update: the staged new version, what changes, and whether local edits are at stake.
@@ -86,25 +92,38 @@ public struct UpdateChecker: Sendable {
         didCheck: @Sendable ([UpdateStatus]) async -> Void = { _ in },
         didFetchTree: @Sendable (GitHubReference, Result<GitTree, Error>) -> Void = { _, _ in }
     ) async -> [UpdateStatus] {
-        let groups = Dictionary(grouping: candidates) { candidate in
-            let reference = candidate.reference
+        var results: [String: UpdateStatus] = [:]
+        // GitHub CLI copies follow the ref gh would, which costs a lookup per repository first.
+        let (settled, refs, limited) = await resolveGitHubCLI(candidates)
+        for result in settled { results[result.id] = result }
+        if !settled.isEmpty { await didCheck(settled) }
+        func reference(_ candidate: UpdateCandidate) -> GitHubReference {
+            guard let ref = refs[candidate.id] else { return candidate.reference }
+            let base = candidate.reference
+            return GitHubReference(owner: base.owner, repo: base.repo, ref: GitHubCLIRecord.shortRef(ref), path: base.path) ?? base
+        }
+        let groups = Dictionary(grouping: candidates.filter { results[$0.id] == nil }) { candidate in
+            let reference = reference(candidate)
             let repository = "\(reference.owner)/\(reference.repo)".lowercased()
             return "\(repository)@\(reference.ref ?? "")"
         }
-        var results: [String: UpdateStatus] = [:]
-        var stop: String?
+        var stop = limited
         for key in groups.keys.sorted() {
             let members = groups[key]!
-            let batch: [UpdateStatus]
+            var batch: [UpdateStatus]
             if let stop {
                 batch = members.map { failed($0, stop) }
             } else {
                 do {
-                    let tree = try await client.tree(members[0].reference)
-                    didFetchTree(members[0].reference, .success(tree))
+                    let tree = try await client.tree(reference(members[0]))
+                    didFetchTree(reference(members[0]), .success(tree))
                     batch = members.map { status($0, tree: tree) }
+                    for index in batch.indices where batch[index].candidate.gitHubCLI != nil {
+                        batch[index].resolvedRef = refs[batch[index].id]
+                        batch[index] = await refineGitHubCLI(batch[index])
+                    }
                 } catch {
-                    didFetchTree(members[0].reference, .failure(error))
+                    didFetchTree(reference(members[0]), .failure(error))
                     let message = error.localizedDescription
                     if error is GitHubRateLimitError { stop = message }
                     batch = members.map { failed($0, message) }
@@ -143,6 +162,11 @@ public struct UpdateChecker: Sendable {
         if let installed = candidate.installedFingerprint, let current = fingerprint ?? candidate.location.fingerprint {
             return installed == current ? .unmodified : .modified
         }
+        // gh rewrites SKILL.md, so its tree only matches without the keys gh added.
+        if let record = candidate.gitHubCLI {
+            guard let tree = record.tree else { return .unknown }
+            return GitHubCLIFrontmatter.matchesWithoutMetadata(candidate.location.folder, tree: tree) ? .unmodified : .unknown
+        }
         if let recorded = candidate.recordedTree, let local = try? GitHash.tree(of: candidate.location.folder) {
             return recorded == local ? .unmodified : .modified
         }
@@ -160,15 +184,24 @@ public struct UpdateChecker: Sendable {
             throw AtlasError("There’s no newer version to download.")
         }
         guard let target = GitHubReference(owner: candidate.reference.owner, repo: candidate.reference.repo,
-                                           ref: candidate.reference.ref, path: path)
+                                           ref: status.resolvedRef.map(GitHubCLIRecord.shortRef) ?? candidate.reference.ref, path: path)
         else { throw AtlasError("The recorded source isn’t a valid GitHub location.") }
-        let staged = try await GitHubSource.stage(target, client: client)
+        var staged = try await GitHubSource.stage(target, client: client)
+        if let record = candidate.gitHubCLI {
+            // Keep gh's record in step, so `gh skill update` sees the new version. Part of the reviewed diff.
+            staged = try await Self.withGitHubCLIMetadata(staged, record: record, ref: status.resolvedRef, path: path)
+        }
         let inventory = try PackageScanner.inventory(of: candidate.location.folder)
         guard let fingerprint = inventory.fingerprint else { throw AtlasError("Atlas can’t fingerprint the current copy.") }
         try inventory.validateReplacementTarget()
         let difference = try PackageComparison.compare(old: candidate.location.folder, new: staged.folder)
+        var local = Self.localModifications(candidate, fingerprint: fingerprint)
+        // The check may have settled a gh copy online. It still holds while the files are the ones scanned.
+        if local == .unknown, candidate.gitHubCLI != nil, fingerprint == candidate.location.fingerprint {
+            local = status.localModifications
+        }
         return UpdatePlan(status: status, staged: staged, difference: difference, localFingerprint: fingerprint,
-                          localModifications: Self.localModifications(candidate, fingerprint: fingerprint))
+                          localModifications: local)
     }
 }
 
@@ -183,7 +216,8 @@ extension Library {
     }
 
     /// Copies Atlas can check for updates: those with a GitHub provenance in their receipt, legacy
-    /// receipts from skills.sh or GitHub links, and copies the `skills` CLI installed from GitHub.
+    /// receipts from skills.sh or GitHub links, copies the `skills` CLI installed from GitHub, and
+    /// copies GitHub CLI installed from github.com.
     public func updateCandidates(in skills: [Skill], project: URL? = nil) -> [UpdateCandidate] {
         let history = try? loadHistory()
         let locks = skillsCLIEntries(project: project)
@@ -195,13 +229,22 @@ extension Library {
             let resolved = location.resolvedFolder.standardizedFileURL.path
             guard !location.linked, seenFolders.insert(resolved).inserted else { continue }
             let receipt = receipt(for: location, history: history)
-            if let reference = receipt?.provenance?.github {
+            let gh = location.gitHubCLI.flatMap { $0.github == nil ? nil : $0 }
+            // A receipt from an Atlas update of a gh copy doesn't make it Atlas's: gh's ref rules still apply.
+            let ghUpdatedByAtlas = gh != nil && receipt?.originalInstaller == nil
+            if let reference = receipt?.provenance?.github, !ghUpdatedByAtlas {
                 candidates.append(UpdateCandidate(location: location, reference: reference, pathKnown: receipt?.provenance?.path != nil,
                                                   recordedTree: receipt?.provenance?.tree, installedFingerprint: receipt?.fingerprint,
                                                   lockEntry: nil))
-            } else if let lock = locksByFolder[resolved], let reference = lock.provenance.github {
+            } else if let lock = locksByFolder[resolved], gh?.recorded(by: lock) != true, let reference = lock.provenance.github {
                 candidates.append(UpdateCandidate(location: location, reference: reference, pathKnown: lock.sourceFolder != nil,
                                                   recordedTree: lock.provenance.tree, installedFingerprint: nil, lockEntry: lock))
+            } else if let gh, let reference = gh.github {
+                // An Atlas receipt for the same version gives an exact fingerprint to compare.
+                let fingerprint = receipt?.provenance?.tree == gh.tree ? receipt?.fingerprint : nil
+                candidates.append(UpdateCandidate(location: location, reference: reference, pathKnown: gh.path != nil,
+                                                  recordedTree: gh.tree, installedFingerprint: fingerprint, lockEntry: nil,
+                                                  gitHubCLI: gh))
             } else if let key = location.provenance, key.hasPrefix("github.com/"),
                       let reference = GitHubReference(String(key.dropFirst("github.com/".count))) {
                 candidates.append(UpdateCandidate(location: location, reference: reference, pathKnown: false,

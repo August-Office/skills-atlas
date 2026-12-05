@@ -21,6 +21,7 @@ struct UpdateRealCheck {
             case .updateAvailable: "updateAvailable"
             case .notFound: "notFound"
             case .failed: "failed"
+            case .pinned: "pinned"
             }
             counts[key, default: 0] += 1
         }

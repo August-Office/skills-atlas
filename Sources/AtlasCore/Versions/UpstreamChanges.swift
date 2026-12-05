@@ -96,6 +96,13 @@ public struct UpstreamChanges: Sendable {
     public var isEmpty: Bool { removed.isEmpty && moved.isEmpty && repositories.allSatisfy { $0.newSkills.isEmpty } }
 
     /// Same grouping as `UpdateChecker.check`.
+    /// The reference the check read: a GitHub CLI copy follows the ref gh would, not the one it recorded.
+    static func checkedReference(_ status: UpdateStatus) -> GitHubReference {
+        let base = status.candidate.reference
+        guard let ref = status.resolvedRef else { return base }
+        return GitHubReference(owner: base.owner, repo: base.repo, ref: GitHubCLIRecord.shortRef(ref), path: base.path) ?? base
+    }
+
     static func groupKey(_ reference: GitHubReference) -> String {
         "\(repositoryKey(reference))@\(reference.ref ?? "")"
     }
@@ -118,11 +125,11 @@ public struct UpstreamChanges: Sendable {
         client: GitHubClient
     ) async -> UpstreamChanges {
         var result = UpstreamChanges()
-        let groups = Dictionary(grouping: statuses) { groupKey($0.candidate.reference) }
+        let groups = Dictionary(grouping: statuses) { groupKey(checkedReference($0)) }
         let byRepository = Dictionary(grouping: statuses) { repositoryKey($0.candidate.reference) }
         for key in groups.keys.sorted() {
             let members = groups[key]!
-            let reference = members[0].candidate.reference
+            let reference = checkedReference(members[0])
             switch trees[key] {
             case .success(let tree)?:
                 await analyze(members, tree: tree, installed: byRepository[repositoryKey(reference)] ?? members,
@@ -146,7 +153,7 @@ public struct UpstreamChanges: Sendable {
         _ members: [UpdateStatus], tree: GitTree, installed: [UpdateStatus], client: GitHubClient,
         into result: inout UpstreamChanges
     ) async {
-        let reference = members[0].candidate.reference
+        let reference = checkedReference(members[0])
         let base = GitHubReference(owner: reference.owner, repo: reference.repo, ref: reference.ref, path: "")!
         let folders = skillFolders(in: tree)
         let source = GitHubSource(reference: base, client: client)

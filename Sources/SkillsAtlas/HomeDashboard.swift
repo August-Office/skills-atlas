@@ -281,7 +281,13 @@ struct HomeDashboard: View {
             detail = "No eligible skills"
         } else if store.checkedAt == nil {
             detail = "Check for updates"
-        } else if store.candidates.allSatisfy({ store.wasUpdated($0) || store.status(for: $0)?.state == .upToDate }) {
+        } else if store.candidates.allSatisfy({ candidate in
+            // A pinned copy has nothing to update.
+            switch store.status(for: candidate)?.state {
+            case .upToDate?, .pinned?: true
+            default: store.wasUpdated(candidate)
+            }
+        }) {
             value = "0"
             detail = "Up to date"
         } else {

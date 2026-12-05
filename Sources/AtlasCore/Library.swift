@@ -180,7 +180,9 @@ public actor Library {
                         inventory = nil
                         issues.append(ScanIssue(.unreadableFolder, path: folder.path, error.localizedDescription))
                     }
-                    let origin = installed?.source ?? directoryOrigin ?? root.origin
+                    // `gh skill install` keeps its record in SKILL.md, not a lock file.
+                    let gitHubCLI = localScopes.contains(root.scope) ? GitHubCLIRecord(metadata: manifest.metadata) : nil
+                    let origin = installed?.source ?? directoryOrigin ?? root.origin ?? gitHubCLI?.origin
                     var availability: SkillAvailability = switch root.scope {
                     case .cache: root.availability ?? .cached
                     case .plugin: root.availability ?? .unknown
@@ -193,7 +195,8 @@ public actor Library {
                     locations.append(SkillLocation(
                         file: file, folder: folder, resolvedFolder: resolved.deletingLastPathComponent(),
                         scope: root.scope, agents: agents, manifest: manifest, origin: origin,
-                        provenance: Provenance.key(origin: origin, scope: root.scope),
+                        provenance: Provenance.key(origin: origin, scope: root.scope)
+                            ?? (origin != nil && origin == gitHubCLI?.origin ? gitHubCLI?.provenanceKey : nil),
                         namespace: root.claudeNamespace,
                         linked: linked, firstSeen: firstSeen, installedAt: installed?.date, folderCreatedAt: id?.created?.plausibleFileDate, modifiedAt: modified,
                         isICloudManaged: iCloudEnabled && isICloudCopy,

@@ -5,7 +5,7 @@ public enum DirectInstallRecommendation: Equatable, Sendable {
 }
 
 public enum SkillInstallAttribution: Equatable, Sendable {
-    case atlas, atlasManaged, skillsCLI, iCloud
+    case atlas, atlasManaged, skillsCLI, githubCLI, iCloud
     case plugin(Agent), cache(Agent), builtIn(Agent), account(Agent)
 }
 
@@ -70,9 +70,9 @@ extension Library {
     func installationDetails(
         for locations: [SkillLocation], project: URL?, history: History?
     ) -> [String: SkillInstallationDetails] {
-        let recordedFolders = Set(skillsCLIEntries(project: project).map {
-            $0.folder.resolvingSymlinksInPath().standardizedFileURL.path
-        })
+        let lockEntries = Dictionary(skillsCLIEntries(project: project).map {
+            ($0.folder.resolvingSymlinksInPath().standardizedFileURL.path, $0)
+        }, uniquingKeysWith: { first, _ in first })
         let originals = Dictionary(locations.lazy.filter { !$0.linked }.map {
             ($0.resolvedFolder.standardizedFileURL.path, $0)
         }, uniquingKeysWith: { first, _ in first })
@@ -92,7 +92,8 @@ extension Library {
                 let folder = location.resolvedFolder.standardizedFileURL.path
                 let original = location.linked ? originals[folder] : location
                 let receipt = original.flatMap { self.receipt(for: $0, history: history) }
-                attribution = Self.installAttribution(receipt: receipt, recordedByCLI: recordedFolders.contains(folder))
+                attribution = Self.installAttribution(receipt: receipt, lockEntry: lockEntries[folder],
+                                                      gitHubCLI: original?.gitHubCLI)
                 recommendation = if location.linked {
                     .linked
                 } else if receipt?.source == "iCloud Drive" {
@@ -112,13 +113,17 @@ extension Library {
         return details
     }
 
-    private static func installAttribution(receipt: InstallReceipt?, recordedByCLI: Bool) -> SkillInstallAttribution? {
+    private static func installAttribution(
+        receipt: InstallReceipt?, lockEntry: SkillsCLILockEntry?, gitHubCLI: GitHubCLIRecord?
+    ) -> SkillInstallAttribution? {
         switch receipt?.originalInstaller {
         case .iCloud: return .iCloud
         case .atlas: return .atlas
         case nil: break
         }
-        if recordedByCLI { return .skillsCLI }
+        // gh writes the Skills CLI's global lock too; an entry matching the SKILL.md record is gh's.
+        if let lockEntry, gitHubCLI?.recorded(by: lockEntry) != true { return .skillsCLI }
+        if gitHubCLI != nil { return .githubCLI }
         // An update or rollback can create a receipt for a copy installed outside Atlas.
         return receipt == nil ? nil : .atlasManaged
     }
