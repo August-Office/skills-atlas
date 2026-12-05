@@ -3,8 +3,9 @@ import Testing
 @testable import AtlasCore
 
 struct SkillsCLIHashTests {
-    /// The files below were installed with `npx skills@1.9.0 add <folder> --copy` in a scratch project.
-    /// The CLI wrote this `computedHash` to `skills-lock.json`. The folder has a CRLF text file, a binary
+    /// The files below were installed with `skills add <folder> --copy` in a scratch project, first with
+    /// skills@1.9.0 and again with skills@1.10.1 (run from the published package with a temporary HOME).
+    /// Both wrote this same `computedHash` to `skills-lock.json`. The folder has a CRLF text file, a binary
     /// file with CRLF inside it (left alone), `metadata.json` (skipped), a script and non-ASCII text.
     @Test func computedHashMatchesAHashWrittenByTheRealCLI() throws {
         let home = try TestHome()
@@ -136,69 +137,70 @@ struct SkillsCLILockSyncTests {
             let hash = try SkillsCLILock.computedHash(of: folder)
             text = """
             {
-              "version": 2,
               "skills": {
                 "other": {
+                  "computedHash": "\(String(repeating: "0", count: 64))",
                   "source": "someone/else",
-                  "sourceType": "github",
-                  "computedHash": "\(String(repeating: "0", count: 64))"
+                  "sourceType": "github"
                 },
                 "pdf": {
-                  "source": "octo/skills",
-                  "sourceType": "github",
-                  "skillPath": "skills/pdf/SKILL.md",
                   "computedHash": "\(hash)",
-                  "installMode": "copy",
                   "futureField": {
                     "list": [
                       1,
                       2
                     ]
-                  }
+                  },
+                  "installMode": "copy",
+                  "skillPath": "skills/pdf/SKILL.md",
+                  "source": "octo/skills",
+                  "sourceType": "github"
                 }
-              }
+              },
+              "version": 2
             }
 
             """
         } else {
             text = """
             {
-              "version": 3,
-              "skills": {
-                "other": {
-                  "source": "someone/else",
-                  "sourceType": "github",
-                  "sourceUrl": "https://github.com/someone/else.git",
-                  "skillFolderHash": "\(String(repeating: "0", count: 40))",
-                  "installedAt": "2026-02-02T00:00:00.000Z",
-                  "updatedAt": "2026-02-02T00:00:00.000Z"
-                },
-                "pdf": {
-                  "source": "octo/skills",
-                  "sourceType": "github",
-                  "sourceUrl": "https://github.com/octo/skills.git",
-                  "ref": "main",
-                  "commit": "\(Self.oldCommit)",
-                  "skillPath": "skills/pdf/SKILL.md",
-                  "skillFolderHash": "\(tree)",
-                  "installedAt": "\(Self.installedAt)",
-                  "updatedAt": "\(Self.updatedAt)",
-                  "installMode": "copy",
-                  "futureField": {
-                    "list": [
-                      1,
-                      2
-                    ]
-                  }
-                }
-              },
               "dismissed": {
                 "findSkillsPrompt": true
               },
               "lastSelectedAgents": [
                 "codex"
-              ]
+              ],
+              "skills": {
+                "other": {
+                  "installedAt": "2026-02-02T00:00:00.000Z",
+                  "skillFolderHash": "\(String(repeating: "0", count: 40))",
+                  "source": "someone/else",
+                  "sourceType": "github",
+                  "sourceUrl": "https://github.com/someone/else.git",
+                  "updatedAt": "2026-02-02T00:00:00.000Z"
+                },
+                "pdf": {
+                  "commit": "\(Self.oldCommit)",
+                  "futureField": {
+                    "list": [
+                      1,
+                      2
+                    ]
+                  },
+                  "installMode": "copy",
+                  "installedAt": "\(Self.installedAt)",
+                  "ref": "main",
+                  "skillFolderHash": "\(tree)",
+                  "skillPath": "skills/pdf/SKILL.md",
+                  "source": "octo/skills",
+                  "sourceType": "github",
+                  "sourceUrl": "https://github.com/octo/skills.git",
+                  "updatedAt": "\(Self.updatedAt)"
+                }
+              },
+              "version": 3
             }
+
             """
         }
         let original = lock?(text) ?? text
@@ -236,7 +238,7 @@ struct SkillsCLILockSyncTests {
         #expect(outcome.lock.note?.contains("skills check") == true)
 
         let text = try read(fixture.lock)
-        let stamp = try #require(text.firstMatch(of: /"updatedAt": "(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)",\n      "installMode"/)).1
+        let stamp = try #require(text.firstMatch(of: /"updatedAt": "(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)"\n    \}\n  \},\n  "version"/)).1
         // Only the three fields changed. Order, indentation, other skills and unknown fields are as they were.
         let expected = fixture.original
             .replacingOccurrences(of: fixture.tree, with: newTree)
@@ -245,7 +247,8 @@ struct SkillsCLILockSyncTests {
         #expect(text == expected)
         #expect(String(stamp) != Self.updatedAt)
         #expect(text.contains("\"installedAt\": \"\(Self.installedAt)\""))
-        #expect(!text.hasSuffix("\n"))
+        // Since skills 1.10.0 the CLI ends the global lock with a newline too.
+        #expect(text.hasSuffix("}\n") && !text.hasSuffix("\n\n"))
 
         // Atlas reads it back as in step with the new files, and the update checker agrees.
         let entry = try #require(await home.library.skillsCLIEntries().first { $0.name == "pdf" })
@@ -315,14 +318,14 @@ struct SkillsCLILockSyncTests {
         let lockPath = abbreviate(fixture.lock.path)
         #expect(outcome.lock == .updated(lock: lockPath))
 
-        let oldHash = try #require(fixture.original.firstMatch(of: /"computedHash": "([0-9a-f]{64})",\n      "installMode"/)).1
+        let oldHash = try #require(fixture.original.firstMatch(of: /"computedHash": "([0-9a-f]{64})",\n      "futureField"/)).1
         let newHash = try SkillsCLILock.computedHash(of: fixture.folder)
         let newCommit = try #require(plan.staged.provenance.commit)
         #expect(String(oldHash) != newHash)
-        // The hash changes in place. The commit the entry never had goes last, where the CLI adds it.
-        let expected = fixture.original
-            .replacingOccurrences(of: String(oldHash), with: newHash)
-            .replacingOccurrences(of: "      }\n    }\n  }\n}\n", with: "      },\n      \"commit\": \"\(newCommit)\"\n    }\n  }\n}\n")
+        // The hash changes in place. The commit the entry never had lands in key order, as the CLI writes it.
+        let expected = fixture.original.replacingOccurrences(
+            of: "\"computedHash\": \"\(oldHash)\",\n      \"futureField\"",
+            with: "\"commit\": \"\(newCommit)\",\n      \"computedHash\": \"\(newHash)\",\n      \"futureField\"")
         let text = try read(fixture.lock)
         #expect(text == expected)
         #expect(!text.contains("updatedAt"))
@@ -365,6 +368,30 @@ struct SkillsCLILockSyncTests {
         guard case .skipped = report.lock else { Issue.record("Expected the lock to be skipped"); return }
         #expect(try read(fixture.lock) == fixture.original)
         #expect(try read(try await location(fixture).file).contains("Version one"))
+    }
+
+    @Test func leavesOlderGlobalLocksToTheCLI() async throws {
+        defer { home.cleanUp() }
+        let fixture = try await setUp { $0.replacingOccurrences(of: "\"version\": 3", with: "\"version\": 2") }
+        let outcome = try await home.library.applyUpdate(try await plan(fixture), decision: .update)
+        guard case .skipped(let reason) = outcome.lock else { Issue.record("Expected the lock to be skipped"); return }
+        // skills 1.10.0 migrates a version 2 global lock when it next writes the lock; Atlas doesn't.
+        #expect(reason.contains("version 2") && reason.contains("writes only version 3"))
+        #expect(reason.contains("upgrades it the next time it writes the lock"))
+        #expect(try read(fixture.lock) == fixture.original)
+    }
+
+    @Test func waitsForTheCLIsGuardFileOnTheGlobalLockToo() async throws {
+        defer { home.cleanUp() }
+        let fixture = try await setUp()
+        // skills 1.10.0 takes `<lock>.lock` for global writes as well. A live guard keeps Atlas out.
+        let guardFile = URL(fileURLWithPath: fixture.lock.path + ".lock")
+        try home.write("", to: guardFile)
+        let outcome = try await home.library.applyUpdate(try await plan(fixture), decision: .update)
+        guard case .skipped(let reason) = outcome.lock else { Issue.record("Expected the lock to be skipped"); return }
+        #expect(reason.contains("Another program is using the Skills CLI lock"))
+        #expect(try read(fixture.lock) == fixture.original)
+        #expect(FileManager.default.fileExists(atPath: guardFile.path))
     }
 
     @Test func leavesVersionOneProjectLocksToTheCLI() async throws {

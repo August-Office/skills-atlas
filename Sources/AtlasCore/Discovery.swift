@@ -210,7 +210,8 @@ struct Discovery {
         else { return [:] }
         let root = root.resolvingSymlinksInPath().standardizedFileURL
         return receipt.skills.reduce(into: [:]) { origins, pair in
-            let (name, entry) = pair
+            guard let entry = pair.value.entry else { return }
+            let name = pair.key
             guard isInstallableSkillName(name), entry.sourceType == "github",
                   entry.source.components(separatedBy: "/").count == 2,
                   let page = DirectorySkill(source: entry.source, slug: entry.skillName ?? name)?.page
@@ -226,7 +227,13 @@ struct Discovery {
             let skillName: String?
         }
 
-        let skills: [String: Entry]
+        /// One damaged entry doesn't hide the others.
+        struct Lossy: Decodable {
+            let entry: Entry?
+            init(from decoder: any Decoder) { entry = try? Entry(from: decoder) }
+        }
+
+        let skills: [String: Lossy]
     }
 
     private func claudePlugins(project: URL?) -> [SkillRoot] {

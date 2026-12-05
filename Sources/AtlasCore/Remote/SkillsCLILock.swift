@@ -4,8 +4,9 @@ import Foundation
 /// One skill recorded by the `skills` CLI (vercel-labs/skills).
 ///
 /// - Global lock `~/.agents/.skill-lock.json` (or `$XDG_STATE_HOME/skills/.skill-lock.json`), version 3.
-///   The CLI discards older versions, and so does Atlas. `skillFolderHash` is the git tree SHA of the
-///   skill folder for GitHub sources.
+///   `skillFolderHash` is the git tree SHA of the skill folder for GitHub sources. Since skills 1.10.0
+///   the CLI migrates version 1 and 2 locks on read instead of discarding them, and so does Atlas:
+///   those entries keep their source, path and dates and have no folder hash.
 /// - Project lock `<project>/skills-lock.json`, version 1 or 2. Timestamp-free; `computedHash` is the
 ///   CLI's SHA-256 over the installed files.
 public struct SkillsCLILockEntry: Sendable, Hashable {
@@ -30,6 +31,21 @@ public struct SkillsCLILockEntry: Sendable, Hashable {
     public let version: String?
     public let installedAt: Date?
     public let updatedAt: Date?
+    /// The lock file's version. A global entry from version 1 or 2 has no `skillFolderHash`.
+    public let lockVersion: Int
+    /// The site address a well-known skill was installed from (global lock only).
+    public let sourceBaseURL: String?
+    /// For a well-known skill: the digest the site's index listed when the CLI installed it.
+    public let wellKnownDigest: String?
+    /// Global lock only.
+    public let pluginName: String?
+    /// Project lock only: the package that asked for the skill, `.` for the project itself.
+    public let via: String?
+    public let subagents: [String]?
+    public let eveHash: String?
+
+    /// The name the skill has upstream: `skillName` after `add --rename`, else the lock key.
+    public var upstreamName: String { skillName ?? name }
 
     /// The folder inside the source repository.
     public var sourceFolder: String? {
@@ -53,12 +69,18 @@ public struct SkillsCLILockEntry: Sendable, Hashable {
 enum SkillsCLILock {
     private struct File: Decodable {
         let version: Int
-        let skills: [String: Entry]
+        let skills: [String: Lossy]
+    }
+
+    /// One damaged entry is skipped without losing the rest of the lock.
+    private struct Lossy: Decodable {
+        let entry: Entry?
+        init(from decoder: any Decoder) { entry = try? Entry(from: decoder) }
     }
 
     private struct Entry: Decodable {
         let source: String
-        let sourceType: String
+        let sourceType: String?
         let sourceUrl: String?
         let ref: String?
         let commit: String?
@@ -69,6 +91,12 @@ enum SkillsCLILock {
         let version: String?
         let installedAt: String?
         let updatedAt: String?
+        let sourceBaseUrl: String?
+        let wellKnownDigest: String?
+        let pluginName: String?
+        let via: String?
+        let subagents: [String]?
+        let eveHash: String?
     }
 
     static func read(_ url: URL, installRoot: URL, scope: SkillsCLILockEntry.Scope) -> [SkillsCLILockEntry] {
@@ -78,23 +106,23 @@ enum SkillsCLILock {
 
     static func parse(_ data: Data, installRoot: URL, scope: SkillsCLILockEntry.Scope) -> [SkillsCLILockEntry] {
         guard let file = try? JSONDecoder().decode(File.self, from: data) else { return [] }
-        switch scope {
-        case .global: guard file.version >= 3 else { return [] }
-        case .project: guard (1...2).contains(file.version) else { return [] }
-        }
+        // The CLI reads any global version: older ones are migrated, newer ones used as they are.
+        if scope == .project { guard (1...2).contains(file.version) else { return [] } }
         func date(_ text: String?) -> Date? {
             text.flatMap { try? Date($0, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) }
                 ?? text.flatMap { try? Date($0, strategy: .iso8601) }
         }
-        return file.skills.compactMap { name, entry in
-            guard isInstallableSkillName(name) || name.wholeMatch(of: /[A-Za-z0-9._-]{1,128}/) != nil, !name.hasPrefix(".")
+        return file.skills.compactMap { name, lossy in
+            guard let entry = lossy.entry, isInstallableSkillName(name) || name.wholeMatch(of: /[A-Za-z0-9._-]{1,128}/) != nil, !name.hasPrefix(".")
             else { return nil }
             return SkillsCLILockEntry(
                 name: name, scope: scope, folder: installRoot.appending(path: name, directoryHint: .isDirectory),
-                source: entry.source, sourceType: entry.sourceType, sourceURL: entry.sourceUrl, ref: entry.ref,
+                source: entry.source, sourceType: entry.sourceType ?? "", sourceURL: entry.sourceUrl, ref: entry.ref,
                 commit: entry.commit, skillPath: entry.skillPath, skillName: entry.skillName,
                 skillFolderHash: entry.skillFolderHash, computedHash: entry.computedHash, version: entry.version,
-                installedAt: date(entry.installedAt), updatedAt: date(entry.updatedAt)
+                installedAt: date(entry.installedAt), updatedAt: date(entry.updatedAt), lockVersion: file.version,
+                sourceBaseURL: entry.sourceBaseUrl, wellKnownDigest: entry.wellKnownDigest, pluginName: entry.pluginName,
+                via: entry.via, subagents: entry.subagents, eveHash: entry.eveHash
             )
         }.sorted { $0.name < $1.name }
     }

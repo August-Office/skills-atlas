@@ -373,10 +373,10 @@ struct SkillsCLILockTests {
         #expect(await home.library.skillsCLIHasLocalModifications(global) == true)
         #expect(await home.library.skillsCLIHasLocalModifications(projectEntry) == true)
 
-        // The CLI discards global locks older than version 3, and so does Atlas.
+        // Since skills 1.10.0 the CLI migrates global locks older than version 3, and so does Atlas.
         try home.writeJSON(["version": 2, "skills": ["find-skills": ["source": "a/b", "sourceType": "github"]]],
                            to: ".agents/.skill-lock.json")
-        #expect(await home.library.skillsCLIEntries().isEmpty)
+        #expect(await home.library.skillsCLIEntries().map(\.name) == ["find-skills"])
     }
 
     @Test func computedHashNormalisesLineEndingsAndSkipsMetadata() throws {
