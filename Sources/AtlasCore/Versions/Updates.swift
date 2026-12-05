@@ -83,7 +83,8 @@ public struct UpdateChecker: Sendable {
 
     public func check(
         _ candidates: [UpdateCandidate],
-        didCheck: @Sendable ([UpdateStatus]) async -> Void = { _ in }
+        didCheck: @Sendable ([UpdateStatus]) async -> Void = { _ in },
+        didFetchTree: @Sendable (GitHubReference, Result<GitTree, Error>) -> Void = { _, _ in }
     ) async -> [UpdateStatus] {
         let groups = Dictionary(grouping: candidates) { candidate in
             let reference = candidate.reference
@@ -100,8 +101,10 @@ public struct UpdateChecker: Sendable {
             } else {
                 do {
                     let tree = try await client.tree(members[0].reference)
+                    didFetchTree(members[0].reference, .success(tree))
                     batch = members.map { status($0, tree: tree) }
                 } catch {
+                    didFetchTree(members[0].reference, .failure(error))
                     let message = error.localizedDescription
                     if error is GitHubRateLimitError { stop = message }
                     batch = members.map { failed($0, message) }

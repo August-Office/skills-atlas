@@ -571,6 +571,12 @@ extension LibraryView {
                 await SnapshotCapture.settle(page == .health ? 4 : 1)
                 SnapshotCapture.capture("narrow-920-\(page.title.lowercased())")
             }
+            // Updates again with made-up removed and new skills, so those groups have a baseline.
+            UpstreamChangesModel.shared.loadSnapshotSample(model)
+            filter = .updates
+            await SnapshotCapture.settle(1)
+            SnapshotCapture.capture("narrow-920-updates-upstream")
+            UpstreamChangesModel.shared.clearSnapshotSample()
             NSApp.terminate(nil)
             return
         }

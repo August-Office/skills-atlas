@@ -78,7 +78,8 @@ final class UpdatesStore {
         checking = true
         error = nil
         defer { checking = false }
-        let results = await UpdateChecker(client: RemoteAccess.client).check(candidates)
+        let (results, upstream) = await UpdateChecker(client: RemoteAccess.client).checkForChanges(candidates)
+        UpstreamChangesModel.shared.apply(upstream)
         statuses = Dictionary(results.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         updated = [:]
         checkedAt = Date()
@@ -184,6 +185,7 @@ struct UpdatesView: View {
                 } else {
                     list
                 }
+                UpstreamChangesSection(model: model)
             }
             .frame(maxWidth: AtlasSpace.pageWidth, alignment: .leading)
             .padding(AtlasSpace.page)
