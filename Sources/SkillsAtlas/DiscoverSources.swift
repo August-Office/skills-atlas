@@ -176,6 +176,7 @@ struct DiscoverSourcesSection: View {
     /// The collection saved from the pack listing on screen, and any error from saving it.
     @State private var packSaved: String?
     @State private var packSaveError: String?
+    @State private var packSaving = false
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
@@ -207,7 +208,7 @@ struct DiscoverSourcesSection: View {
             browser.focusPending = false
         }
         .sheet(isPresented: $showingToken) { GitHubTokenSheet(store: UpdatesStore.shared) }
-        .onChange(of: browser.listingName) { packSaved = nil; packSaveError = nil }
+        .onChange(of: browser.listingName) { packSaved = nil; packSaveError = nil; packSaving = false }
     }
 
     private var controls: some View {
@@ -327,16 +328,22 @@ struct DiscoverSourcesSection: View {
                         .font(AtlasFont.caption)
                         .foregroundStyle(AtlasColor.muted)
                     if let packSaveError {
-                        Text(packSaveError).font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
+                        Label(packSaveError, systemImage: "exclamationmark.triangle")
+                            .font(AtlasFont.caption)
+                            .foregroundStyle(AtlasColor.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: AtlasSpace.s)
                 if packSaved == nil {
                     Button("Save as Collection") {
                         saveCollection(listing.title ?? "Skill Pack \(id)", items: installed)
                     }
                     .buttonStyle(AtlasButtonStyle())
+                    .fixedSize()
+                    // One click, one collection: a second click while saving would make a duplicate.
+                    .disabled(packSaving)
+                    .help("Save the \(installed.count) installed skills from this pack as a collection")
                 }
             }
             .padding(.horizontal, AtlasSpace.l)
@@ -345,7 +352,9 @@ struct DiscoverSourcesSection: View {
     }
 
     private func saveCollection(_ name: String, items: [SkillCollection.Item]) {
+        packSaving = true
         Task {
+            defer { packSaving = false }
             do {
                 packSaved = try await model.library.createCollection(name: name, items: items).name
                 packSaveError = nil

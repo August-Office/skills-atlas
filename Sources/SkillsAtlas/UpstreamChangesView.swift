@@ -81,7 +81,7 @@ struct UpstreamChangesSection: View {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(removed) { item in
                             removedRow(item)
-                            AtlasDivider().padding(.horizontal, AtlasSpace.l)
+                            if item.id != removed.last?.id || !moved.isEmpty { AtlasDivider().padding(.horizontal, AtlasSpace.l) }
                         }
                         ForEach(moved) { item in
                             movedRow(item)
@@ -141,10 +141,12 @@ struct UpstreamChangesSection: View {
                 }
             }
             .buttonStyle(AtlasButtonStyle())
+            .fixedSize()
             .help("Review, then move this copy to the Trash")
             .accessibilityLabel("Move \(name) to Trash")
             Button("Keep") { upstream.keep(item) }
                 .buttonStyle(AtlasButtonStyle())
+                .fixedSize()
                 .help("Hide this until the repository changes again")
                 .accessibilityLabel("Keep \(name)")
         }
@@ -156,8 +158,8 @@ struct UpstreamChangesSection: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(item.candidate.location.manifest.name).font(AtlasFont.rowTitle).lineLimit(1)
             Text("\(item.repository) · \(InstructionView.shortPath(item.candidate.location))")
-                    .font(AtlasFont.mono).foregroundStyle(AtlasColor.muted).lineLimit(1).truncationMode(.middle)
-                    .help(item.candidate.location.folder.path)
+                .font(AtlasFont.mono).foregroundStyle(AtlasColor.muted).lineLimit(1).truncationMode(.middle)
+                .help(item.candidate.location.folder.path)
             Text("Moved to \(item.newPath.isEmpty ? "the repository root" : item.newPath). Atlas can’t update it from the old folder.")
                 .font(AtlasFont.caption)
                 .foregroundStyle(AtlasColor.muted)
@@ -186,8 +188,9 @@ struct UpstreamChangesSection: View {
                     .buttonStyle(AtlasButtonStyle())
                     .disabled(staging != nil)
                     .opacity(isStaging ? 0 : 1)
+                    .accessibilityHidden(isStaging)
                     .accessibilityLabel("Review and install \(skill.name)")
-                if isStaging { ProgressView().controlSize(.small).accessibilityLabel("Downloading") }
+                if isStaging { ProgressView().controlSize(.small).accessibilityLabel("Downloading \(skill.name)") }
             }
             .fixedSize()
         }

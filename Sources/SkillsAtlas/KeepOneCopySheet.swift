@@ -70,6 +70,7 @@ struct KeepOneCopySheet: View {
                     HStack(alignment: .firstTextBaseline, spacing: AtlasSpace.s) {
                         Image(systemName: versionID == group.id ? "largecircle.fill.circle" : "circle")
                             .foregroundStyle(versionID == group.id ? AtlasColor.ink : AtlasColor.muted)
+                            .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
                                 Text(group.manifestVersion.map { "Version \($0)" } ?? "Version \(index + 1)").font(AtlasFont.label)

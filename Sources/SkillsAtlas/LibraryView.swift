@@ -605,7 +605,7 @@ struct LibraryView: View {
                 Button("Show All Skills") { openLibrary() }
             }
             if (currentFilter == .all && !hasSkills) || currentFilter.isScoped {
-                Button("Install from a Folder…") { model.chooseImport() }
+                Button("Install From a Folder…") { model.chooseImport() }
             }
             if !hasSkills && !currentFilter.isScoped {
                 Button("Find on Skills.sh") {

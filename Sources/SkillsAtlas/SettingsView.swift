@@ -569,6 +569,7 @@ private struct AgentStatusRow: View {
             if let url = status.definition.documentation {
                 Link(destination: url) { Image(systemName: "book") }
                     .help("Open \(status.definition.name)’s skills documentation")
+                    .accessibilityLabel("\(status.definition.name) Skills Documentation")
             }
         }
         .accessibilityElement(children: .combine)

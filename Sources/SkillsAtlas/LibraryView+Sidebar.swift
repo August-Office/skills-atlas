@@ -166,7 +166,7 @@ extension LibraryView {
             Button("Verify Lockfile") { model.verifyLockfile(for: status.project) }.disabled(!available)
             Button("Add Atlas Check Workflow…") { model.addCheckWorkflow(for: status.project) }.disabled(!available)
             Divider()
-            Button("Remove from Atlas", role: .destructive) { Task { await model.removeProject(status.id) } }
+            Button("Remove From Atlas", role: .destructive) { Task { await model.removeProject(status.id) } }
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -292,6 +292,7 @@ private struct SidebarRow: View {
                 }
             }
             .frame(width: 18, height: 16)
+            .accessibilityHidden(true)
             // One weight for every state: swapping to semibold on selection made titles jump wider.
             // The pill and the icon turning ink carry the selection.
             VStack(alignment: .leading, spacing: 0) {

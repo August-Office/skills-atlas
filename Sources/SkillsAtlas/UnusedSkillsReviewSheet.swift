@@ -67,6 +67,7 @@ struct UnusedSkillsReviewSheet: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .buttonStyle(AtlasButtonStyle())
+                    .keyboardShortcut(.cancelAction)
                     .disabled(removing)
                 Button("Move to Trash") { Task { await remove() } }
                     .buttonStyle(AtlasButtonStyle(prominent: true))
