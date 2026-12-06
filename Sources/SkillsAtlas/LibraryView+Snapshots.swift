@@ -618,7 +618,7 @@ extension LibraryView {
                     await shot("07-updates-checked", wait: 1)
                     if let status = updates.candidates.compactMap({ updates.statuses[$0.id] }).first(where: { $0.state == .updateAvailable || $0.state == .upToDate }),
                        let plan = try? await updates.plan(status) {
-                        updates.reviewing = plan
+                        updates.reviewing = .github(plan)
                         await shot("07-updates-review", wait: 1.5)
                         updates.reviewing = nil
                         await SnapshotCapture.settle(0.6)

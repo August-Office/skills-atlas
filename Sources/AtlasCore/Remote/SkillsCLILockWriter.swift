@@ -13,6 +13,8 @@ public struct SkillsCLILockSnapshot: Codable, Hashable, Sendable {
     public let commit: String?
     /// Global lock only. The project lock has no timestamps.
     public let updatedAt: String?
+    /// A website skill's digest, in both locks. Nil for every other entry.
+    public var wellKnownDigest: String? = nil
 }
 
 /// What Atlas did to the `skills` CLI lock after an update or a restore.
@@ -121,17 +123,20 @@ enum SkillsCLILockWriter {
             skillFolderHash: target.scope == .global ? entry.string("skillFolderHash") : nil,
             computedHash: target.scope == .project ? entry.string("computedHash") : nil,
             commit: entry.string("commit"),
-            updatedAt: target.scope == .global ? entry.string("updatedAt") : nil
+            updatedAt: target.scope == .global ? entry.string("updatedAt") : nil,
+            wellKnownDigest: entry.string("wellKnownDigest")
         )
     }
 
     /// The members to set for a snapshot, in the order the CLI would write them.
     static func changes(restoring snapshot: SkillsCLILockSnapshot, scope: SkillsCLILockEntry.Scope) -> [(String, String?)] {
-        switch scope {
+        // Only a website entry has a digest, and only then is it Atlas's to put back.
+        let digest = snapshot.wellKnownDigest.map { [("wellKnownDigest", Optional($0))] } ?? []
+        return switch scope {
         case .global:
-            [("skillFolderHash", snapshot.skillFolderHash), ("commit", snapshot.commit), ("updatedAt", snapshot.updatedAt)]
+            [("skillFolderHash", snapshot.skillFolderHash), ("commit", snapshot.commit), ("updatedAt", snapshot.updatedAt)] + digest
         case .project:
-            [("computedHash", snapshot.computedHash), ("commit", snapshot.commit)]
+            [("computedHash", snapshot.computedHash), ("commit", snapshot.commit)] + digest
         }
     }
 

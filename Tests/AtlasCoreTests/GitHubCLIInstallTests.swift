@@ -446,4 +446,36 @@ struct GitHubCLIInstallTests {
         #expect(after.candidate.gitHubCLI?.tree == newTree)
         #expect(after.localModifications == .unmodified)
     }
+
+    @Test func theMetadataFlagIsClearWhenAtlasCanKeepGhsRecord() async throws {
+        defer { home.cleanUp() }
+        let repository = Repository()
+        try await installWithGh(repository, folder: ".agents/skills/pdf")
+        github.set("skills/pdf/SKILL.md", skillText("pdf", body: "Version two"))
+        let (client, _) = client(repository)
+        let plan = try await UpdateChecker(client: client).plan(try await check(client))
+        #expect(!plan.dropsGitHubCLIMetadata)
+        let outcome = try await home.library.applyUpdate(plan, decision: .update)
+        #expect(!outcome.droppedGitHubCLIMetadata)
+    }
+
+    @Test func theMetadataFlagIsSetWhenAtlasCantEditTheMetadataLineByLine() async throws {
+        defer { home.cleanUp() }
+        let repository = Repository()
+        let folder = try await installWithGh(repository, folder: ".agents/skills/pdf")
+        // The new SKILL.md keeps its metadata in a flow map, which can't be edited line by line.
+        github.set("skills/pdf/SKILL.md", "---\nname: pdf\ndescription: Test instructions\nmetadata: {author: octo}\n---\nVersion two\n")
+        let (client, _) = client(repository)
+        let plan = try await UpdateChecker(client: client).plan(try await check(client))
+        #expect(plan.localModifications == .unmodified)
+        #expect(plan.dropsGitHubCLIMetadata)
+        #expect(ReviewedUpdate.github(plan).dropsGitHubCLIMetadata)
+
+        let outcome = try await home.library.applyUpdate(plan, decision: .update)
+        #expect(outcome.droppedGitHubCLIMetadata)
+        // Without gh's keys the copy is no longer gh's, which is what the flag warned about.
+        let written = try String(contentsOf: folder.appending(path: "SKILL.md"), encoding: .utf8)
+        #expect(!written.contains("github-tree-sha"))
+        #expect(try await attributions()["pdf"] != .some(.githubCLI))
+    }
 }

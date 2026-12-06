@@ -42,6 +42,9 @@ public struct UpdateStatus: Identifiable, Sendable {
     public let localModifications: LocalModificationState
     /// For a GitHub CLI copy: the ref checked, as gh records it (`refs/tags/v2`, `refs/heads/main`).
     public internal(set) var resolvedRef: String? = nil
+
+    /// What Update All Without Local Changes installs: a newer version for a copy known to be unedited.
+    public var isUpdateWithoutLocalChanges: Bool { state == .updateAvailable && localModifications == .unmodified }
 }
 
 /// A reviewed update: the staged new version, what changes, and whether local edits are at stake.
@@ -52,11 +55,63 @@ public struct UpdatePlan: Sendable {
     public let difference: PackageDifference
     public let localFingerprint: String
     public let localModifications: LocalModificationState
+    /// True for a `gh skill` copy whose SKILL.md metadata Atlas can't edit line by line. The update then
+    /// lands without gh's keys, so gh no longer recognises the copy and Atlas manages its updates.
+    public let dropsGitHubCLIMetadata: Bool
 
     public var location: SkillLocation { status.candidate.location }
     /// True when applying needs `.overwriteLocalChanges` or `.keepBoth`.
     public var requiresDecision: Bool { localModifications != .unmodified }
     /// Keep a permanent backup whenever the current copy may contain local changes.
+    public var decisionPreservingLocalChanges: UpdateDecision { requiresDecision ? .keepBoth : .update }
+}
+
+/// A reviewed update from either kind of source, so one review sheet and one apply path serve both.
+public enum ReviewedUpdate: Sendable {
+    case github(UpdatePlan)
+    case website(WellKnownUpdatePlan)
+
+    public var location: SkillLocation {
+        switch self {
+        case .github(let plan): plan.location
+        case .website(let plan): plan.location
+        }
+    }
+    public var staged: StagedPackage {
+        switch self {
+        case .github(let plan): plan.staged
+        case .website(let plan): plan.staged
+        }
+    }
+    public var difference: PackageDifference {
+        switch self {
+        case .github(let plan): plan.difference
+        case .website(let plan): plan.difference
+        }
+    }
+    public var localFingerprint: String {
+        switch self {
+        case .github(let plan): plan.localFingerprint
+        case .website(let plan): plan.localFingerprint
+        }
+    }
+    public var localModifications: LocalModificationState {
+        switch self {
+        case .github(let plan): plan.localModifications
+        case .website(let plan): plan.localModifications
+        }
+    }
+    /// `owner/repo`, or the site's host.
+    public var sourceName: String {
+        switch self {
+        case .github(let plan): "\(plan.status.candidate.reference.owner)/\(plan.status.candidate.reference.repo)"
+        case .website(let plan): plan.status.candidate.siteName
+        }
+    }
+    public var dropsGitHubCLIMetadata: Bool {
+        if case .github(let plan) = self { plan.dropsGitHubCLIMetadata } else { false }
+    }
+    public var requiresDecision: Bool { localModifications != .unmodified }
     public var decisionPreservingLocalChanges: UpdateDecision { requiresDecision ? .keepBoth : .update }
 }
 
@@ -75,6 +130,8 @@ public struct UpdateOutcome: Sendable {
     public let receipt: InstallReceipt?
     /// What happened to the `skills` CLI lock entry for this copy.
     public let lock: SkillsCLILockSync
+    /// The copy was a `gh skill` install and now lacks gh's metadata, so gh no longer recognises it.
+    public let droppedGitHubCLIMetadata: Bool
 }
 
 /// Checks GitHub-sourced copies for updates. Only runs when the person asks.
@@ -187,9 +244,10 @@ public struct UpdateChecker: Sendable {
                                            ref: status.resolvedRef.map(GitHubCLIRecord.shortRef) ?? candidate.reference.ref, path: path)
         else { throw AtlasError("The recorded source isn’t a valid GitHub location.") }
         var staged = try await GitHubSource.stage(target, client: client)
+        var dropsMetadata = false
         if let record = candidate.gitHubCLI {
             // Keep gh's record in step, so `gh skill update` sees the new version. Part of the reviewed diff.
-            staged = try await Self.withGitHubCLIMetadata(staged, record: record, ref: status.resolvedRef, path: path)
+            (staged, dropsMetadata) = try await Self.withGitHubCLIMetadata(staged, record: record, ref: status.resolvedRef, path: path)
         }
         let inventory = try PackageScanner.inventory(of: candidate.location.folder)
         guard let fingerprint = inventory.fingerprint else { throw AtlasError("Atlas can’t fingerprint the current copy.") }
@@ -201,7 +259,7 @@ public struct UpdateChecker: Sendable {
             local = status.localModifications
         }
         return UpdatePlan(status: status, staged: staged, difference: difference, localFingerprint: fingerprint,
-                          localModifications: local)
+                          localModifications: local, dropsGitHubCLIMetadata: dropsMetadata)
     }
 }
 
@@ -259,15 +317,27 @@ extension Library {
     /// anything fails, the current folder is untouched.
     @discardableResult
     public func applyUpdate(_ plan: UpdatePlan, decision: UpdateDecision, policy: BackupPolicy = .standard) throws -> UpdateOutcome {
-        if plan.requiresDecision && decision == .update {
-            throw AtlasError(plan.localModifications == .modified
+        try applyUpdate(.github(plan), decision: decision, policy: policy)
+    }
+
+    /// The same for an update from a website.
+    @discardableResult
+    public func applyUpdate(_ plan: WellKnownUpdatePlan, decision: UpdateDecision, policy: BackupPolicy = .standard) throws -> UpdateOutcome {
+        try applyUpdate(.website(plan), decision: decision, policy: policy)
+    }
+
+    @discardableResult
+    public func applyUpdate(_ update: ReviewedUpdate, decision: UpdateDecision, policy: BackupPolicy = .standard) throws -> UpdateOutcome {
+        if update.requiresDecision && decision == .update {
+            throw AtlasError(update.localModifications == .modified
                 ? "This copy has local changes. Choose Overwrite or Keep Both."
                 : "Atlas can’t tell whether this copy has local changes. Choose Overwrite or Keep Both.")
         }
-        let location = plan.location
+        let location = update.location
+        let staged = update.staged
         let target = try replaceableFolder(location)
         let inventory = try PackageScanner.inventory(of: target)
-        guard inventory.fingerprint == plan.localFingerprint else {
+        guard inventory.fingerprint == update.localFingerprint else {
             throw AtlasError("This copy changed after you reviewed the update. Check for updates again.")
         }
         try inventory.validateReplacementTarget()
@@ -280,20 +350,24 @@ extension Library {
         case .overwriteLocalChanges: .overwrite
         case .keepBoth: .keepBoth
         }
-        let backup = try backups.save(target, name: location.manifest.name, fingerprint: plan.localFingerprint, reason: reason,
+        let backup = try backups.save(target, name: location.manifest.name, fingerprint: update.localFingerprint, reason: reason,
                                       pinned: decision == .keepBoth, receipt: installed.map(InstallReceipt.init),
                                       version: location.manifest.version, lock: cliLockSnapshot(for: target))
         let now = Date()
         let installation = Installation(
-            date: installed?.date ?? now, source: plan.staged.origin, fingerprint: plan.staged.fingerprint,
-            provenance: plan.staged.provenance, updated: now, restoredFrom: nil,
+            date: installed?.date ?? now, source: staged.origin, fingerprint: staged.fingerprint,
+            provenance: staged.provenance, updated: now, restoredFrom: nil,
             installer: installed.map(InstallReceipt.init)?.originalInstaller
         )
-        try replacePackage(at: target, with: plan.staged.folder, expectedNew: plan.staged.fingerprint,
-                           expectedOld: plan.localFingerprint, installation: installation,
+        try replacePackage(at: target, with: staged.folder, expectedNew: staged.fingerprint,
+                           expectedOld: update.localFingerprint, installation: installation,
                            firstSeen: previous?.firstSeen ?? now, history: &history)
-        let lock = syncCLILock(afterUpdating: target, plan: plan)
+        let lock = switch update {
+        case .github(let plan): syncCLILock(afterUpdating: target, plan: plan)
+        case .website(let plan): syncCLILock(afterUpdating: target, website: plan)
+        }
         backups.prune(policy, keeping: [backup.id])
-        return UpdateOutcome(backup: backup, receipt: InstallReceipt(installation), lock: lock)
+        return UpdateOutcome(backup: backup, receipt: InstallReceipt(installation), lock: lock,
+                             droppedGitHubCLIMetadata: update.dropsGitHubCLIMetadata)
     }
 }

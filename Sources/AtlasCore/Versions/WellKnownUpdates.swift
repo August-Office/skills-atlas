@@ -1,7 +1,7 @@
 import Foundation
 
 /// A copy installed from a website's `/.well-known/agent-skills` index that Atlas can check for updates.
-public struct WellKnownUpdateCandidate: Identifiable, Sendable {
+public struct WellKnownUpdateCandidate: Identifiable, Sendable, Equatable {
     public var id: String { location.id }
     public let location: SkillLocation
     /// The index link or site address to ask, such as `https://example.com`.
@@ -12,6 +12,26 @@ public struct WellKnownUpdateCandidate: Identifiable, Sendable {
     public let recordedDigest: String
     public let installedFingerprint: String?
     public let lockEntry: SkillsCLILockEntry?
+
+    /// The site's host (with its port, or a skills.sh pack's path), as shown next to the skill.
+    public var siteName: String {
+        (try? WellKnownSource(address: address))?.displayName ?? address
+    }
+}
+
+/// A reviewed website update: the staged new version, what changes, and whether local edits are at stake.
+/// Applied by `Library.applyUpdate`, like a GitHub update.
+public struct WellKnownUpdatePlan: Sendable {
+    public let status: WellKnownUpdateStatus
+    public let staged: StagedPackage
+    public let difference: PackageDifference
+    public let localFingerprint: String
+    public let localModifications: LocalModificationState
+
+    public var location: SkillLocation { status.candidate.location }
+    /// True when applying needs `.overwriteLocalChanges` or `.keepBoth`.
+    public var requiresDecision: Bool { localModifications != .unmodified }
+    public var decisionPreservingLocalChanges: UpdateDecision { requiresDecision ? .keepBoth : .update }
 }
 
 public struct WellKnownUpdateStatus: Identifiable, Sendable {
@@ -29,6 +49,9 @@ public struct WellKnownUpdateStatus: Identifiable, Sendable {
     /// The digest the site lists now.
     public let remoteDigest: String?
     public let localModifications: LocalModificationState
+
+    /// What Update All Without Local Changes installs: a newer version for a copy known to be unedited.
+    public var isUpdateWithoutLocalChanges: Bool { state == .updateAvailable && localModifications == .unmodified }
 }
 
 extension Library {
@@ -110,7 +133,7 @@ public struct WellKnownUpdateChecker: Sendable {
             return status(candidate, .notFound, remote: nil)
         }
         guard let remote = artifact.digest else {
-            return status(candidate, .failed("This site uses the older index format, which has no checksums, so Atlas can’t tell whether the skill changed."),
+            return status(candidate, .failed("This site lists no checksums (it uses the older index format), so Atlas can’t check it."),
                           remote: nil)
         }
         return status(candidate, remote == candidate.recordedDigest ? .upToDate : .updateAvailable, remote: remote)
@@ -122,8 +145,8 @@ public struct WellKnownUpdateChecker: Sendable {
 
     /// An Atlas receipt's fingerprint, or the project lock's `computedHash`. The global lock records
     /// no hash of the installed files for a website skill, so that state is unknown.
-    static func localModifications(_ candidate: WellKnownUpdateCandidate) -> LocalModificationState {
-        if let installed = candidate.installedFingerprint, let current = candidate.location.fingerprint {
+    static func localModifications(_ candidate: WellKnownUpdateCandidate, fingerprint: String? = nil) -> LocalModificationState {
+        if let installed = candidate.installedFingerprint, let current = fingerprint ?? candidate.location.fingerprint {
             return installed == current ? .unmodified : .modified
         }
         if let recorded = candidate.lockEntry?.computedHash, !recorded.isEmpty,
@@ -134,7 +157,34 @@ public struct WellKnownUpdateChecker: Sendable {
     }
 }
 
+extension WellKnownUpdateChecker {
+    /// Downloads the new version and compares it with the current copy. The download must match the
+    /// digest the site's index lists, or `WellKnownSource` refuses it.
+    public func plan(_ status: WellKnownUpdateStatus) async throws -> WellKnownUpdatePlan {
+        let candidate = status.candidate
+        guard status.state == .updateAvailable || status.state == .upToDate else {
+            throw AtlasError("There’s no newer version to download.")
+        }
+        let source = try WellKnownSource(address: candidate.address, transport: transport)
+        let listing = try await source.list()
+        guard let skill = listing.skills.first(where: { $0.name == candidate.sourceName }),
+              case .wellKnown(let artifact) = skill.origin else {
+            throw AtlasError("\(source.displayName) no longer lists “\(candidate.sourceName)”.")
+        }
+        guard artifact.digest != nil else {
+            throw AtlasError("\(source.displayName) lists no checksums (it uses the older index format), so Atlas can’t check it.")
+        }
+        let staged = try await source.stage(skill)
+        let inventory = try PackageScanner.inventory(of: candidate.location.folder)
+        guard let fingerprint = inventory.fingerprint else { throw AtlasError("Atlas can’t fingerprint the current copy.") }
+        try inventory.validateReplacementTarget()
+        let difference = try PackageComparison.compare(old: candidate.location.folder, new: staged.folder)
+        return WellKnownUpdatePlan(status: status, staged: staged, difference: difference, localFingerprint: fingerprint,
+                                   localModifications: Self.localModifications(candidate, fingerprint: fingerprint))
+    }
+}
+
 extension WellKnownSource {
-    /// `sha256:` and 64 lowercase hex digits, the form the discovery index uses.
+    /// `sha256: and 64 lowercase hex digits, the form the discovery index uses.
     static func isDigest(_ text: String) -> Bool { text.wholeMatch(of: /sha256:[0-9a-f]{64}/) != nil }
 }
