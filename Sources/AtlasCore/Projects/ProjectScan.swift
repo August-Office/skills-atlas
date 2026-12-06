@@ -138,7 +138,9 @@ extension Library {
             // Deepest scope first, so a nested package wins over the root for its own copies.
             let byDepth = projectScopes.sorted { $0.url.path.count > $1.url.path.count }
             for projectScope in projectScopes {
-                let catalog = scan(project: projectScope.url, includePluginCache: includePluginCache, iCloudEnabled: iCloudEnabled) {
+                // The plugin cache is a personal root, which this filter drops anyway; leaving it out
+                // spares each scope a walk of the whole cache.
+                let catalog = scan(project: projectScope.url, includePluginCache: false, iCloudEnabled: iCloudEnabled) {
                     !personalRoots.contains($0.url.path)
                 }
                 take(catalog) { location in
