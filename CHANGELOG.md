@@ -18,12 +18,35 @@ All notable changes to Skills Atlas are documented here. The format is based on
 - **Removed Upstream** and **New in owner/repo** on the Updates screen, after a check. A skill counts as removed
   only when Atlas could read the whole repository and no skill of the same name is left in it. **Move to Trash…**
   and **Review and Install…** go through the usual review.
+- **Updates for skills installed from a website.** Skills from a site's `/.well-known/agent-skills` index now
+  appear in Updates beside GitHub ones. Atlas checks them by the checksum the site lists, shows the changes,
+  backs up the old copy and keeps the Skills CLI lock in step. Restore them from the **Versions** tab. Sites on
+  the older index format list no checksums, so Atlas says it can't check them.
+- Before updating a `gh skill` copy whose metadata Atlas can't edit, the review says that `gh` won't recognise
+  the copy afterwards and that Atlas manages its updates from then on.
 
 ### Changed
 
 - Atlas reads Skills CLI lock files written by older versions of the CLI instead of ignoring them, as Skills CLI
   1.10 does. One damaged entry no longer hides the rest of the lock.
 - When Atlas updates a Skills CLI lock, it writes the keys in the same order as Skills CLI 1.10.1.
+- **Update All Without Local Changes…** now takes only copies Atlas knows you haven't edited. Edited copies
+  wait for you to review them one by one.
+- VoiceOver names the icons, status marks and key hints that it used to read as symbol names, and Escape
+  closes **Review Unused Skills**.
+- Warnings in Health use the same orange as the sidebar, Home and the menu bar.
+- Menu items and buttons capitalise From and In, like the rest of the app.
+
+### Fixed
+
+- Atlas refuses to edit a `SKILL.md` when changing gh's metadata would also change something else in the
+  file, such as a frontmatter with old Mac line endings or no closing `---`. A byte order mark stays in place.
+- A skill whose files carry `gh skill` keys no longer gets updates from that repository when Atlas or the
+  Skills CLI installed it from somewhere else.
+- **Removed Upstream** no longer lists a skill that is missing from the latest release but still on the
+  branch it was installed from.
+- Two copies of one skill under **Removed Upstream** show their folders, so you can tell them apart.
+- **Save as Collection** can't create the same collection twice when clicked twice.
 
 ## [0.3.0] - 2026-12-02
 
