@@ -167,7 +167,7 @@ struct HealthView: View {
         let hidden = report.items.filter { $0.severity < minimum }.count
         let (icon, colour, title): (String, Color, String) =
             if critical > 0 { ("exclamationmark.octagon.fill", .red, "\(critical) critical \(critical == 1 ? "problem needs" : "problems need") attention") }
-            else if warnings > 0 { ("exclamationmark.triangle.fill", .orange, "\(warnings) \(warnings == 1 ? "warning is" : "warnings are") worth a look") }
+            else if warnings > 0 { ("exclamationmark.triangle.fill", AtlasColor.warning, "\(warnings) \(warnings == 1 ? "warning is" : "warnings are") worth a look") }
             else { ("checkmark.circle.fill", .green, "No problems found") }
         // Keeping one copy means choosing a version, so it stays on its own row's button.
         let tidy = model.tidyUpPlan.flatMap { $0.isEmpty ? nil : $0 }
