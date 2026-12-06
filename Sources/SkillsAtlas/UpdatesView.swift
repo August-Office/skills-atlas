@@ -357,8 +357,11 @@ struct UpdatesView: View {
                         .buttonStyle(AtlasButtonStyle())
                         .disabled(preparing != nil)
                         .opacity(isPreparing ? 0 : 1)
+                        .accessibilityHidden(isPreparing)
                         .accessibilityLabel("Review update for \(candidate.location.manifest.name)")
-                    if isPreparing { ProgressView().controlSize(.small).accessibilityLabel("Downloading") }
+                    if isPreparing {
+                        ProgressView().controlSize(.small).accessibilityLabel("Downloading \(candidate.location.manifest.name)")
+                    }
                 }
                 .fixedSize()
             }
@@ -369,6 +372,7 @@ struct UpdatesView: View {
             }
             .buttonStyle(.borderless)
             .help("Open \(candidate.location.manifest.name) in Library")
+            .accessibilityLabel("Open \(candidate.location.manifest.name) in Library")
         }
         .padding(.horizontal, AtlasSpace.l)
         .padding(.vertical, 10)
