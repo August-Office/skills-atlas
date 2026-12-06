@@ -146,7 +146,8 @@ public actor Library {
                         manifest = try SkillManifest.read(data, fallback: folder.lastPathComponent)
                     }
                     nextManifests[file.path] = manifest
-                    let id = FileIdentity(folder.resolvingSymlinksInPath())
+                    let realFolder = folder.resolvingSymlinksInPath()
+                    let id = FileIdentity(realFolder)
                     let previous = history.locations[file.path]
                     let installed = id == nil || id != previous?.identity ? nil : previous?.installation
                     let firstSeen = previous?.identity == id ? previous?.firstSeen ?? now : now
@@ -167,7 +168,7 @@ public actor Library {
                     }
                     let inventory: PackageInventory?
                     // Links make several locations share one real folder; walk it once per scan.
-                    let physical = folder.resolvingSymlinksInPath().standardizedFileURL.path
+                    let physical = realFolder.standardizedFileURL.path
                     let outcome = walked[physical] ?? Result { try PackageScanner.inventory(of: folder, cache: fingerprints) }
                     walked[physical] = outcome
                     switch outcome {
@@ -480,8 +481,8 @@ public actor Library {
         var broken: [ScanIssue] = []
         var budget = maxFolders
 
-        func visit(_ folder: URL, depth: Int, ancestors: Set<String>) {
-            let resolved = folder.resolvingSymlinksInPath().path
+        func visit(_ folder: URL, depth: Int, ancestors: Set<String>, resolvedPath: String? = nil) {
+            let resolved = resolvedPath ?? folder.resolvingSymlinksInPath().path
             guard !ancestors.contains(resolved), budget > 0 else { return }
             budget -= 1
             if budget == 0 {
@@ -502,15 +503,16 @@ public actor Library {
             let next = ancestors.union([resolved])
             for child in children(folder) {
                 if depth == 0 && root.excludedFolders.contains(child.lastPathComponent.lowercased()) { continue }
-                guard isFolder(child.resolvingSymlinksInPath()) else {
-                    if let target = try? FileManager.default.destinationOfSymbolicLink(atPath: child.path),
-                       !FileManager.default.fileExists(atPath: child.resolvingSymlinksInPath().path) {
+                let target = child.resolvingSymlinksInPath()
+                guard isFolder(target) else {
+                    if let linkTarget = try? FileManager.default.destinationOfSymbolicLink(atPath: child.path),
+                       !FileManager.default.fileExists(atPath: target.path) {
                         broken.append(ScanIssue(.brokenLink, path: child.path,
-                                                "This link points to \(abbreviate(target)), which no longer exists. Remove the link or restore its target."))
+                                                "This link points to \(abbreviate(linkTarget)), which no longer exists. Remove the link or restore its target."))
                     }
                     continue
                 }
-                visit(child, depth: depth + 1, ancestors: next)
+                visit(child, depth: depth + 1, ancestors: next, resolvedPath: target.path)
             }
         }
 

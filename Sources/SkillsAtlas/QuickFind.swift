@@ -12,51 +12,85 @@ extension KeyboardShortcuts.Name {
 
 /// Ranks library skills for Quick Find. Name matches beat author and description matches, so
 /// typing the start of a skill's name puts it first.
+@MainActor
 enum QuickFindSearch {
     static let limit = 8
 
-    static func results(_ skills: [Skill], query: String, recent: [String: Date]) -> [Skill] {
-        let skills = skills.filter { !$0.isCacheOnly }
+    /// What a query looks through, worked out once per catalog: the author, the installers and the
+    /// name words don't change between keystrokes, but finding them walks every copy of the skill.
+    private struct Entry {
+        let skill: Skill
+        let displayName: String
+        let names: [String]
+        let words: [String]
+        let author: String
+        let description: String
+        let installers: [String]
+        let haystack: String
+
+        init(_ skill: Skill) {
+            self.skill = skill
+            displayName = skill.displayName
+            names = displayName == skill.manifest.name ? [displayName] : [displayName, skill.manifest.name]
+            words = names.flatMap { $0.split(whereSeparator: { " -_./:".contains($0) }).map(String.init) }
+            author = skill.author?.name ?? ""
+            description = skill.manifest.description
+            installers = skill.activeLocations.compactMap { $0.installer?.name }
+            haystack = [displayName, skill.manifest.name, author, description].joined(separator: " ")
+        }
+    }
+
+    private static var entries: (version: Int, count: Int, values: [Entry])?
+    private static var last: (version: Int, query: String, recent: [String: Date], skills: [Skill])?
+
+    static func results(_ skills: [Skill], version: Int, query: String, recent: [String: Date]) -> [Skill] {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The panel asks again for every arrow key and redraw; the answer only changes with these.
+        if let last, last.version == version, last.query == query, last.recent == recent { return last.skills }
+        let found = rank(skills, version: version, query: query, recent: recent)
+        last = (version, query, recent, found)
+        return found
+    }
+
+    private static func rank(_ skills: [Skill], version: Int, query: String, recent: [String: Date]) -> [Skill] {
+        if entries?.version != version || entries?.count != skills.count {
+            entries = (version, skills.count, skills.filter { !$0.isCacheOnly }.map(Entry.init))
+        }
+        let entries = entries?.values ?? []
         guard !query.isEmpty else {
             // Nothing typed: the skills opened most recently, then the rest by name.
-            return Array(skills.sorted { a, b in
-                switch (recent[a.id], recent[b.id]) {
+            return Array(entries.sorted { a, b in
+                switch (recent[a.skill.id], recent[b.skill.id]) {
                 case let (x?, y?): x > y
                 case (.some, nil): true
                 case (nil, .some): false
                 default: a.displayName.localizedStandardCompare(b.displayName) == .orderedAscending
                 }
-            }.prefix(limit))
+            }.prefix(limit).map(\.skill))
         }
-        let ranked = skills.compactMap { skill in score(skill, query).map { (skill, $0) } }
+        let ranked = entries.compactMap { entry in score(entry, query).map { (entry, $0) } }
         return ranked.sorted { a, b in
             if a.1 != b.1 { return a.1 < b.1 }
-            let (x, y) = (recent[a.0.id] ?? .distantPast, recent[b.0.id] ?? .distantPast)
+            let (x, y) = (recent[a.0.skill.id] ?? .distantPast, recent[b.0.skill.id] ?? .distantPast)
             if x != y { return x > y }
             return a.0.displayName.localizedStandardCompare(b.0.displayName) == .orderedAscending
         }
-        .prefix(limit).map(\.0)
+        .prefix(limit).map(\.0.skill)
     }
 
     /// Lower is better; nil when nothing matches.
-    private static func score(_ skill: Skill, _ query: String) -> Int? {
-        let names = [skill.displayName, skill.manifest.name]
-        if names.contains(where: { $0.compare(query, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }) { return 0 }
-        if names.contains(where: { hasPrefix($0, query) }) { return 1 }
+    private static func score(_ entry: Entry, _ query: String) -> Int? {
+        if entry.names.contains(where: { $0.compare(query, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }) { return 0 }
+        if entry.names.contains(where: { hasPrefix($0, query) }) { return 1 }
         // The start of any word, so "review" finds "code-review".
-        let words = names.flatMap { $0.split(whereSeparator: { " -_./:".contains($0) }) }
-        if words.contains(where: { hasPrefix(String($0), query) }) { return 2 }
-        if names.contains(where: { $0.localizedStandardContains(query) }) { return 3 }
-        let author = skill.author?.name ?? ""
-        if author.localizedStandardContains(query) { return 4 }
-        let description = skill.manifest.description
-        if description.localizedStandardContains(query) { return 5 }
-        if skill.activeLocations.contains(where: { $0.installer?.name.localizedStandardContains(query) == true }) { return 6 }
+        if entry.words.contains(where: { hasPrefix($0, query) }) { return 2 }
+        if entry.names.contains(where: { $0.localizedStandardContains(query) }) { return 3 }
+        if entry.author.localizedStandardContains(query) { return 4 }
+        if entry.description.localizedStandardContains(query) { return 5 }
+        if entry.installers.contains(where: { $0.localizedStandardContains(query) }) { return 6 }
         // Several words: each must appear somewhere.
-        let haystack = ([skill.displayName, skill.manifest.name, author, description]).joined(separator: " ")
         let tokens = query.split(separator: " ")
-        if tokens.count > 1, tokens.allSatisfy({ haystack.localizedStandardContains($0) }) { return 6 }
+        if tokens.count > 1, tokens.allSatisfy({ entry.haystack.localizedStandardContains($0) }) { return 6 }
         return nil
     }
 
@@ -123,7 +157,7 @@ final class QuickFind: NSObject, NSWindowDelegate {
 
     var results: [Skill] {
         guard let model else { return [] }
-        return QuickFindSearch.results(model.skills, query: state.query, recent: model.recentlyOpened)
+        return QuickFindSearch.results(model.skills, version: model.skillsVersion, query: state.query, recent: model.recentlyOpened)
     }
 
     func show(query: String = "") {
@@ -286,7 +320,7 @@ private struct QuickFindView: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        let results = QuickFindSearch.results(model.skills, query: state.query, recent: model.recentlyOpened)
+        let results = QuickFindSearch.results(model.skills, version: model.skillsVersion, query: state.query, recent: model.recentlyOpened)
         // Concentric with the search pill inside it: its 26 pt radius plus the 8 pt inset.
         let shape = RoundedRectangle(cornerRadius: 34, style: .continuous)
         VStack(spacing: 0) {
