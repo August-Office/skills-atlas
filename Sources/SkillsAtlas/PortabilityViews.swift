@@ -66,7 +66,7 @@ struct PortabilityCommands: Commands {
         .disabled(selectedSkill == nil)
         Divider()
         Button("Back Up Atlas-Installed Skills…") { model.backUpManagedSkills() }
-        Button("Restore from Backup…") { model.restoreBackup() }
+        Button("Restore From Backup…") { model.restoreBackup() }
     }
 }
 

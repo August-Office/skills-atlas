@@ -309,7 +309,7 @@ struct ImportSheet: View {
                 .fixedSize()
             }
             if let project = model.project {
-                Picker("Use in", selection: $inProject) {
+                Picker("Use In", selection: $inProject) {
                     Text("All My Projects").tag(false)
                     Text(project.lastPathComponent).tag(true)
                 }

@@ -206,7 +206,7 @@ struct SkillRowMenu: View {
 
     var body: some View {
         let copies = skill.locations.filter(filter.includesLocation)
-        Button(model.favourites.contains(skill.id) ? "Remove from Favourites" : "Add to Favourites") {
+        Button(model.favourites.contains(skill.id) ? "Remove From Favourites" : "Add to Favourites") {
             model.toggleFavourite(skill.id)
         }
         if let copy = copies.first {

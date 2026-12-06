@@ -82,7 +82,7 @@ struct PlanReviewSheet: View {
         switch request {
         case .collection(let collection): "Apply \(collection.name)"
         case .imported(let imported): "Import \(imported.collection.name)"
-        case .restore: "Restore from Backup"
+        case .restore: "Restore From Backup"
         }
     }
 

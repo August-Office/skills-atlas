@@ -63,7 +63,7 @@ struct SkillsAtlasApp: App {
                     .disabled(!updater.canCheckForUpdates || library.holdsUpdatePrompt)
             }
             CommandGroup(after: .newItem) {
-                Button("Install from a Folder…") { if !library.presentsSheet { library.chooseImport() } }
+                Button("Install From a Folder…") { if !library.presentsSheet { library.chooseImport() } }
                     .keyboardShortcut("i", modifiers: [.command, .shift])
                     .disabled(library.presentsSheet)
                 Button("Review Plugin Cache…") { if !library.presentsSheet { library.reviewingPluginCache = true } }

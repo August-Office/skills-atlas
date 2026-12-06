@@ -220,11 +220,11 @@ struct SkillInspector: View {
         HStack(spacing: 8) {
             let favourite = model.favourites.contains(skill.id)
             Button { withAnimation(reduceMotion ? nil : AtlasMotion.press) { model.toggleFavourite(skill.id) } } label: {
-                Label(favourite ? "Remove from Favourites" : "Add to Favourites", systemImage: favourite ? "star.fill" : "star")
+                Label(favourite ? "Remove From Favourites" : "Add to Favourites", systemImage: favourite ? "star.fill" : "star")
                     .labelStyle(.iconOnly)
                     .contentTransition(.symbolEffect(.replace))
             }
-            .help(favourite ? "Remove from Favourites" : "Add to Favourites")
+            .help(favourite ? "Remove From Favourites" : "Add to Favourites")
             Button { model.reviewImport(folder: location.folder) } label: {
                 Label("Install Copy…", systemImage: "plus")
             }
