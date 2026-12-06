@@ -72,12 +72,20 @@ extension UpdateChecker {
         return GitHubCLIRepository(id: details.id, ref: "refs/heads/" + branch)
     }
 
-    /// Settles an `unknown` gh copy with an update available against the tree gh installed.
-    func refineGitHubCLI(_ status: UpdateStatus) async -> UpdateStatus {
+    /// Settles an `unknown` gh copy with an update available against the tree gh installed. Throws
+    /// only when GitHub's rate limit stops it, so the check can stop asking.
+    func refineGitHubCLI(_ status: UpdateStatus) async throws(GitHubRateLimitError) -> UpdateStatus {
         let candidate = status.candidate
         guard let record = candidate.gitHubCLI, let tree = record.tree, status.state == .updateAvailable,
               status.localModifications == .unknown else { return status }
-        let state = (try? await installedModifications(candidate, record: record, tree: tree)) ?? .unknown
+        let state: LocalModificationState
+        do {
+            state = try await installedModifications(candidate, record: record, tree: tree)
+        } catch let limit as GitHubRateLimitError {
+            throw limit
+        } catch {
+            state = .unknown
+        }
         var refined = UpdateStatus(candidate: candidate, state: status.state, remotePath: status.remotePath,
                                    remoteTree: status.remoteTree, localModifications: state)
         refined.resolvedRef = status.resolvedRef
@@ -107,7 +115,7 @@ extension UpdateChecker {
     static func withGitHubCLIMetadata(_ staged: StagedPackage, record: GitHubCLIRecord, ref: String?, path: String) async throws -> StagedPackage {
         guard let repository = record.repositoryURL, let tree = staged.provenance.tree else { return staged }
         let file = staged.folder.appending(path: "SKILL.md")
-        guard let text = String(data: try Data(contentsOf: file), encoding: .utf8) else { return staged }
+        guard let text = GitHubCLIFrontmatter.text(try Data(contentsOf: file)) else { return staged }
         var values: [(key: String, value: String)] = [("github-repo", repository)]
         var removing: Set<String> = ["github-owner", "github-sha", "github-pinned"]
         if let id = record.repoID { values.append(("github-repo-id", id)) } else { removing.insert("github-repo-id") }
@@ -125,10 +133,18 @@ extension UpdateChecker {
 }
 
 extension GitHubCLIFrontmatter {
+    /// UTF-8 text with any byte order mark kept: `String(data:encoding:)` drops it, and writing the
+    /// text back without it would change more than the metadata lines.
+    static func text(_ data: Data) -> String? {
+        guard let text = String(data: data, encoding: .utf8) else { return nil }
+        let bom = data.starts(with: [0xEF, 0xBB, 0xBF]) && !text.hasPrefix("\u{FEFF}")
+        return bom ? "\u{FEFF}" + text : text
+    }
+
     /// Offline: true when the folder, with gh's keys taken out of SKILL.md, has the recorded tree SHA.
     static func matchesWithoutMetadata(_ folder: URL, tree: String) -> Bool {
         guard let data = try? Data(contentsOf: folder.appending(path: "SKILL.md")),
-              let text = String(data: data, encoding: .utf8), let stripped = stripped(text),
+              let text = text(data), let stripped = stripped(text),
               let local = try? GitHash.tree(of: folder, replacing: ["SKILL.md": Data(stripped.utf8)])
         else { return false }
         return local == tree
@@ -191,9 +207,12 @@ extension GitHubCLIFrontmatter {
     }
 
     /// Frontmatter values, with timestamps left as text: gh's YAML library keeps them as strings.
-    private static func values(_ yaml: String) -> [String: Any]? {
+    /// Nil when the YAML doesn't parse to a map. A document with only comments has no values.
+    static func values(_ yaml: String) -> [String: Any]? {
         if yaml.allSatisfy(\.isWhitespace) { return [:] }
-        guard let node = try? Yams.compose(yaml: yaml, Resolver.default.removing(.timestamp)) else { return nil }
+        let parsed: Node?
+        do { parsed = try Yams.compose(yaml: yaml, Resolver.default.removing(.timestamp)) } catch { return nil }
+        guard let node = parsed else { return [:] }
         return SafeYAML.construct(node) as? [String: Any]
     }
 
@@ -208,7 +227,7 @@ extension GitHubCLIFrontmatter {
         return values
     }
 
-    private static func equal(_ left: Any, _ right: Any) -> Bool {
+    static func equal(_ left: Any, _ right: Any) -> Bool {
         switch (left, right) {
         case let (left as [String: Any], right as [String: Any]):
             return left.count == right.count && left.allSatisfy { key, value in right[key].map { equal(value, $0) } ?? false }

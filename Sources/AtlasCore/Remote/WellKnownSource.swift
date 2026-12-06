@@ -63,8 +63,8 @@ public struct WellKnownSource: SkillSource {
         site.port = url.port
         self.site = site.url!
         basePath = Self.packPath(url) ?? ""
-        // A link to /.well-known/ itself names no index, so Atlas looks in the usual places.
-        if url.path.contains("/.well-known/"), url.path != "/.well-known/" {
+        // A link to /.well-known/ itself (a pack's included) names no index, so Atlas looks in the usual places.
+        if url.path.contains("/.well-known/"), url.path != basePath + "/.well-known/" {
             explicitIndex = url.path.hasSuffix(".json") ? url : url.appending(path: "index.json")
         } else {
             explicitIndex = nil
@@ -79,11 +79,13 @@ public struct WellKnownSource: SkillSource {
         return url.path.isEmpty || url.path == "/" || url.path.contains("/.well-known") || packPath(url) != nil
     }
 
-    /// `/p/<id>` for a skills.sh pack link, with or without a trailing slash. Nil for any other path.
+    /// `/p/<id>` for a skills.sh pack link, with or without a trailing slash, or for an index inside the
+    /// pack (`/p/<id>/.well-known/…`, the origin Atlas records). Nil for any other path.
     static func packPath(_ url: URL) -> String? {
         guard let host = url.host()?.lowercased(), SkillsDirectory.hosts.contains(host) else { return nil }
         let parts = url.path.split(separator: "/")
-        guard parts.count == 2, parts[0] == "p", let id = parts.last.map(String.init),
+        guard parts.count == 2 || (parts.count > 2 && parts[2] == ".well-known"), parts[0] == "p",
+              let id = parts.dropFirst().first.map(String.init),
               id != ".", id != "..", id.wholeMatch(of: /[A-Za-z0-9._-]+/) != nil
         else { return nil }
         return "/p/" + id
