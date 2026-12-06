@@ -120,7 +120,13 @@ public struct UpdateChecker: Sendable {
                     batch = members.map { status($0, tree: tree) }
                     for index in batch.indices where batch[index].candidate.gitHubCLI != nil {
                         batch[index].resolvedRef = refs[batch[index].id]
-                        batch[index] = await refineGitHubCLI(batch[index])
+                        // Past the rate limit a copy keeps `unknown`, and later groups aren't requested.
+                        guard stop == nil else { continue }
+                        do {
+                            batch[index] = try await refineGitHubCLI(batch[index])
+                        } catch {
+                            stop = error.localizedDescription
+                        }
                     }
                 } catch {
                     didFetchTree(reference(members[0]), .failure(error))
@@ -229,14 +235,20 @@ extension Library {
             let resolved = location.resolvedFolder.standardizedFileURL.path
             guard !location.linked, seenFolders.insert(resolved).inserted else { continue }
             let receipt = receipt(for: location, history: history)
-            let gh = location.gitHubCLI.flatMap { $0.github == nil ? nil : $0 }
-            // A receipt from an Atlas update of a gh copy doesn't make it Atlas's: gh's ref rules still apply.
-            let ghUpdatedByAtlas = gh != nil && receipt?.originalInstaller == nil
-            if let reference = receipt?.provenance?.github, !ghUpdatedByAtlas {
+            let lock = locksByFolder[resolved]
+            // gh's record counts only when nothing ranked above it claims the copy, as in
+            // `installAttribution`: an Atlas (or iCloud) install, or a Skills CLI lock entry that isn't
+            // gh's own. A receipt from an Atlas update of a gh copy doesn't make it Atlas's.
+            let gh = location.gitHubCLI.flatMap { record -> GitHubCLIRecord? in
+                guard record.github != nil, receipt?.originalInstaller == nil else { return nil }
+                if let lock, !record.recorded(by: lock) { return nil }
+                return record
+            }
+            if let reference = receipt?.provenance?.github, gh == nil {
                 candidates.append(UpdateCandidate(location: location, reference: reference, pathKnown: receipt?.provenance?.path != nil,
                                                   recordedTree: receipt?.provenance?.tree, installedFingerprint: receipt?.fingerprint,
                                                   lockEntry: nil))
-            } else if let lock = locksByFolder[resolved], gh?.recorded(by: lock) != true, let reference = lock.provenance.github {
+            } else if let lock, gh == nil, let reference = lock.provenance.github {
                 candidates.append(UpdateCandidate(location: location, reference: reference, pathKnown: lock.sourceFolder != nil,
                                                   recordedTree: lock.provenance.tree, installedFingerprint: nil, lockEntry: lock))
             } else if let gh, let reference = gh.github {
@@ -246,6 +258,8 @@ extension Library {
                                                   recordedTree: gh.tree, installedFingerprint: fingerprint, lockEntry: nil,
                                                   gitHubCLI: gh))
             } else if let key = location.provenance, key.hasPrefix("github.com/"),
+                      // A source read only from a gh record that another installer outranks isn't one to update from.
+                      receipt != nil || location.gitHubCLI == nil || location.origin != location.gitHubCLI?.origin,
                       let reference = GitHubReference(String(key.dropFirst("github.com/".count))) {
                 candidates.append(UpdateCandidate(location: location, reference: reference, pathKnown: false,
                                                   recordedTree: nil, installedFingerprint: receipt?.fingerprint, lockEntry: nil))

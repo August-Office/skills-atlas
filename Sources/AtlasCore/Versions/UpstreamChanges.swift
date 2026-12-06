@@ -132,6 +132,13 @@ public struct UpstreamChanges: Sendable {
             let reference = checkedReference(members[0])
             switch trees[key] {
             case .success(let tree)?:
+                // A copy that shares the key but whose own check failed (a gh copy whose repository
+                // lookup failed has no resolved ref) wasn't settled by this listing.
+                for member in members {
+                    if case .failed(let message) = member.state {
+                        result.unverified.append(Unverified(candidate: member.candidate, reason: message))
+                    }
+                }
                 await analyze(members, tree: tree, installed: byRepository[repositoryKey(reference)] ?? members,
                               client: client, into: &result)
             case .failure(let error)?:
@@ -198,6 +205,14 @@ public struct UpstreamChanges: Sendable {
                 let candidate = status.candidate
                 guard candidate.pathKnown else {
                     result.unverified.append(Unverified(candidate: candidate, reason: "Atlas never recorded which folder this skill came from."))
+                    continue
+                }
+                // gh checks the latest release or default branch, whatever ref the copy came from. Missing
+                // there doesn't mean missing from the ref it was installed from.
+                if let record = candidate.gitHubCLI, record.ref != status.resolvedRef {
+                    let checked = status.resolvedRef.map(GitHubCLIRecord.shortRef) ?? "the checked ref"
+                    let installed = record.ref.map(GitHubCLIRecord.shortRef) ?? "an unrecorded ref"
+                    result.unverified.append(Unverified(candidate: candidate, reason: "This skill isn’t in \(checked), but it was installed from \(installed), which Atlas didn’t check."))
                     continue
                 }
                 let path = candidate.reference.path

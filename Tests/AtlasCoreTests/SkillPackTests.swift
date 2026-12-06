@@ -132,6 +132,34 @@ struct SkillPackListingTests {
         }
     }
 
+    /// The index URL inside a pack is the origin Atlas records for it, so opening it keeps the pack.
+    @Test func anIndexLinkInsideThePackKeepsThePack() async throws {
+        let source = try WellKnownSource(address: packIndex)
+        #expect(source.packID == packID && source.displayName == "skills.sh/p/abc")
+        #expect(try WellKnownSource(address: "https://skills.sh/p/abc/.well-known/").packID == packID)
+        #expect(try WellKnownSource(address: "https://skills.sh/x/.well-known/skills/index.json").packID == nil)
+
+        let index = try JSONSerialization.data(withJSONObject: ["skills": [[
+            "name": "stageshow", "description": "d", "type": "skill-md", "url": "/stageshow/SKILL.md",
+            "digest": "sha256:" + treeHash, "source": validSource(),
+        ]]])
+        let (listing, _) = try await listPack(index, address: packIndex)
+        let skill = try #require(listing.skills.first)
+        #expect(skill.provenanceKey == "github.com/octo/skills")
+        guard case .wellKnown(let artifact) = skill.origin else {
+            Issue.record("expected a website skill")
+            return
+        }
+        #expect(artifact.url.absoluteString == "https://skills.sh/p/abc/stageshow/SKILL.md")
+    }
+
+    /// A pointer install records the GitHub repository, which publishes no website index: GitHub checks it.
+    @Test func aPointerInstallIsNotCheckedAsAWebsite() {
+        #expect(Library.wellKnownAddress(origin: "https://github.com/octo/skills#stageshow", site: "https://github.com/octo/skills") == nil)
+        #expect(Library.wellKnownAddress(origin: packIndex + "#stageshow", site: "https://skills.sh/p/abc") == packIndex)
+        #expect(Library.wellKnownAddress(origin: nil, site: "https://example.com") == "https://example.com")
+    }
+
     @Test func missingPointerInstallsThePacksCopy() async throws {
         let (listing, _) = try await listPack(packIndexData())
         #expect(listing.skills.count == 1)

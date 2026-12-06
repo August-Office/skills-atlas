@@ -286,7 +286,50 @@ enum GitHubCLIFrontmatter {
 
     /// Sets `values` (in order, new keys at the end of the map) and removes `removing` in the
     /// `metadata` map. Everything else keeps its bytes. Nil when the text can't be edited safely.
+    ///
+    /// The result is read back before it's returned: its body must be the original body, and its
+    /// frontmatter must parse to the original values with only those metadata keys changed. A layout
+    /// the line edits misjudge (an indented root map, a sequence at the key's indent, lone carriage
+    /// returns) is refused, not written.
     static func rewriting(_ text: String, set values: [(key: String, value: String)], removing: Set<String> = []) -> String? {
+        // A byte order mark stays first, ahead of any frontmatter added.
+        let bom = text.hasPrefix("\u{FEFF}") ? "\u{FEFF}" : ""
+        let text = bom.isEmpty ? text : String(text.dropFirst())
+        guard let edited = editedLines(text, set: values, removing: removing) else { return nil }
+        if edited == text { return bom + text }
+        guard keepsEverythingElse(original: text, edited: edited, set: values, removing: removing) else { return nil }
+        return bom + edited
+    }
+
+    /// True when `edited` has the body of `original` and the same frontmatter values, apart from the
+    /// metadata keys set and removed.
+    static func keepsEverythingElse(
+        original: String, edited: String, set values: [(key: String, value: String)], removing: Set<String>
+    ) -> Bool {
+        let before = ManifestDocument(original), after = ManifestDocument(edited)
+        guard let frontmatter = after.frontmatter else { return false }
+        // Without frontmatter, the whole original text becomes the body.
+        let body = before.frontmatter == nil ? original[...] : before.body
+        guard after.body.utf8.elementsEqual(body.utf8),
+              var expected = Self.values(String(before.frontmatter ?? "")),
+              var actual = Self.values(String(frontmatter))
+        else { return false }
+        func metadata(_ fields: [String: Any]) -> [String: Any]? {
+            switch fields["metadata"] {
+            case nil, is NSNull: [:]
+            case let map as [String: Any]: map
+            default: nil
+            }
+        }
+        guard var map = metadata(expected), let edits = metadata(actual) else { return false }
+        for key in removing { map[key] = nil }
+        for (key, value) in values { map[key] = value }
+        expected["metadata"] = map
+        actual["metadata"] = edits
+        return equal(expected, actual)
+    }
+
+    private static func editedLines(_ text: String, set values: [(key: String, value: String)], removing: Set<String>) -> String? {
         let source = lines(text)
         let newline = source.first.map { $0.end.isEmpty ? "\n" : $0.end } ?? "\n"
         var rendered: [String: String] = [:]
@@ -295,6 +338,8 @@ enum GitHubCLIFrontmatter {
             rendered[key] = "\(key): \(value)"
         }
         guard let range = frontmatter(source) else {
+            // An opening `---` without a closing one isn't a file Atlas should guess at.
+            if let first = source.first, isFrontmatterDelimiter(first.text) { return nil }
             // No frontmatter: gh would create one holding only the metadata.
             guard !values.isEmpty else { return text }
             let entries = values.map { "  " + rendered[$0.key]! + "\n" }.joined()

@@ -150,6 +150,52 @@ struct GitHubCLIFrontmatterTests {
         #expect(GitHubCLIFrontmatter.stripped(text) == nil)
     }
 
+    /// Layouts where a line edit would change what the frontmatter means, or where it starts.
+    @Test(arguments: [
+        // A root map indented by two spaces: a new `metadata:` at column 0 breaks the YAML.
+        "---\n  name: pdf\n  description: d\n---\nBody\n",
+        // A sequence at the key's own indent: keys added under `metadata:` would land beside it.
+        "---\nname: pdf\nmetadata:\n- a\n---\nBody\n",
+        // Lone carriage returns end lines for agents, so this file has a frontmatter already.
+        "---\rname: pdf\rdescription: d\r---\rBody\r",
+        // An opening `---` that never closes.
+        "---\nname: pdf\ndescription: d\nBody\n",
+        "---\nname: pdf\nmetadata: {}\n---\n",
+    ])
+    func refusesLayoutsLineEditsWouldBreak(_ text: String) {
+        #expect(GitHubCLIFrontmatter.rewriting(text, set: values) == nil)
+    }
+
+    @Test func keepsAByteOrderMarkFirst() throws {
+        let withFrontmatter = "\u{FEFF}---\nname: pdf\ndescription: d\n---\nBody\n"
+        let edited = try #require(GitHubCLIFrontmatter.rewriting(withFrontmatter, set: values))
+        #expect(edited.hasPrefix("\u{FEFF}---\nname: pdf\ndescription: d\nmetadata:\n  github-repo: "))
+        #expect(GitHubCLIFrontmatter.stripped(edited) == withFrontmatter)
+
+        let bare = "\u{FEFF}# Body\n"
+        let added = try #require(GitHubCLIFrontmatter.rewriting(bare, set: values))
+        #expect(added.hasPrefix("\u{FEFF}---\nmetadata:\n  github-repo: "))
+        #expect(added.hasSuffix("---\n# Body\n"))
+        #expect(added.unicodeScalars.filter { $0 == "\u{FEFF}" }.count == 1)
+
+        // Reading the file keeps the mark too, so writing it back changes only the metadata lines.
+        let data = Data([0xEF, 0xBB, 0xBF]) + Data("---\nname: pdf\n---\n".utf8)
+        #expect(GitHubCLIFrontmatter.text(data) == "\u{FEFF}---\nname: pdf\n---\n")
+    }
+
+    @Test func editsLayoutsItCanReadBack() throws {
+        // Quoted `metadata` key with a comment, a `metadata:` line in the body, a comment-only frontmatter.
+        let quoted = "---\nname: pdf\n\"metadata\": # gh\n  author: me\n---\nmetadata:\n  not: frontmatter\n"
+        let edited = try #require(GitHubCLIFrontmatter.rewriting(quoted, set: values))
+        #expect(edited.hasPrefix("---\nname: pdf\n\"metadata\": # gh\n  author: me\n  github-repo: "))
+        #expect(edited.hasSuffix("---\nmetadata:\n  not: frontmatter\n"))
+        let manifest = try SkillManifest.read(Data(edited.utf8), fallback: "x")
+        #expect(manifest.metadata["author"] == "me" && GitHubCLIRecord(metadata: manifest.metadata)?.tree == someTree)
+
+        let commentOnly = try #require(GitHubCLIFrontmatter.rewriting("---\n# nothing yet\n---\nBody\n", set: values))
+        #expect(commentOnly.hasPrefix("---\n# nothing yet\nmetadata:\n"))
+    }
+
     @Test func refusesValuesThatDontFitOnOneLine() {
         #expect(GitHubCLIFrontmatter.rewriting("---\nname: a\n---\n", set: [("github-ref", "a\nb")]) == nil)
     }
@@ -263,13 +309,17 @@ struct GitHubCLIInstallTests {
         var id = 123
         var release: String?
         var installed: Installed?
+        /// Answers the installed-tree request with GitHub's rate-limit reply.
+        var limitInstalledTree = false
     }
 
     /// FakeGitHub plus the repository, release, installed-tree and blob endpoints gh copies need.
     func client(_ repository: Repository) -> (GitHubClient, StubTransport) {
         let transport = StubTransport { [github] request in
             let path = request.url!.path
-            let (id, release, installed) = repository.lock.withLock { (repository.id, repository.release, repository.installed) }
+            let (id, release, installed, limited) = repository.lock.withLock {
+                (repository.id, repository.release, repository.installed, repository.limitInstalledTree)
+            }
             if path == "/repos/octo/skills" {
                 return (200, [:], Data(#"{"id": \#(id), "default_branch": "main"}"#.utf8))
             }
@@ -277,6 +327,11 @@ struct GitHubCLIInstallTests {
                 return release.map { (200, [:], Data(#"{"tag_name": "\#($0)"}"#.utf8)) } ?? (404, [:], Data())
             }
             if let installed, path == "/repos/octo/skills/git/trees/\(installed.tree)" {
+                if limited {
+                    let reset = "\(Int(Date().timeIntervalSince1970) + 1800)"
+                    return (403, ["x-ratelimit-limit": "60", "x-ratelimit-remaining": "0", "x-ratelimit-reset": reset],
+                            Data(#"{"message":"API rate limit exceeded"}"#.utf8))
+                }
                 let entries = installed.files.map { ["path": $0.key, "mode": "100644", "type": "blob", "sha": GitHash.blob($0.value)] }
                 return (200, [:], try! JSONSerialization.data(withJSONObject: ["sha": installed.tree, "truncated": false, "tree": entries]))
             }
@@ -292,14 +347,15 @@ struct GitHubCLIInstallTests {
 
     /// Installs `pdf` the way gh does: upstream files, with SKILL.md's frontmatter rewritten.
     @discardableResult
-    func installWithGh(_ repository: Repository, pinned: String? = nil, folder: String = ".claude/skills/pdf") async throws -> URL {
+    func installWithGh(_ repository: Repository, pinned: String? = nil, folder: String = ".claude/skills/pdf",
+                       ref: String = "refs/heads/main") async throws -> URL {
         let (client, _) = github.client()
         let staged = try await GitHubSource.stage(GitHubReference("https://github.com/octo/skills/tree/main/skills/pdf")!, client: client)
         let tree = try #require(try GitHash.tree(of: staged.folder))
         let destination = home.home.appending(path: folder)
         try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: staged.folder, to: destination)
-        try home.write(ghSkillText("pdf", body: "Version one", tree: tree, pinned: pinned), to: destination.appending(path: "SKILL.md"))
+        try home.write(ghSkillText("pdf", body: "Version one", tree: tree, ref: ref, pinned: pinned), to: destination.appending(path: "SKILL.md"))
         let files = try ["SKILL.md", "notes.md"].reduce(into: [String: Data]()) { $0[$1] = try Data(contentsOf: staged.folder.appending(path: $1)) }
         repository.lock.withLock { repository.installed = Installed(tree: tree, files: files) }
         return destination
@@ -445,5 +501,119 @@ struct GitHubCLIInstallTests {
         #expect(after.state == .upToDate)
         #expect(after.candidate.gitHubCLI?.tree == newTree)
         #expect(after.localModifications == .unmodified)
+    }
+
+    // MARK: - Review regressions
+
+    /// gh keys in a published skill don't make Atlas update a copy that another installer owns from
+    /// the repository the keys name.
+    @Test func ghKeysInACopyAnotherInstallerOwnsAreNotFollowed() async throws {
+        defer { home.cleanUp() }
+        // Atlas installed it from a folder that carries gh keys for octo/skills.
+        let source = home.home.appending(path: "source/atlas-skill")
+        try home.write(ghSkillText("atlas-skill", tree: someTree), to: source.appending(path: "SKILL.md"))
+        _ = try await home.library.install(folder: source, agent: .claude, project: nil)
+        // The Skills CLI installed it from a website, and its files carry gh keys too.
+        try home.write(ghSkillText("site-skill", tree: someTree), to: home.home.appending(path: ".agents/skills/site-skill/SKILL.md"))
+        try home.writeSkillLock(["site-skill": [
+            "source": "example.com", "sourceType": "well-known", "sourceUrl": "https://example.com/.well-known/agent-skills/index.json",
+            "sourceBaseUrl": "https://example.com", "skillPath": "site-skill/SKILL.md",
+            "wellKnownDigest": "sha256:" + String(repeating: "0", count: 64),
+        ]])
+        // gh's own copy is still followed.
+        try home.write(ghSkillText("gh-skill", tree: someTree), to: home.home.appending(path: ".claude/skills/gh-skill/SKILL.md"))
+
+        let result = try await attributions()
+        #expect(result["atlas-skill"] == .some(.atlas))
+        #expect(result["site-skill"] == .some(.skillsCLI))
+        let candidates = await home.library.updateCandidates(in: home.library.scan().skills)
+        #expect(candidates.map(\.location.folder.lastPathComponent) == ["gh-skill"])
+        #expect(candidates.allSatisfy { $0.gitHubCLI != nil })
+    }
+
+    func checkForChanges(_ client: GitHubClient) async -> (statuses: [UpdateStatus], upstream: UpstreamChanges) {
+        let candidates = await home.library.updateCandidates(in: home.library.scan().skills)
+        return await UpdateChecker(client: client).checkForChanges(candidates)
+    }
+
+    /// gh follows the latest release, but the copy came from a branch: missing from the release isn't removed.
+    @Test func aSkillMissingFromTheReleaseIsNotRemovedWhenItCameFromABranch() async throws {
+        defer { home.cleanUp() }
+        let repository = Repository()
+        repository.release = "v2.0"
+        try await installWithGh(repository)
+        github.set("skills/other/SKILL.md", skillText("other"))
+        github.set("skills/pdf/SKILL.md", nil)
+        github.set("skills/pdf/notes.md", nil)
+        let (client, _) = client(repository)
+
+        let (statuses, changes) = await checkForChanges(client)
+
+        #expect(statuses.first?.state == .notFound)
+        #expect(changes.removed.isEmpty)
+        let reason = try #require(changes.unverified.first?.reason)
+        #expect(reason.contains("v2.0") && reason.contains("main"))
+    }
+
+    @Test func aSkillMissingFromTheRefItCameFromIsRemoved() async throws {
+        defer { home.cleanUp() }
+        let repository = Repository()
+        repository.release = "v2.0"
+        try await installWithGh(repository, ref: "refs/tags/v2.0")
+        github.set("skills/other/SKILL.md", skillText("other"))
+        github.set("skills/pdf/SKILL.md", nil)
+        github.set("skills/pdf/notes.md", nil)
+        let (client, _) = client(repository)
+
+        let changes = await checkForChanges(client).upstream
+
+        #expect(changes.removed.map(\.path) == ["skills/pdf"])
+        #expect(changes.unverified.isEmpty)
+    }
+
+    /// A rate limit while settling a gh copy's local edits stops the check, like one on a trees call.
+    @Test func aRateLimitWhileSettlingLocalEditsStopsTheCheck() async throws {
+        defer { home.cleanUp() }
+        let repository = Repository()
+        try await installWithGh(repository)
+        // A copy from another ref of the same repository, checked after the gh copy.
+        let (plain, _) = github.client()
+        let staged = try await GitHubSource.stage(GitHubReference("https://github.com/octo/skills/tree/v9/skills/pdf")!, client: plain)
+        _ = try await home.library.install(staged, agent: .codex, project: nil)
+        github.set("skills/pdf/SKILL.md", skillText("pdf", body: "Version two"))
+        repository.lock.withLock { repository.limitInstalledTree = true }
+        let (client, transport) = client(repository)
+
+        let statuses = await checkForChanges(client).statuses
+
+        #expect(statuses.count == 2)
+        let gh = try #require(statuses.first { $0.candidate.gitHubCLI != nil })
+        #expect(gh.state == .updateAvailable && gh.localModifications == .unknown)
+        let other = try #require(statuses.first { $0.candidate.gitHubCLI == nil })
+        guard case .failed(let reason) = other.state else { Issue.record("expected the later group to stop"); return }
+        #expect(reason.contains("request limit"))
+        #expect(!transport.apiRequests.contains { $0.url!.path == "/repos/octo/skills/git/trees/v9" })
+    }
+
+    /// A gh copy whose repository check failed shares its key with a listing that succeeded; it's still unverified.
+    @Test func aFailedGhCopyInASuccessfulGroupIsUnverified() async throws {
+        defer { home.cleanUp() }
+        let repository = Repository()
+        repository.id = 999
+        try await installWithGh(repository)
+        // A Skills CLI copy from the same repository with no ref, so its listing has the same key.
+        github.set("skills/ui/SKILL.md", skillText("ui"))
+        try home.write(skillText("ui"), to: home.home.appending(path: ".agents/skills/ui/SKILL.md"))
+        try home.writeSkillLock(["ui": ["source": "octo/skills", "sourceType": "github", "skillPath": "skills/ui/SKILL.md",
+                                        "skillFolderHash": someTree]])
+        let (client, _) = client(repository)
+
+        let (statuses, changes) = await checkForChanges(client)
+
+        #expect(statuses.count == 2)
+        let gh = try #require(statuses.first { $0.candidate.gitHubCLI != nil })
+        guard case .failed = gh.state else { Issue.record("expected the gh copy to fail"); return }
+        let unverified = try #require(changes.unverified.first { $0.candidate.gitHubCLI != nil })
+        #expect(unverified.reason.contains("different repository"))
     }
 }

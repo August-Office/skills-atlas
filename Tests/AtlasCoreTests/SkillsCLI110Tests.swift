@@ -236,10 +236,12 @@ struct RenamedSkillTests {
         let (client, _) = try await install(renamed: "pdf-mine")
         // A lock without `skillPath` makes the checker look for a folder by name. After a rename that
         // name is `skillName`, because the folder name and the new `name` don't exist upstream.
-        var text = try String(contentsOf: home.home.appending(path: ".agents/.skill-lock.json"), encoding: .utf8)
-        text = text.replacingOccurrences(of: "\"skillPath\":\"skills\\/pdf\\/SKILL.md\",", with: "")
-        text = text.replacingOccurrences(of: "\"skillPath\":\"skills/pdf/SKILL.md\",", with: "")
-        try text.write(to: home.home.appending(path: ".agents/.skill-lock.json"), atomically: true, encoding: .utf8)
+        // Edited as JSON: removing the text `"skillPath":…,` missed it whenever it was the entry's last key.
+        let lockURL = home.home.appending(path: ".agents/.skill-lock.json")
+        var lock = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: lockURL)) as? [String: Any])
+        let entries = try #require(lock["skills"] as? [String: [String: Any]])
+        lock["skills"] = entries.mapValues { $0.filter { $0.key != "skillPath" } }
+        try JSONSerialization.data(withJSONObject: lock).write(to: lockURL)
         let skills = await home.library.scan().skills
         let mine = try #require(await home.library.updateCandidates(in: skills).first { $0.location.folder.lastPathComponent == "pdf-mine" })
         #expect(!mine.pathKnown)

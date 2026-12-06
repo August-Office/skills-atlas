@@ -66,12 +66,14 @@ extension Library {
     }
 
     /// The index an install asked for (the receipt's origin without its `#name`), else the site itself.
+    /// Nil when neither is a website address: a skills.sh pack skill whose pointer names its GitHub
+    /// repository records that repository instead, and is checked against GitHub like other copies from it.
     static func wellKnownAddress(origin: String?, site: String?) -> String? {
         if let origin, var parts = URLComponents(string: origin), parts.fragment != nil || parts.path.contains("/.well-known/") {
             parts.fragment = nil
-            if let text = parts.url?.absoluteString, WellKnownSource.url(text) != nil { return text }
+            if let text = parts.url?.absoluteString, WellKnownSource.matches(text) { return text }
         }
-        return site.flatMap { WellKnownSource.url($0) != nil ? $0 : nil }
+        return site.flatMap { WellKnownSource.matches($0) ? $0 : nil }
     }
 }
 
