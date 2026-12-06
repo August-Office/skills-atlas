@@ -123,7 +123,7 @@ Sources and constraints are in [research/activity-and-discovery.md](research/act
 | Homebrew cask | Written | `packaging/homebrew/skills-atlas.rb` passes `brew style`. Published through `august-office/tap`; homebrew/cask needs notability and notarisation. See [RELEASING.md](RELEASING.md). |
 | Documentation | Done | README, [INSTALL](INSTALL.md), [USAGE](USAGE.md), [PRIVACY](PRIVACY.md), [AGENTS](AGENTS.md) (generated from the registry), CONTRIBUTING, CHANGELOG, THIRD_PARTY_NOTICES. |
 | Licence | Done | MIT. Third-party notices ship in the app bundle. |
-| Performance profiling | Not started | See the baseline in [ARCHITECTURE.md](ARCHITECTURE.md). |
+| Performance profiling | In progress | Benchmarks behind `ATLAS_BENCHMARK=1` (synthetic library of about 900 skills, plus this Mac's library read-only) and perf harness modes `quickfind` and `cache`. Project scans went from 730 to 404 ms on five projects, and a Quick Find query from 18 to 8 ms on 1,000 skills. Left: Health cold time (about 0.8 s on 430 packages) and activity-summary work on the main actor (14 to 24 ms). |
 
 ## Phase 8: Agent access and CI (core done)
 
@@ -137,7 +137,7 @@ Sources and constraints are in [research/activity-and-discovery.md](research/act
 
 ## Known limitations
 
-- Opening **Plugin Cache** logs one AppKit warning: "reentrant operation in its NSTableView delegate". It doesn't crash, but Apple says it will become an assertion. It reproduces only when switching to that list, even with the cache preloaded and with selection changes delayed; selection timing, loading and duplicate IDs are ruled out. Next step: profile it with Xcode's debugger (lldb crashes with the Command Line Tools on the development Mac).
+- Opening a long skill list (over about 200 rows, including **Plugin Cache**) logs one AppKit warning: "reentrant operation in its NSTableView delegate". It doesn't crash, but Apple says it will become an assertion. The stack has no Atlas code: it comes from AppKit's automatic row heights inside SwiftUI's list update. A bare `List` in this app's window triggers it, a `LazyVStack` doesn't, and a minimal SwiftUI app with 1,000 rows doesn't. `ATLAS_PERF=cache` with a fixture reproduces it. Next step: find the window-level setting that triggers it, or move long lists to an explicitly sized table.
 
 - On Command Line Tools without Xcode, `import Testing` needs the workaround in `scripts/test.sh`.
 - Enabled state reads only user-level settings. Codex managed, system and project config layers, `-c` overrides and profiles, and Gemini system settings and `-e` flags aren't read, and Codex's remote plugin installs show as `unknown`.

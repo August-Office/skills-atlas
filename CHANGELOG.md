@@ -36,6 +36,8 @@ All notable changes to Skills Atlas are documented here. The format is based on
   closes **Review Unused Skills**.
 - Warnings in Health use the same orange as the sidebar, Home and the menu bar.
 - Menu items and buttons capitalise From and In, like the rest of the app.
+- Scanning projects takes about half the time, and Quick Find answers each keystroke about twice as fast in a
+  library of 1,000 skills.
 
 ### Fixed
 
