@@ -171,6 +171,7 @@ struct AvailabilityMatrixView: View {
                     AgentStrip(agents: present, limit: 3)
                 } else {
                     Image(systemName: "checkmark").font(AtlasFont.system(.caption, weight: .semibold))
+                        .accessibilityLabel("Installed")
                 }
                 if let version = Set(copies.compactMap(\.version)).sorted().first {
                     Text("v\(version)").font(AtlasFont.metadata).foregroundStyle(AtlasColor.muted).lineLimit(1)

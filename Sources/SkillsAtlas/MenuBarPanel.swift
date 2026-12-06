@@ -218,11 +218,12 @@ struct MenuBarPanel: View {
 
     private func sectionLabel(_ text: String) -> some View {
         Text(text)
-            .font(AtlasFont.caption.weight(.medium))
+            .font(AtlasFont.compactLabel)
             .foregroundStyle(AtlasColor.muted)
             .padding(.horizontal, AtlasSpace.s)
             .padding(.top, AtlasSpace.xs)
             .padding(.bottom, 2)
+            .accessibilityAddTraits(.isHeader)
     }
 
     // MARK: What the rows say
@@ -349,6 +350,7 @@ private struct MenuBarRowLabel: View {
             Image(systemName: icon)
                 .frame(width: 16)
                 .foregroundStyle(AtlasColor.muted)
+                .accessibilityHidden(true)
             Text(title)
                 .lineLimit(1)
             Spacer(minLength: AtlasSpace.s)
@@ -365,6 +367,7 @@ private struct MenuBarRowLabel: View {
                 Image(systemName: "chevron.right")
                     .font(AtlasIcon.chevron)
                     .foregroundStyle(AtlasColor.muted)
+                    .accessibilityHidden(true)
             }
         }
         .contentShape(Rectangle())

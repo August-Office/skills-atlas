@@ -400,9 +400,9 @@ private struct QuickFindView: View {
             Text(!state.query.isEmpty ? "Best matches"
                  : model.recentlyOpened.isEmpty ? "Your library, A to Z" : "Recently opened")
             Spacer()
-            hint("Choose") { Image(systemName: "arrow.up"); Image(systemName: "arrow.down") }
-            hint("Open in Library") { Image(systemName: "return") }
-            hint("Close") { Text("esc").font(AtlasFont.compactLabel) }
+            hint("Choose", keys: "Up and Down Arrows") { Image(systemName: "arrow.up"); Image(systemName: "arrow.down") }
+            hint("Open in Library", keys: "Return") { Image(systemName: "return") }
+            hint("Close", keys: "Escape") { Text("esc").font(AtlasFont.compactLabel) }
         }
         .font(AtlasFont.caption)
         .foregroundStyle(AtlasColor.muted)
@@ -414,7 +414,7 @@ private struct QuickFindView: View {
     }
 
     /// A key cap and what it does. Arrows and Return are SF Symbols: Geist draws ↩ as a hook.
-    private func hint(_ action: String, @ViewBuilder key: () -> some View) -> some View {
+    private func hint(_ action: String, keys: String, @ViewBuilder key: () -> some View) -> some View {
         HStack(spacing: 5) {
             HStack(spacing: 1) { key() }
                 .font(AtlasFont.system(.caption, weight: .semibold))
@@ -425,7 +425,9 @@ private struct QuickFindView: View {
                 .overlay(RoundedRectangle(cornerRadius: AtlasRadius.badge, style: .continuous).strokeBorder(AtlasColor.border))
             Text(action)
         }
-        .accessibilityElement(children: .combine)
+        // VoiceOver would read the symbols' names ("arrow up"), so name the keys.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(action): \(keys)")
     }
 }
 
