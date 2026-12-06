@@ -552,6 +552,9 @@ extension LibraryView {
             return
         }
         if only == "narrow" {
+            // The library reads the fixture on a task after launch. Capturing before it finishes
+            // shows the empty first-run Home, which happened on one dark run in five.
+            while !model.hasLoaded { try? await Task.sleep(for: .milliseconds(50)) }
             filter = .all
             model.selectedSkillID = model.skills.first?.id
             for width in [1015.0, 1180] {
