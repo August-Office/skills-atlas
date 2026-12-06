@@ -20,6 +20,9 @@ final class UpdatesStore {
     static let shared = UpdatesStore()
 
     private(set) var candidates: [UpdateCandidate] = []
+    /// Copies installed from a website's skills index. Checked and updated beside the GitHub ones.
+    private(set) var websiteCandidates: [WellKnownUpdateCandidate] = []
+    var hasCandidates: Bool { !candidates.isEmpty || !websiteCandidates.isEmpty }
     private var candidateVersion: Int?
     private var candidateProject: URL?
     var loadedCandidates: Bool { candidateVersion != nil }
@@ -29,6 +32,7 @@ final class UpdatesStore {
     }
 
     private(set) var statuses: [String: UpdateStatus] = [:]
+    private(set) var websiteStatuses: [String: WellKnownUpdateStatus] = [:]
     /// Fingerprints installed by Atlas since the last check, keyed by copy ID.
     private var updated: [String: String] = [:]
     private(set) var checking = false
@@ -37,7 +41,7 @@ final class UpdatesStore {
     private(set) var hasToken = false
     var error: String?
     /// The update under review in the sheet.
-    var reviewing: UpdatePlan?
+    var reviewing: ReviewedUpdate?
 
     static let dailyKey = "checkSkillUpdatesDaily"
     static let lastCheckKey = "lastSkillUpdateCheck"
@@ -60,8 +64,11 @@ final class UpdatesStore {
         let version = model.skillsVersion
         let project = model.project
         let candidates = await model.library.updateCandidates(in: model.skills, project: project)
+        let taken = Set(candidates.map(\.id))
+        let websites = await model.library.wellKnownUpdateCandidates(in: model.skills, project: project).filter { !taken.contains($0.id) }
         guard !Task.isCancelled, version == model.skillsVersion, project == model.project else { return }
         self.candidates = candidates
+        websiteCandidates = websites
         candidateVersion = version
         candidateProject = project
         refreshTokenState()
@@ -72,19 +79,26 @@ final class UpdatesStore {
         hasToken = RemoteAccess.token.isSaved
     }
 
-    /// One GitHub request per repository. Called from Check for Updates, or by `checkIfDue`.
+    /// One GitHub request per repository and one request per website. Called from Check for Updates,
+    /// or by `checkIfDue`.
     func check() async {
-        guard !checking, !candidates.isEmpty else { return }
+        guard !checking, hasCandidates else { return }
         checking = true
         error = nil
         defer { checking = false }
-        let (results, upstream) = await UpdateChecker(client: RemoteAccess.client).checkForChanges(candidates)
-        UpstreamChangesModel.shared.apply(upstream)
-        statuses = Dictionary(results.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        if !candidates.isEmpty {
+            let (results, upstream) = await UpdateChecker(client: RemoteAccess.client).checkForChanges(candidates)
+            UpstreamChangesModel.shared.apply(upstream)
+            statuses = Dictionary(results.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            rateLimit = await RemoteAccess.client.rateLimit
+        } else {
+            statuses = [:]
+        }
+        let websites = await WellKnownUpdateChecker().check(websiteCandidates)
+        websiteStatuses = Dictionary(websites.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         updated = [:]
         checkedAt = Date()
         UserDefaults.standard.set(checkedAt, forKey: Self.lastCheckKey)
-        rateLimit = await RemoteAccess.client.rateLimit
     }
 
     func plan(_ status: UpdateStatus) async throws -> UpdatePlan {
@@ -98,11 +112,24 @@ final class UpdatesStore {
         }
     }
 
-    func markUpdated(_ plan: UpdatePlan) { updated[plan.location.id] = plan.staged.fingerprint }
+    func plan(_ status: WellKnownUpdateStatus) async throws -> WellKnownUpdatePlan {
+        try await WellKnownUpdateChecker().plan(status)
+    }
 
-    func wasUpdated(_ candidate: UpdateCandidate) -> Bool {
-        guard let installed = updated[candidate.id] else { return false }
-        return installed == candidate.location.fingerprint
+    /// Downloads the new version of either kind of copy and compares it with the current one.
+    func reviewedPlan(for entry: UpdateEntry) async throws -> ReviewedUpdate {
+        switch entry.source {
+        case .github(_, let status?): .github(try await plan(status))
+        case .website(_, let status?): .website(try await plan(status))
+        default: throw NoNewerVersion()
+        }
+    }
+
+    func markUpdated(_ update: ReviewedUpdate) { updated[update.location.id] = update.staged.fingerprint }
+
+    func wasUpdated(_ location: SkillLocation) -> Bool {
+        guard let installed = updated[location.id] else { return false }
+        return installed == location.fingerprint
     }
 
     func status(for candidate: UpdateCandidate) -> UpdateStatus? {
@@ -116,19 +143,33 @@ final class UpdatesStore {
         return status
     }
 
+    func websiteStatus(for candidate: WellKnownUpdateCandidate) -> WellKnownUpdateStatus? {
+        guard let status = websiteStatuses[candidate.id], status.candidate == candidate else { return nil }
+        return status
+    }
+
+    /// Every copy Atlas can check, GitHub ones first, with the result of the last check.
+    var entries: [UpdateEntry] {
+        candidates.map { UpdateEntry(source: .github($0, status(for: $0)), wasUpdated: wasUpdated($0.location)) }
+            + websiteCandidates.map { UpdateEntry(source: .website($0, websiteStatus(for: $0)), wasUpdated: wasUpdated($0.location)) }
+    }
+
     /// Tells Health which skills have a newer version, from the last check minus copies updated since.
     func publishOutdated(to model: LibraryModel) {
-        let copies = Dictionary(availableUpdates.map { ($0.id, $0.candidate.location) }, uniquingKeysWith: { first, _ in first })
+        let copies = Dictionary(availableUpdates.map { ($0.id, $0.location) }, uniquingKeysWith: { first, _ in first })
         let ids = Set(model.skills.filter { $0.locations.contains { copies[$0.id] == $0 } }.map(\.id))
         guard ids != model.outdatedSkillIDs else { return }
         model.outdatedSkillIDs = ids
         model.refreshHealth()
     }
 
-    var availableUpdates: [UpdateStatus] {
-        candidates.filter { !wasUpdated($0) }.compactMap { status(for: $0) }.filter {
-            $0.state == .updateAvailable
-        }
+    var availableUpdates: [UpdateEntry] {
+        entries.filter { !$0.wasUpdated && $0.state == .updateAvailable }
+    }
+
+    /// What Update All Without Local Changes installs: updates for copies known to be unedited.
+    var updatesWithoutLocalChanges: [UpdateEntry] {
+        availableUpdates.filter(\.isUpdateWithoutLocalChanges)
     }
 
     var isRateLimited: Bool { rateLimit?.remaining == 0 }
@@ -145,7 +186,107 @@ final class UpdatesStore {
     #endif
 }
 
-/// Update checks for skills with a known GitHub source.
+private struct NoNewerVersion: LocalizedError {
+    var errorDescription: String? { "There’s no newer version to download." }
+}
+
+/// One row of the Updates screen: a copy from GitHub or from a website, with its last check.
+struct UpdateEntry: Identifiable {
+    enum Source {
+        case github(UpdateCandidate, UpdateStatus?)
+        case website(WellKnownUpdateCandidate, WellKnownUpdateStatus?)
+    }
+
+    let source: Source
+    let wasUpdated: Bool
+
+    var id: String { location.id }
+
+    var location: SkillLocation {
+        switch source {
+        case .github(let candidate, _): candidate.location
+        case .website(let candidate, _): candidate.location
+        }
+    }
+
+    /// Nil before the first check.
+    var state: UpdateStatus.State? {
+        switch source {
+        case .github(_, let status): status?.state
+        case .website(_, let status):
+            switch status?.state {
+            case .upToDate?: .upToDate
+            case .updateAvailable?: .updateAvailable
+            case .notFound?: .notFound
+            case .failed(let reason)?: .failed(reason)
+            case nil: nil
+            }
+        }
+    }
+
+    /// From the last check, or before one, only what's cheap to know offline: an Atlas receipt whose
+    /// fingerprint differs.
+    var localModifications: LocalModificationState {
+        switch source {
+        case .github(_, let status?): return status.localModifications
+        case .website(_, let status?): return status.localModifications
+        default:
+            let installed: String?
+            switch source {
+            case .github(let candidate, _): installed = candidate.installedFingerprint
+            case .website(let candidate, _): installed = candidate.installedFingerprint
+            }
+            guard let installed, let current = location.fingerprint else { return .unmodified }
+            return installed == current ? .unmodified : .modified
+        }
+    }
+
+    var isPinned: Bool {
+        if case .pinned? = state { return true }
+        return false
+    }
+
+    var isUpdateWithoutLocalChanges: Bool {
+        switch source {
+        case .github(_, let status): status?.isUpdateWithoutLocalChanges ?? false
+        case .website(_, let status): status?.isUpdateWithoutLocalChanges ?? false
+        }
+    }
+
+    var isGitHubCLI: Bool {
+        if case .github(let candidate, _) = source { candidate.gitHubCLI != nil } else { false }
+    }
+
+    var sourceLine: String {
+        switch source {
+        case .github(let candidate, _):
+            "\(candidate.reference.owner)/\(candidate.reference.repo) · \(InstructionView.shortPath(candidate.location))"
+        case .website(let candidate, _):
+            "\(candidate.siteName) · \(InstructionView.shortPath(candidate.location))"
+        }
+    }
+
+    var sourceHelp: String {
+        switch source {
+        case .github(let candidate, _):
+            guard !candidate.reference.path.isEmpty else { return candidate.location.folder.path }
+            let installer = candidate.lockEntry != nil ? ", installed with the Skills CLI"
+                : candidate.gitHubCLI != nil ? ", installed with GitHub CLI" : ""
+            return "\(candidate.reference.path) in \(candidate.reference.owner)/\(candidate.reference.repo)\(installer)"
+        case .website(let candidate, _):
+            return "\(candidate.sourceName) on \(candidate.siteName)" + (candidate.lockEntry != nil ? ", installed with the Skills CLI" : "")
+        }
+    }
+
+    var notFoundHelp: String {
+        switch source {
+        case .github(_, let status): "The repository no longer has this skill at \(status?.remotePath ?? "the recorded folder")"
+        case .website(let candidate, _): "\(candidate.siteName) no longer lists this skill"
+        }
+    }
+}
+
+/// Update checks for skills with a known GitHub or website source.
 struct UpdatesView: View {
     let model: LibraryModel
     let openSkill: (String) -> Void
@@ -173,12 +314,12 @@ struct UpdatesView: View {
                 }
                 if store.isRateLimited { rateLimitNotice }
                 if !store.statuses.isEmpty { totals }
-                if store.candidates.isEmpty {
+                if !store.hasCandidates {
                     if store.loadedCandidates {
                         ContentUnavailableView {
                             Label("No Skills to Check", systemImage: "arrow.down.circle")
                         } description: {
-                            Text("Skills you install from GitHub or Skills.sh show up here.")
+                            Text("Skills you install from GitHub, Skills.sh or a website show up here.")
                         }
                         .frame(maxWidth: .infinity, minHeight: 280)
                     }
@@ -200,7 +341,7 @@ struct UpdatesView: View {
         }
         .sheet(isPresented: $showingToken) { GitHubTokenSheet(store: store) }
         .sheet(item: $batch) { selection in
-            BatchUpdateSheet(statuses: selection.statuses, model: model, store: store)
+            BatchUpdateSheet(entries: selection.entries, model: model, store: store)
         }
     }
 
@@ -208,7 +349,7 @@ struct UpdatesView: View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Updates").atlasTitle().accessibilityAddTraits(.isHeader)
-                    .infoTip("Atlas checks skills installed from GitHub, through Discover or the Skills CLI. It never replaces your edits without asking.")
+                    .infoTip("Atlas checks skills installed from GitHub or from a website, through Discover or the Skills CLI. It never replaces your edits without asking.")
                 Text(subtitle)
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
@@ -218,15 +359,15 @@ struct UpdatesView: View {
             Spacer()
             Toggle("Check Daily", isOn: $store.checksDaily)
                 .toggleStyle(.checkbox)
-                .help("Check GitHub once a day while Atlas is open. You choose which updates to install.")
+                .help("Check for updates once a day while Atlas is open. You choose which updates to install.")
             Button("GitHub Token…") { showingToken = true }
                 .help(store.hasToken ? "A GitHub token is saved in your Keychain" : "Add an optional token to raise GitHub’s request limit")
             Button { Task { await store.check(); store.publishOutdated(to: model) } } label: {
                 Label(store.checking ? "Checking" : "Check for Updates", systemImage: "arrow.down.circle")
             }
             .buttonStyle(AtlasButtonStyle(prominent: true))
-            .disabled(store.checking || store.candidates.isEmpty)
-            .help("Check GitHub for newer versions of these skills.")
+            .disabled(store.checking || !store.hasCandidates)
+            .help("Check GitHub and websites for newer versions of these skills.")
         }
         .buttonStyle(AtlasButtonStyle())
     }
@@ -262,17 +403,18 @@ struct UpdatesView: View {
     }
 
     private var totals: some View {
-        let updated = store.candidates.count { store.wasUpdated($0) }
-        let statuses = store.candidates.filter { !store.wasUpdated($0) }.compactMap { store.status(for: $0) }
-        let available = statuses.count { $0.state == .updateAvailable }
-        let current = statuses.count { $0.state == .upToDate } + updated
-        let edited = statuses.count { $0.localModifications == .modified }
-        let failed = statuses.count { if case .failed = $0.state { true } else { $0.state == .notFound } }
+        let entries = store.entries
+        let updated = entries.count { $0.wasUpdated }
+        let checked = entries.filter { !$0.wasUpdated && $0.state != nil }
+        let available = checked.count { $0.state == .updateAvailable }
+        let current = checked.count { $0.state == .upToDate } + updated
+        let edited = checked.count { $0.localModifications == .modified }
+        let failed = checked.count { if case .failed? = $0.state { true } else { $0.state == .notFound } }
         return HStack(spacing: AtlasSpace.s) {
-            metric("Update Available", available, "A newer version is on GitHub")
-            metric("Up to Date", current, "Matches the latest version on GitHub")
+            metric("Update Available", available, "A newer version is available")
+            metric("Up to Date", current, "Matches the latest version")
             metric("Local Changes", edited, "Edited after install. Updating asks what to keep.")
-            metric("Can’t Check", failed, "GitHub couldn’t be reached or the skill moved")
+            metric("Can’t Check", failed, "The source couldn’t be reached or the skill moved")
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -282,24 +424,24 @@ struct UpdatesView: View {
             .help(help)
     }
 
-    private var sortedCandidates: [UpdateCandidate] {
-        func rank(_ candidate: UpdateCandidate) -> Int {
-            guard let status = store.status(for: candidate), !store.wasUpdated(candidate) else { return 3 }
-            switch status.state {
+    private var sortedEntries: [UpdateEntry] {
+        func rank(_ entry: UpdateEntry) -> Int {
+            guard let state = entry.state, !entry.wasUpdated else { return 3 }
+            switch state {
             case .updateAvailable: return 0
             case .failed, .notFound: return 1
             case .upToDate, .pinned: return 2
             }
         }
-        return store.candidates.enumerated().sorted { a, b in
+        return store.entries.enumerated().sorted { a, b in
             let left = rank(a.element), right = rank(b.element)
             return left == right ? a.offset < b.offset : left < right
         }.map(\.element)
     }
 
     private var list: some View {
-        let updates = store.availableUpdates
-        let candidates = sortedCandidates
+        let updates = store.updatesWithoutLocalChanges
+        let candidates = sortedEntries
         return AtlasCard {
             LazyVStack(alignment: .leading, spacing: 0) {
                 HStack {
@@ -307,36 +449,34 @@ struct UpdatesView: View {
                         .font(AtlasFont.section)
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
-                    Button("Update All") { batch = BatchSelection(statuses: updates) }
+                    Button("Update All Without Local Changes…") { batch = BatchSelection(entries: updates) }
                         .buttonStyle(AtlasButtonStyle())
                         .disabled(store.checking || preparing != nil || updates.isEmpty)
-                        .help("Review and install all available skill updates")
+                        .help("Review and install every available update for copies you haven’t edited")
                 }
                 .padding(.horizontal, AtlasSpace.l)
                 .padding(.vertical, AtlasSpace.s)
-                ForEach(candidates) { candidate in
-                    row(candidate)
-                    if candidate.id != candidates.last?.id { AtlasDivider().padding(.horizontal, AtlasSpace.l) }
+                ForEach(candidates) { entry in
+                    row(entry)
+                    if entry.id != candidates.last?.id { AtlasDivider().padding(.horizontal, AtlasSpace.l) }
                 }
             }
         }
     }
 
-    private func row(_ candidate: UpdateCandidate) -> some View {
-        let status = store.status(for: candidate)
-        let updated = store.wasUpdated(candidate)
-        let local = status?.localModifications ?? Self.uncheckedLocalState(candidate)
+    private func row(_ entry: UpdateEntry) -> some View {
+        let updated = entry.wasUpdated
+        let local = entry.localModifications
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(candidate.location.manifest.name).font(AtlasFont.rowTitle).lineLimit(1)
-                Text(sourceLine(candidate))
+                Text(entry.location.manifest.name).font(AtlasFont.rowTitle).lineLimit(1)
+                Text(entry.sourceLine)
                     .font(AtlasFont.mono)
                     .foregroundStyle(AtlasColor.muted)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .help(candidate.reference.path.isEmpty ? candidate.location.folder.path
-                          : "\(candidate.reference.path) in \(candidate.reference.owner)/\(candidate.reference.repo)\(installedWith(candidate))")
-                if !updated, case .failed(let reason) = status?.state {
+                    .help(entry.sourceHelp)
+                if !updated, case .failed(let reason)? = entry.state {
                     Text(reason)
                         .font(AtlasFont.caption)
                         .foregroundStyle(AtlasColor.muted)
@@ -344,52 +484,38 @@ struct UpdatesView: View {
                 }
             }
             Spacer(minLength: 8)
-            if !updated, local != .unmodified, !isPinned(status) {
-                tag(local == .modified ? "Local Changes" : candidate.gitHubCLI != nil ? "Edits Unknown" : "No Install Record",
+            if !updated, local != .unmodified, !entry.isPinned {
+                tag(local == .modified ? "Local Changes" : entry.isGitHubCLI ? "Edits Unknown" : "No Install Record",
                     help: local == .modified ? "Edited after install. Updating asks what to keep."
                         : "Atlas can’t tell whether you edited this copy. It asks before updating.")
             }
-            stateLabel(status, updated: updated)
-            if !updated, let status, status.state == .updateAvailable {
-                let isPreparing = preparing == candidate.id
+            stateLabel(entry)
+            if !updated, entry.state == .updateAvailable {
+                let isPreparing = preparing == entry.id
                 ZStack {
-                    Button("Review Update…") { Task { await review(status) } }
+                    Button("Review Update…") { Task { await review(entry) } }
                         .buttonStyle(AtlasButtonStyle())
                         .disabled(preparing != nil)
                         .opacity(isPreparing ? 0 : 1)
                         .accessibilityHidden(isPreparing)
-                        .accessibilityLabel("Review update for \(candidate.location.manifest.name)")
+                        .accessibilityLabel("Review update for \(entry.location.manifest.name)")
                     if isPreparing {
-                        ProgressView().controlSize(.small).accessibilityLabel("Downloading \(candidate.location.manifest.name)")
+                        ProgressView().controlSize(.small).accessibilityLabel("Downloading \(entry.location.manifest.name)")
                     }
                 }
                 .fixedSize()
             }
             Button {
-                if let skill = model.skills.first(where: { $0.locations.contains { $0.id == candidate.id } }) { openSkill(skill.id) }
+                if let skill = model.skills.first(where: { $0.locations.contains { $0.id == entry.id } }) { openSkill(skill.id) }
             } label: {
                 Label("Open in Library", systemImage: "arrow.up.forward").labelStyle(.iconOnly)
             }
             .buttonStyle(.borderless)
-            .help("Open \(candidate.location.manifest.name) in Library")
-            .accessibilityLabel("Open \(candidate.location.manifest.name) in Library")
+            .help("Open \(entry.location.manifest.name) in Library")
+            .accessibilityLabel("Open \(entry.location.manifest.name) in Library")
         }
         .padding(.horizontal, AtlasSpace.l)
         .padding(.vertical, 10)
-    }
-
-    private func installedWith(_ candidate: UpdateCandidate) -> String {
-        if candidate.lockEntry != nil { return ", installed with the Skills CLI" }
-        return candidate.gitHubCLI != nil ? ", installed with GitHub CLI" : ""
-    }
-
-    private func isPinned(_ status: UpdateStatus?) -> Bool {
-        if case .pinned? = status?.state { return true }
-        return false
-    }
-
-    private func sourceLine(_ candidate: UpdateCandidate) -> String {
-        "\(candidate.reference.owner)/\(candidate.reference.repo) · \(InstructionView.shortPath(candidate.location))"
     }
 
     private func tag(_ text: String, help: String) -> some View {
@@ -404,19 +530,19 @@ struct UpdatesView: View {
     }
 
     @ViewBuilder
-    private func stateLabel(_ status: UpdateStatus?, updated: Bool) -> some View {
+    private func stateLabel(_ entry: UpdateEntry) -> some View {
         Group {
-            if updated {
+            if entry.wasUpdated {
                 Label("Updated", systemImage: "checkmark.circle.fill")
-            } else if let status {
-                switch status.state {
+            } else if let state = entry.state {
+                switch state {
                 case .upToDate: Label("Up to Date", systemImage: "checkmark.circle")
                 case .updateAvailable:
                     Label("Update Available", systemImage: "arrow.down.circle.fill")
                         .foregroundStyle(AtlasColor.canvas)
                 case .notFound:
                     Label("Not Found", systemImage: "questionmark.circle")
-                        .help("The repository no longer has this skill at \(status.remotePath ?? "the recorded folder")")
+                        .help(entry.notFoundHelp)
                 case .failed: Label("Can’t Check", systemImage: "exclamationmark.triangle")
                 case .pinned(let ref):
                     Label("Pinned to \(ref)", systemImage: "pin")
@@ -433,45 +559,33 @@ struct UpdatesView: View {
         .padding(.leading, 7)
         .padding(.trailing, 9)
         .padding(.vertical, 3)
-        .background(Capsule().fill(Self.needsAction(status, updated: updated) ? AtlasColor.ink : AtlasColor.fill))
+        .background(Capsule().fill(!entry.wasUpdated && entry.state == .updateAvailable ? AtlasColor.ink : AtlasColor.fill))
         .fixedSize()
     }
 
-    private static func needsAction(_ status: UpdateStatus?, updated: Bool) -> Bool {
-        guard !updated, let status else { return false }
-        if case .updateAvailable = status.state { return true }
-        return false
-    }
-
-    private func review(_ status: UpdateStatus) async {
-        preparing = status.id
+    private func review(_ entry: UpdateEntry) async {
+        preparing = entry.id
         store.error = nil
         defer { preparing = nil }
-        do { store.reviewing = try await store.plan(status) }
+        do { store.reviewing = try await store.reviewedPlan(for: entry) }
         catch { store.error = error.localizedDescription }
     }
 
-    /// Before a check, only what's cheap to know offline: an Atlas receipt whose fingerprint differs.
-    private static func uncheckedLocalState(_ candidate: UpdateCandidate) -> LocalModificationState {
-        guard let installed = candidate.installedFingerprint, let current = candidate.location.fingerprint else { return .unmodified }
-        return installed == current ? .unmodified : .modified
-    }
-
     private struct PlanBox: Identifiable {
-        let plan: UpdatePlan
-        var id: String { plan.status.id }
+        let plan: ReviewedUpdate
+        var id: String { plan.location.id }
     }
 
     private struct BatchSelection: Identifiable {
         let id = UUID()
-        let statuses: [UpdateStatus]
+        let entries: [UpdateEntry]
     }
 }
 
 /// Shows exactly what an update changes, then applies the person's decision.
 private struct UpdateReviewSheet: View {
     @Environment(\.dismiss) private var dismiss
-    let plan: UpdatePlan
+    let plan: ReviewedUpdate
     let model: LibraryModel
     let store: UpdatesStore
     @State private var decision: UpdateDecision
@@ -481,9 +595,11 @@ private struct UpdateReviewSheet: View {
     @State private var lockNote: String?
     /// Set when the update is applied while agents that read it are running.
     @State private var restart: (agents: Set<Agent>, running: [RunningAgent])?
-    private var applied: Bool { lockNote != nil || restart != nil }
+    /// Set when the update is applied to a gh copy that gh no longer recognises.
+    @State private var lostGitHubCLI = false
+    private var applied: Bool { lockNote != nil || restart != nil || lostGitHubCLI }
 
-    init(plan: UpdatePlan, model: LibraryModel, store: UpdatesStore) {
+    init(plan: ReviewedUpdate, model: LibraryModel, store: UpdatesStore) {
         self.plan = plan
         self.model = model
         self.store = store
@@ -506,13 +622,23 @@ private struct UpdateReviewSheet: View {
             PackageDifferenceView(difference: plan.difference)
                 .frame(maxHeight: .infinity, alignment: .top)
             if plan.requiresDecision { decisions }
+            if plan.dropsGitHubCLIMetadata, !applied {
+                Label("gh won’t recognise this copy after the update, because Atlas can’t edit its metadata. Atlas will manage its updates from now on.",
+                      systemImage: "exclamationmark.triangle")
+                    .font(AtlasFont.label)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true)
             }
             if let lockNote {
                 Label("Updated. " + lockNote, systemImage: "info.circle").fixedSize(horizontal: false, vertical: true)
-            } else if restart != nil {
+            } else if restart != nil || lostGitHubCLI {
                 Label("Updated.", systemImage: "checkmark.circle.fill")
+            }
+            if lostGitHubCLI {
+                Label("gh no longer recognises this copy. Atlas manages its updates from now on.", systemImage: "info.circle")
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let restart {
                 RestartReminder(agents: restart.agents, model: model, known: restart.running)
@@ -537,7 +663,7 @@ private struct UpdateReviewSheet: View {
         .font(AtlasFont.body)
         .foregroundStyle(AtlasColor.ink)
         .padding(AtlasSpace.sheet)
-        .frame(width: 820, height: plan.requiresDecision ? 680 : 600)
+        .frame(width: 820, height: (plan.requiresDecision ? 680 : 600) + (plan.dropsGitHubCLIMetadata ? 50 : 0))
         .background(AtlasColor.canvas)
         .interactiveDismissDisabled(working)
         .onDisappear { plan.staged.discard() }
@@ -545,8 +671,7 @@ private struct UpdateReviewSheet: View {
 
     private var headline: String {
         var parts = [plan.location.manifest.name]
-        let reference = plan.status.candidate.reference
-        parts.append("\(reference.owner)/\(reference.repo)")
+        parts.append(plan.sourceName)
         let old = plan.location.manifest.version, new = plan.staged.manifest.version
         if let new, old != new { parts.append("Version \(old ?? "unknown") → \(new)") }
         if let commit = plan.staged.provenance.commit { parts.append("Commit \(commit.prefix(7))") }
@@ -622,7 +747,8 @@ private struct UpdateReviewSheet: View {
                 store.publishOutdated(to: model)
                 let running = await model.runningAgents(affecting: agents)
                 if !running.isEmpty { restart = (agents, running) }
-                if case .skipped = outcome.lock { lockNote = outcome.lock.note } else if running.isEmpty { dismiss() }
+                lostGitHubCLI = outcome.droppedGitHubCLIMetadata
+                if case .skipped = outcome.lock { lockNote = outcome.lock.note } else if running.isEmpty && !lostGitHubCLI { dismiss() }
             } catch {
                 self.error = error.localizedDescription
             }
@@ -633,13 +759,13 @@ private struct UpdateReviewSheet: View {
 /// Reviews all available updates together and keeps a permanent backup of any potentially edited copy.
 private struct BatchUpdateSheet: View {
     @Environment(\.dismiss) private var dismiss
-    let statuses: [UpdateStatus]
+    let entries: [UpdateEntry]
     let model: LibraryModel
     let store: UpdatesStore
 
     private enum Phase { case preparing, ready, applying, done }
     @State private var phase = Phase.preparing
-    @State private var plans: [UpdatePlan] = []
+    @State private var plans: [ReviewedUpdate] = []
     @State private var skipped: [(name: String, reason: String)] = []
     @State private var results: [String: String] = [:]
     @State private var failures: [String: String] = [:]
@@ -712,7 +838,7 @@ private struct BatchUpdateSheet: View {
     private var summary: String {
         switch phase {
         case .preparing:
-            "Downloading \(min(plans.count + skipped.count + 1, statuses.count)) of \(statuses.count) to show what changes"
+            "Downloading \(min(plans.count + skipped.count + 1, entries.count)) of \(entries.count) to show what changes"
         case .ready, .applying:
             "Every copy is backed up first."
         case .done:
@@ -720,7 +846,7 @@ private struct BatchUpdateSheet: View {
         }
     }
 
-    private func planRow(_ plan: UpdatePlan) -> some View {
+    private func planRow(_ plan: ReviewedUpdate) -> some View {
         let id = plan.location.id
         let isExpanded = expanded == id
         return AtlasCard {
@@ -745,6 +871,11 @@ private struct BatchUpdateSheet: View {
                     Button(isExpanded ? "Hide Changes" : "Show Changes") { expanded = isExpanded ? nil : id }
                         .buttonStyle(AtlasButtonStyle())
                 }
+                if plan.dropsGitHubCLIMetadata, results[id] == nil {
+                    Label("gh won’t recognise this copy after the update, because Atlas can’t edit its metadata. Atlas will manage its updates from now on.",
+                          systemImage: "exclamationmark.triangle").font(AtlasFont.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if let failure = failures[id] {
                     Label(failure, systemImage: "exclamationmark.triangle").font(AtlasFont.caption)
                         .fixedSize(horizontal: false, vertical: true)
@@ -759,15 +890,15 @@ private struct BatchUpdateSheet: View {
 
     private func prepare() async {
         var rateLimitError: GitHubRateLimitError?
-        for status in statuses {
+        for entry in entries {
             guard !Task.isCancelled else { return }
-            let name = status.candidate.location.manifest.name
+            let name = entry.location.manifest.name
             if let rateLimitError {
                 skipped.append((name, rateLimitError.localizedDescription))
                 continue
             }
             do {
-                let plan = try await store.plan(status)
+                let plan = try await store.reviewedPlan(for: entry)
                 try Task.checkCancellation()
                 plans.append(plan)
             } catch {
@@ -789,11 +920,10 @@ private struct BatchUpdateSheet: View {
                 let outcome = try await model.library.applyUpdate(plan, decision: plan.decisionPreservingLocalChanges)
                 store.markUpdated(plan)
                 agents.formUnion(readers)
-                if case .skipped = outcome.lock, let note = outcome.lock.note {
-                    results[plan.location.id] = "Updated. " + note
-                } else {
-                    results[plan.location.id] = "Updated"
-                }
+                var result = "Updated"
+                if outcome.droppedGitHubCLIMetadata { result += ". gh no longer recognises this copy, and Atlas manages its updates" }
+                if case .skipped = outcome.lock, let note = outcome.lock.note { result += ". " + note }
+                results[plan.location.id] = result
             } catch {
                 failures[plan.location.id] = error.localizedDescription
             }

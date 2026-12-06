@@ -277,15 +277,15 @@ struct HomeDashboard: View {
         } else if count > 0 {
             value = count.formatted()
             detail = "Ready to review"
-        } else if store.candidates.isEmpty {
+        } else if !store.hasCandidates {
             detail = "No eligible skills"
         } else if store.checkedAt == nil {
             detail = "Check for updates"
-        } else if store.candidates.allSatisfy({ candidate in
+        } else if store.entries.allSatisfy({ entry in
             // A pinned copy has nothing to update.
-            switch store.status(for: candidate)?.state {
+            switch entry.state {
             case .upToDate?, .pinned?: true
-            default: store.wasUpdated(candidate)
+            default: entry.wasUpdated
             }
         }) {
             value = "0"

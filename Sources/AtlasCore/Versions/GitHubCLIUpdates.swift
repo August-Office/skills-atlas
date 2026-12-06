@@ -111,24 +111,28 @@ extension UpdateChecker {
     }
 
     /// The staged package with gh's metadata written into its SKILL.md, so a later `gh skill update`
-    /// sees the new version. Unchanged when the SKILL.md can't be edited line by line.
-    static func withGitHubCLIMetadata(_ staged: StagedPackage, record: GitHubCLIRecord, ref: String?, path: String) async throws -> StagedPackage {
-        guard let repository = record.repositoryURL, let tree = staged.provenance.tree else { return staged }
+    /// sees the new version. When the SKILL.md can't be edited line by line the package comes back
+    /// unchanged and `dropped` is true: it then carries none of gh's keys.
+    static func withGitHubCLIMetadata(
+        _ staged: StagedPackage, record: GitHubCLIRecord, ref: String?, path: String
+    ) async throws -> (staged: StagedPackage, dropped: Bool) {
+        guard let repository = record.repositoryURL, let tree = staged.provenance.tree else { return (staged, true) }
         let file = staged.folder.appending(path: "SKILL.md")
-        guard let text = GitHubCLIFrontmatter.text(try Data(contentsOf: file)) else { return staged }
+        guard let text = GitHubCLIFrontmatter.text(try Data(contentsOf: file)) else { return (staged, true) }
         var values: [(key: String, value: String)] = [("github-repo", repository)]
         var removing: Set<String> = ["github-owner", "github-sha", "github-pinned"]
         if let id = record.repoID { values.append(("github-repo-id", id)) } else { removing.insert("github-repo-id") }
         if let ref = ref ?? record.ref { values.append(("github-ref", ref)) }
         values.append(("github-tree-sha", tree))
         values.append(("github-path", record.path ?? path))
-        guard let rewritten = GitHubCLIFrontmatter.rewriting(text, set: values, removing: removing), rewritten != text else { return staged }
+        guard let rewritten = GitHubCLIFrontmatter.rewriting(text, set: values, removing: removing) else { return (staged, true) }
+        guard rewritten != text else { return (staged, false) }
         let updated = try await StagedPackage.make(provenance: staged.provenance, origin: staged.origin, remote: staged.remote) { folder in
             try FileManager.default.copyItem(at: staged.folder, to: folder)
             try Data(rewritten.utf8).write(to: folder.appending(path: "SKILL.md"))
         }
         staged.discard()
-        return updated
+        return (updated, false)
     }
 }
 
