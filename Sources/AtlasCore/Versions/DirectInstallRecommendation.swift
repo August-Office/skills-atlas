@@ -68,9 +68,14 @@ extension Library {
 
     /// For callers that already hold the history, such as a scan.
     func installationDetails(
-        for locations: [SkillLocation], project: URL?, history: History?
+        for locations: [SkillLocation], project: URL?, history: History?, globalEntries: [SkillsCLILockEntry]? = nil
     ) -> [String: SkillInstallationDetails] {
-        let lockEntries = Dictionary(skillsCLIEntries(project: project).map {
+        var entries = globalEntries ?? skillsCLIEntries()
+        if let project {
+            entries += SkillsCLILock.read(project.appending(path: "skills-lock.json"),
+                                          installRoot: project.appending(path: ".agents/skills"), scope: .project)
+        }
+        let lockEntries = Dictionary(entries.map {
             ($0.folder.resolvingSymlinksInPath().standardizedFileURL.path, $0)
         }, uniquingKeysWith: { first, _ in first })
         let originals = Dictionary(locations.lazy.filter { !$0.linked }.map {

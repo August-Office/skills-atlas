@@ -35,6 +35,9 @@ enum PackageComparison {
     static func compare(old: URL, new: URL) throws -> PackageDifference {
         let before = try PackageScanner.inventory(of: old, hashing: false)
         let after = try PackageScanner.inventory(of: new, hashing: false)
+        if let limit = before.limitMessage ?? after.limitMessage {
+            throw AtlasError("Atlas couldn’t compare every file. " + limit)
+        }
         let oldRoot = old.resolvingSymlinksInPath()
         let newRoot = new.resolvingSymlinksInPath()
         let oldFiles = Dictionary(before.files.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
@@ -57,8 +60,8 @@ enum PackageComparison {
                 } else if let leftData, let rightData {
                     leftData == rightData
                 } else {
-                    (try? PackageScanner.contentDigest(oldRoot.appending(path: path)))
-                        == (try? PackageScanner.contentDigest(newRoot.appending(path: path)))
+                    try PackageScanner.contentDigest(oldRoot.appending(path: path))
+                        == PackageScanner.contentDigest(newRoot.appending(path: path))
                 }
                 let modeChanged = left.isExecutable != right.isExecutable
                 if sameContent && !modeChanged { unchanged += 1; continue }
@@ -70,6 +73,21 @@ enum PackageComparison {
                 differences.append(difference(path, .added, nil, right, nil, rightData, sameContent: false, modeChanged: false))
             case (nil, nil):
                 break
+            }
+        }
+        // Nonempty folders are already represented by their children. A new empty
+        // folder also changes the package fingerprint and needs its own row.
+        func folders(_ inventory: PackageInventory) -> (all: Set<String>, empty: Set<String>) {
+            let all = Set(inventory.entries.filter { $0.kind == .directory }.map(\.path))
+            let parents = inventory.entries.map { ($0.path as NSString).deletingLastPathComponent }
+            return (all, all.subtracting(parents))
+        }
+        let left = folders(before), right = folders(after)
+        for (paths, status) in [(left.empty.subtracting(right.all), FileDifference.Status.removed),
+                                (right.empty.subtracting(left.all), .added)] {
+            for path in paths.sorted() {
+                differences.append(FileDifference(path: path + "/", status: status, isBinary: false,
+                                                  oldSize: nil, newSize: nil, executableChanged: false, hunks: []))
             }
         }
         return PackageDifference(files: differences, unchangedCount: unchanged)

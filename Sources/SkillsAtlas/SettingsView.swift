@@ -209,7 +209,7 @@ private struct GeneralSettings: View {
                 LabeledContent {
                     KeyboardShortcuts.Recorder(for: .quickFind)
                 } label: {
-                    SettingLabel("Quick Find", "Search your library from any app.")
+                    SettingLabel("Quick Find Shortcut", "Record one to search your library from any app.")
                 }
                 .help("Press Return to open the selected skill in Atlas.")
             }

@@ -20,14 +20,14 @@ Atlas runs locally on macOS. It's free under the [MIT License](LICENSE) and has 
 
 - Browse the skill folders of 27 [supported agents](docs/AGENTS.md), including Claude Code, Codex,
   Grok Build, Gemini CLI, GitHub Copilot and OpenCode. The library refreshes when those folders change, and
-  **Quick Find** (⌥⌘K) searches it from any app.
+  **Quick Find** (⌘F) searches it, and from any app once you set a shortcut.
 - See who installed each skill, and filter the library by installer.
 - Search [Skills.sh](https://skills.sh) from **Home** by name or topic, or paste a link to a skill. Skills you
   already have show as **Installed**.
 - Review the files before installing a skill from Skills.sh, a GitHub link, a ZIP, a folder or a website that
   publishes skills. Atlas flags hidden and executable files and asks for another review if the folder changes.
   It also reads a pasted `npx skills add` command, without running it.
-- Open **Multiple Versions** to find copies that differ, even if only a supporting file changed.
+- Open **Compare Copies** to review differences in instructions and supporting files, or find copies Atlas couldn’t check.
   **Keep One Copy** keeps the version you choose and links the other agent folders to it.
 - Check skills for risky scripts, prompt injection, broad permissions and broken `SKILL.md` files before you
   trust them. See the [security model](docs/SECURITY.md). **Fix…** tries each repair on a copy first,

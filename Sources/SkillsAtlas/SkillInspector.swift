@@ -323,7 +323,7 @@ struct SkillInspector: View {
 
             SkillUseCard(skill: skill, model: model)
 
-            if skill.hasDifferentPackages && !skill.isCacheOnly {
+            if skill.needsCopyReview && !skill.isCacheOnly {
                 VersionResolver(skill: skill, model: model) { source in
                     locationID = source.id
                     if source.fingerprint == nil {
@@ -363,7 +363,7 @@ struct SkillInspector: View {
                 }
                 ForEach(skill.locations) { row in
                     LocationRow(
-                        location: row,
+                        location: row, readers: [row].readers(among: model.relevantAgents),
                         recommendation: installationDetails[row.id]?.recommendation,
                         namesInstaller: skill.locations.count > 1,
                         canAddToICloud: model.iCloudEnabled &&
@@ -485,6 +485,7 @@ struct SkillInspector: View {
 
 private struct LocationRow: View {
     let location: SkillLocation
+    let readers: [Agent]
     let recommendation: DirectInstallRecommendation?
     /// Off for a skill's only copy, where the header already says who installed it.
     let namesInstaller: Bool
@@ -628,27 +629,27 @@ private struct LocationRow: View {
                 HStack(spacing: 8) {
                     // Logos only for the agents the text names; the count lives in the text, once.
                     HStack(spacing: AtlasSpace.xs) {
-                        ForEach(location.agents.prefix(location.agents.count <= 3 ? 3 : 2)) { AgentLogo(agent: $0) }
+                        ForEach(readers.prefix(readers.count <= 3 ? 3 : 2)) { AgentLogo(agent: $0) }
                     }
                     .fixedSize()
                     .accessibilityHidden(true)
                     Text(agentSummary).lineLimit(1)
                 }
-                .help(location.agents.map(\.name).joined(separator: ", "))
+                .help("Compatible agents · " + location.agents.map(\.name).joined(separator: ", "))
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("Agent directories: \(location.agents.map(\.name).joined(separator: ", "))")
+                .accessibilityLabel(agentSummary)
             }
         }
         .font(AtlasFont.label)
         .foregroundStyle(AtlasColor.muted)
     }
 
-    /// "Read by Codex, Grok Build and 15 more", so it never reads as who installed the copy. Hover lists every agent.
+    /// The tooltip also lists compatible agents that Atlas has not detected.
     private var agentSummary: String {
-        let names = location.agents.map(\.name)
-        if names.isEmpty { return "No known agent reads this folder" }
-        if names.count <= 3 { return "Read by \(names.formatted(.list(type: .and)))" }
-        return "Read by \(names.prefix(2).joined(separator: ", ")) and \(names.count - 2) more"
+        let names = readers.map(\.name)
+        if names.isEmpty { return "No matching agent detected" }
+        if names.count <= 3 { return "Available to \(names.formatted(.list(type: .and)))" }
+        return "Available to \(names.prefix(2).joined(separator: ", ")) and \(names.count - 2) more"
     }
 }
 
@@ -860,7 +861,7 @@ struct InstructionView: View {
     }
 
     /// The part that tells copies apart: `.claude/skills/name` rather than a long shared prefix.
-    static func shortPath(_ location: SkillLocation) -> String {
+    nonisolated static func shortPath(_ location: SkillLocation) -> String {
         let parts = location.folder.pathComponents
         let tail = parts.suffix(3).joined(separator: "/")
         switch location.scope {

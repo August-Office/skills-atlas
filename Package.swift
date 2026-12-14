@@ -23,10 +23,11 @@ let package = Package(
     ],
     targets: [
         .target(name: "AtlasCore", dependencies: ["Yams"]),
+        .target(name: "AtlasCoordination", dependencies: ["AtlasCore"]),
         .executableTarget(
             name: "SkillsAtlas",
             dependencies: [
-                "AtlasCore",
+                "AtlasCore", "AtlasCoordination",
                 .product(name: "Sparkle", package: "Sparkle"),
                 .product(name: "Nuke", package: "Nuke"),
                 .product(name: "LaunchAtLogin", package: "LaunchAtLogin-Modern"),
@@ -46,7 +47,7 @@ let package = Package(
             .product(name: "MCP", package: "swift-sdk")
         ]),
         .executableTarget(name: "atlas", dependencies: ["AtlasCLI"]),
-        .testTarget(name: "AtlasCoreTests", dependencies: ["AtlasCore"]),
+        .testTarget(name: "AtlasCoreTests", dependencies: ["AtlasCore", "AtlasCoordination"]),
         .testTarget(name: "AtlasCLITests", dependencies: ["AtlasCLI", "AtlasCore", .product(name: "MCP", package: "swift-sdk")])
     ]
 )

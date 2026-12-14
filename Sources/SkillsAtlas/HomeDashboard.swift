@@ -34,7 +34,7 @@ private enum Entrance {
 ///   2. Where was I?              One list of the skills you last opened, installed or changed.
 /// Then, as its own section, Discover: search Skills.sh, collections and other places to install from.
 ///
-/// Searching your own library is the toolbar's universal search (⌥⌘K), and the skill count, the
+/// Searching your own library is the toolbar's universal search (⌘F), and the skill count, the
 /// agents, iCloud and folder installs live in the sidebar and toolbar, so Home doesn't repeat them.
 struct HomeDashboard: View {
     @Environment(\.atlasReduceMotion) private var reduceMotion

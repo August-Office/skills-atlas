@@ -45,7 +45,7 @@ T3 Code is an orchestration app with no skills folder of its own. Atlas shows th
 - Sortable and filterable library.
 - Inspector tabs: Versions, Security, Locations.
 - Lightweight editor: frontmatter, Markdown preview, validation, templates.
-- Command palette and keyboard workflows. Done: Quick Find (⌥⌘K) from any app.
+- Command palette and keyboard workflows. Done: Quick Find (⌘F, or your own shortcut from any app).
 
 ## Phase 4: Discovery and updates
 

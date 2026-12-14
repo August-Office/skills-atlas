@@ -150,7 +150,7 @@ struct ProjectScanRegressionTests {
         for index in 1...3 {
             try fixture.makeSkill(at: "mono/packages/p\(index)/.claude/skills/s\(index)", name: "s\(index)")
         }
-        let lockfile = await fixture.library.generateLockfile(project: project)
+        let lockfile = try await fixture.library.generateLockfile(project: project)
         #expect(lockfile.skills.map(\.name) == ["s1", "s2", "s3"])
         let history = try String(contentsOf: fixture.home.appending(path: "atlas-state/catalog.json"), encoding: .utf8)
         #expect(!history.contains(personal.lastPathComponent + "\\/SKILL.md"))

@@ -99,7 +99,7 @@ struct Discovery {
     }
 
     /// One root per physical folder, with every agent that reads it and how deep each one looks.
-    func roots(project: URL?, includePluginCache: Bool) -> [SkillRoot] {
+    func roots(project: URL?, includePluginCache: Bool, projectOnly: Bool = false) -> [SkillRoot] {
         struct Entry {
             var url: URL
             var scope: SkillScope
@@ -123,7 +123,7 @@ struct Discovery {
             entries[key]!.excluded.formUnion(rule.excludedFolders)
         }
         for definition in registry.all {
-            for rule in definition.globalRoots {
+            for rule in definition.globalRoots where !projectOnly {
                 let url = resolve(rule.location)
                 // A hand-edited agents.json can name the home folder. Scanning it would crawl everything.
                 if definition.support == .custom, AgentSettings.coversHome(url, home: home) { continue }
@@ -135,7 +135,7 @@ struct Discovery {
                 }
             }
         }
-        for directory in registry.customDirectories {
+        for directory in registry.customDirectories where !projectOnly {
             let url = AgentSettings.expanded(directory.path, home: home)
             guard !AgentSettings.coversHome(url, home: home) else { continue }
             for id in directory.agents {
@@ -155,8 +155,8 @@ struct Discovery {
         for layout in PluginSource.Layout.allCases where layouts.contains(layout) {
             switch layout {
             case .claudeInstalledPlugins: roots += claudePlugins(project: project)
-            case .geminiExtensions: roots += geminiExtensions(project: project)
-            case .codexCache: if includePluginCache { roots += codexCache() }
+            case .geminiExtensions: if !projectOnly { roots += geminiExtensions(project: project) }
+            case .codexCache: if includePluginCache && !projectOnly { roots += codexCache() }
             }
         }
         return roots
@@ -194,8 +194,8 @@ struct Discovery {
         }
     }
 
-    func directoryOrigins(project: URL?) -> [String: String] {
-        var origins = directoryOrigins(lock: globalSkillLock, root: installRoot(agent: .codex, project: nil))
+    func directoryOrigins(project: URL?, global: [String: String]? = nil) -> [String: String] {
+        var origins = global ?? directoryOrigins(lock: globalSkillLock, root: installRoot(agent: .codex, project: nil))
         if let project {
             let local = directoryOrigins(lock: project.appending(path: "skills-lock.json"),
                                          root: installRoot(agent: .codex, project: project))

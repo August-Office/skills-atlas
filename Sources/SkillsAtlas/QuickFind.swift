@@ -5,9 +5,9 @@ import KeyboardShortcuts
 import SwiftUI
 
 extension KeyboardShortcuts.Name {
-    /// ⌥⌘K: free in Atlas's own menus (⇧⌘K is taken) and rarely bound system-wide.
+    /// No shortcut until the person records one in Settings, so Atlas never takes a key from another app.
     /// Main-actor bound because `Name` isn't Sendable in KeyboardShortcuts 1.15.
-    @MainActor static let quickFind = Self("quickFind", default: .init(.k, modifiers: [.command, .option]))
+    @MainActor static let quickFind = Self("quickFind")
 }
 
 /// Ranks library skills for Quick Find. Name matches beat author and description matches, so
@@ -143,11 +143,23 @@ final class QuickFind: NSObject, NSWindowDelegate {
     /// Registers the shortcut. Called once from the app's init.
     func register(model: LibraryModel) {
         self.model = model
+        Self.retireDefaultShortcut()
         KeyboardShortcuts.onKeyDown(for: .quickFind) { [weak self] in
             MainActor.assumeIsolated {
                 guard self?.model?.tour.takesQuickFindShortcut() != true else { return }
                 self?.toggle()
             }
+        }
+    }
+
+    /// Atlas 0.3 and earlier saved ⌥⌘K for everyone at first launch. Clear that saved default once.
+    /// Recording ⌥⌘K in Settings afterwards keeps it.
+    private static func retireDefaultShortcut() {
+        let key = "quickFindDefaultShortcutRetired"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        if KeyboardShortcuts.getShortcut(for: .quickFind) == .init(.k, modifiers: [.command, .option]) {
+            KeyboardShortcuts.setShortcut(nil, for: .quickFind)
         }
     }
 

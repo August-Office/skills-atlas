@@ -15,6 +15,7 @@ public struct AvailabilityMatrix: Sendable {
         /// The `SkillLocation` id.
         public let id: String
         public let folder: URL
+        fileprivate let resolvedFolder: URL
         public let fingerprint: String?
         public let version: String?
         public let hasLocalModifications: Bool
@@ -24,7 +25,7 @@ public struct AvailabilityMatrix: Sendable {
         public let copies: [Copy]
         public var isPresent: Bool { !copies.isEmpty }
         /// Copies in this one cell differ from each other, such as `.claude/skills` and `.agents/skills`.
-        public var differs: Bool { Set(copies.map { $0.fingerprint ?? "unknown:" + $0.id }).count > 1 }
+        public var differs: Bool { PackageComparisonSummary(copies.lazy.map(\.fingerprint)).differs }
     }
 
     public struct Row: Identifiable, Sendable {
@@ -32,18 +33,47 @@ public struct AvailabilityMatrix: Sendable {
         public let id: String
         public let name: String
         public let cells: [Key: Cell]
-        /// Distinct package fingerprints across every cell.
-        public let fingerprints: Set<String>
-        public var differs: Bool { fingerprints.count > 1 }
+        public let comparison: PackageComparisonSummary
+        public var fingerprints: Set<String> { comparison.fingerprints }
+        public var differs: Bool { comparison.differs }
+        /// Nil on a tie. No version gets priority based on its hash.
+        public let mostCommonFingerprint: String?
+
+        fileprivate init(id: String, name: String, cells: [Key: Cell]) {
+            self.id = id
+            self.name = name
+            self.cells = cells
+            // A folder may appear in many agent columns and through several symlinks.
+            var seen = Set<URL>()
+            var counts: [String: Int] = [:]
+            var digests: [String?] = []
+            for cell in cells.values {
+                for copy in cell.copies where seen.insert(copy.resolvedFolder).inserted {
+                    digests.append(copy.fingerprint)
+                    if let fingerprint = copy.fingerprint { counts[fingerprint, default: 0] += 1 }
+                }
+            }
+            comparison = PackageComparisonSummary(digests)
+            let maximum = counts.values.max()
+            let leaders = counts.filter { $0.value == maximum }
+            mostCommonFingerprint = leaders.count == 1 ? leaders.first?.key : nil
+        }
 
         public func cell(agent: Agent, scope: LibraryScope) -> Cell? { cells[Key(agent: agent, scope: scope)] }
 
-        /// Whether a scope's copy differs from the most common version of the skill.
+        /// With no unique leader, mark every verified participant in a difference.
         public func isOutlier(agent: Agent, scope: LibraryScope) -> Bool {
             guard differs, let cell = cell(agent: agent, scope: scope) else { return false }
-            let counts = cells.values.flatMap(\.copies).reduce(into: [String: Int]()) { $0[$1.fingerprint ?? $1.id, default: 0] += 1 }
-            guard let common = counts.max(by: { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value })?.key else { return false }
-            return cell.copies.contains { ($0.fingerprint ?? $0.id) != common }
+            return cell.copies.contains { $0.fingerprint != nil && $0.fingerprint != mostCommonFingerprint }
+        }
+    }
+
+    /// The filter, badges and explanations must all describe the same visible copies.
+    public func rows(for agent: Agent?) -> [Row] {
+        guard let agent else { return rows }
+        return rows.compactMap { row in
+            let cells = row.cells.filter { $0.key.agent == agent }
+            return cells.isEmpty ? nil : Row(id: row.id, name: row.name, cells: cells)
         }
     }
 
@@ -58,19 +88,18 @@ public struct AvailabilityMatrix: Sendable {
         var agents = Set<Agent>()
         for skill in catalog.skills {
             var cells: [Key: [Copy]] = [:]
-            var fingerprints = Set<String>()
             for location in skill.locations {
                 guard let scope = catalog.scope(of: location) else { continue }
-                let copy = Copy(id: location.id, folder: location.folder, fingerprint: location.fingerprint,
+                let copy = Copy(id: location.id, folder: location.folder, resolvedFolder: location.resolvedFolder,
+                                fingerprint: location.fingerprint,
                                 version: location.manifest.version, hasLocalModifications: location.hasLocalModifications)
-                fingerprints.insert(location.fingerprint ?? "unknown:" + location.id)
                 for agent in location.agents {
                     agents.insert(agent)
                     cells[Key(agent: agent, scope: scope), default: []].append(copy)
                 }
             }
             guard !cells.isEmpty else { continue }
-            rows.append(Row(id: skill.id, name: skill.displayName, cells: cells.mapValues { Cell(copies: $0) }, fingerprints: fingerprints))
+            rows.append(Row(id: skill.id, name: skill.displayName, cells: cells.mapValues { Cell(copies: $0) }))
         }
         self.rows = rows
         self.agents = agents.sorted()

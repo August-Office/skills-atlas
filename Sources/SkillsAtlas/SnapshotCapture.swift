@@ -43,8 +43,8 @@ enum SnapshotCapture {
     }
 
     /// Clicks at a point measured from the window's top-left corner, to check where click areas are.
-    static func click(x: CGFloat, yFromTop: CGFloat) {
-        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.sheetParent == nil }),
+    static func click(x: CGFloat, yFromTop: CGFloat, in target: NSWindow? = nil) {
+        guard let window = target ?? NSApp.windows.first(where: { $0.isVisible && $0.sheetParent == nil }),
               let height = window.contentView?.frame.height else { return }
         let point = NSPoint(x: x, y: height - yFromTop)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {

@@ -323,12 +323,20 @@ public struct Skill: Identifiable, Equatable, Sendable {
     }
 
     /// True when active copies differ anywhere in the package, including supporting files.
-    public var hasDifferentPackages: Bool { versionCount > 1 }
+    public var hasDifferentPackages: Bool { packageComparison.differs }
+
+    public var packageComparison: PackageComparisonSummary {
+        PackageComparisonSummary(comparableLocations.lazy.map(\.fingerprint))
+    }
+
+    /// Keep a manual choice available when equality could not be established.
+    public var needsCopyReview: Bool {
+        let comparison = packageComparison
+        return comparison.differs || (comparison.isIncomplete && comparableLocations.count > 1)
+    }
 
     /// Number of distinct package versions among comparable copies.
-    public var versionCount: Int {
-        Set(comparableLocations.map { $0.fingerprint ?? "unknown:" + $0.id }).count
-    }
+    public var versionCount: Int { packageComparison.fingerprints.count }
 
     public var hasLocalModifications: Bool { locations.contains(where: \.hasLocalModifications) }
 
@@ -417,4 +425,12 @@ func checkNameNotReserved(_ name: String, for agent: Agent) throws {
 extension Date {
     /// Archives and package caches often zero file timestamps. Treat anything before 1980 as unknown.
     var plausibleFileDate: Date? { timeIntervalSince1970 > 315_532_800 ? self : nil }
+}
+
+extension Collection where Element == SkillLocation {
+    /// Preserve the user's agent order and exclude compatibility-only agents and cached packages.
+    public func readers(among candidates: [Agent]) -> [Agent] {
+        let available = Set(lazy.filter { $0.scope != .cache }.flatMap(\.agents))
+        return candidates.filter(available.contains)
+    }
 }

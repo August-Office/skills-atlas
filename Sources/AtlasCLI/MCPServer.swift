@@ -344,7 +344,7 @@ actor AtlasTools {
                 scopes: Set(skill.locations.map(\.scope.rawValue)).sorted(),
                 sources: Set(skill.locations.compactMap(\.provenance)).sorted(),
                 installedBy: skill.installers.map(\.name),
-                copies: skill.locations.count, copiesDiffer: skill.hasDifferentPackages
+                copies: skill.locations.count, copiesDiffer: skill.hasDifferentPackages, uncheckedCopies: skill.packageComparison.uncheckedCopies
             )
         }
         return try Value(SkillList(total: matches.count, shown: listed.count, skills: Array(listed)))
@@ -374,7 +374,7 @@ actor AtlasTools {
         let detail = SkillDetail(
             id: skill.id, name: skill.manifest.name, description: skill.manifest.description,
             author: skill.manifest.author, metadata: skill.manifest.metadata,
-            copiesDiffer: skill.hasDifferentPackages,
+            copiesDiffer: skill.hasDifferentPackages, uncheckedCopies: skill.packageComparison.uncheckedCopies,
             copies: skill.locations.map { location in
                 SkillCopy(
                     folder: location.folder.path, scope: location.scope.rawValue,
@@ -549,6 +549,7 @@ struct SkillSummary: Codable {
     let installedBy: [String]
     let copies: Int
     let copiesDiffer: Bool
+    let uncheckedCopies: Int?
 }
 
 struct SkillList: Codable {
@@ -579,6 +580,7 @@ struct SkillDetail: Codable {
     let author: String?
     let metadata: [String: String]
     let copiesDiffer: Bool
+    let uncheckedCopies: Int?
     let copies: [SkillCopy]
     let files: [String]
     let fileCount: Int

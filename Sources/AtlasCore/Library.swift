@@ -44,6 +44,7 @@ public actor Library {
     let discovery: Discovery
     let stateDirectory: URL
     private let historyFile: URL
+    private let allowPackageRecovery: Bool
     private var scannedManifests: [String: SkillManifest] = [:]
     private let fingerprints = FingerprintCache()
     /// The last iCloud sync that finished cleanly, with what its folders looked like afterwards.
@@ -71,13 +72,15 @@ public actor Library {
         environment: [String: String] = ProcessInfo.processInfo.environment,
         registry: AgentRegistry = .shared,
         applications: ApplicationLookup = .system,
-        allowNotarizationLookup: Bool = false
+        allowNotarizationLookup: Bool = false,
+        allowPackageRecovery: Bool = true
     ) {
         discovery = Discovery(home: home, environment: environment, registry: registry, applications: applications)
         defaultICloudFolder = home.appending(path: "Library/Mobile Documents/com~apple~CloudDocs/Skills Atlas", directoryHint: .isDirectory)
         iCloudFolder = defaultICloudFolder
         self.stateDirectory = stateDirectory
         self.allowNotarizationLookup = allowNotarizationLookup
+        self.allowPackageRecovery = allowPackageRecovery
         historyFile = stateDirectory.appending(path: "catalog.json")
         activityIndex = ActivityIndex(file: stateDirectory.appending(path: "activity.json"))
     }
@@ -91,6 +94,23 @@ public actor Library {
     /// skip the personal roots they already have, which otherwise made each scope a full rescan.
     func scan(project: URL?, includePluginCache: Bool = false, iCloudEnabled: Bool = false,
               allowLinkedManifests: Bool = true, including: (SkillRoot) -> Bool) -> Catalog {
+        scanBatch([ScanInput(project: project)], includePluginCache: includePluginCache, iCloudEnabled: iCloudEnabled,
+                  allowLinkedManifests: allowLinkedManifests, including: including).catalog
+    }
+
+    struct ScanInput {
+        let project: URL?
+        var scope: LibraryScope? = nil
+    }
+
+    /// One history snapshot, physical package cache and identity pass for every scope.
+    /// Installer attribution still uses the lock files local to each input.
+    func scanBatch(_ inputs: [ScanInput], includePluginCache: Bool = false, iCloudEnabled: Bool = false,
+                   allowLinkedManifests: Bool = true, including: (SkillRoot) -> Bool = { _ in true })
+        -> (catalog: Catalog, scopes: [String: LibraryScope]) {
+        var scopeByLocation: [String: LibraryScope] = [:]
+        var skipsRoots = false
+        var personalRoots = Set<String>()
         var issues: [ScanIssue] = []
         var history = History()
         var canSave = true
@@ -110,106 +130,125 @@ public actor Library {
         let now = AtlasClock.now
         let receipts = Array((history.iCloud ?? [:]).values) + Array((history.iCloudFirstFormat ?? [:]).values)
         let cloudPaths = Set(receipts.filter { $0.removedLocally != true }.map(\.path))
-        let directoryOrigins = discovery.directoryOrigins(project: project)
+        let globalOrigins = discovery.directoryOrigins(project: nil)
+        let globalEntries = skillsCLIEntries()
+        for input in inputs {
+            let project = input.project
+            let start = locations.count
+            let directoryOrigins = discovery.directoryOrigins(project: project, global: globalOrigins)
 
-        let localScopes: Set<SkillScope> = [.personal, .project]
-        let roots = discovery.roots(project: project, includePluginCache: includePluginCache)
-        let skipsRoots = roots.contains { !including($0) }
-        // When a custom folder also exposes a managed copy, keep its managed scope and protections.
-        let orderedRoots = roots.filter { !localScopes.contains($0.scope) } + roots.filter { localScopes.contains($0.scope) }
-        for root in orderedRoots where including(root) {
-            if exists(root.url), !FileManager.default.isReadableFile(atPath: root.url.path) {
-                issues.append(ScanIssue(.unreadableFolder, path: root.url.path,
-                                        "Atlas doesn’t have permission to read this folder. Check its permissions in Finder."))
-                continue
-            }
-            for folder in skillFolders(in: root, issues: &issues) {
-                let file = folder.appending(path: "SKILL.md")
-                let agents = discovery.agents(for: root, folder: folder)
-                guard !agents.isEmpty else { continue }
-                guard seenPaths.insert(file.path).inserted else {
-                    if let index = locationIndices[file.path],
-                       localScopes.contains(root.scope), root.scope == locations[index].scope {
-                        locations[index].agents = Set(locations[index].agents).union(agents).sorted()
-                    }
+            let localScopes: Set<SkillScope> = [.personal, .project]
+            let roots = discovery.roots(project: project, includePluginCache: includePluginCache, projectOnly: project != nil && !personalRoots.isEmpty)
+            if roots.contains(where: { !including($0) }) { skipsRoots = true }
+            // When a custom folder also exposes a managed copy, keep its managed scope and protections.
+            let orderedRoots = roots.filter { !localScopes.contains($0.scope) } + roots.filter { localScopes.contains($0.scope) }
+            for root in orderedRoots where including(root) {
+                if project == nil { personalRoots.insert(root.url.path) }
+                else if personalRoots.contains(root.url.path) { continue }
+                if exists(root.url), access(root.url.path, R_OK | X_OK) != 0 {
+                    issues.append(ScanIssue(.unreadableFolder, path: root.url.path,
+                                            "Atlas doesn’t have permission to read this folder. Check its permissions in Finder."))
                     continue
                 }
-                do {
-                    let readable = allowLinkedManifests ? try readableManifest(file) : folder.resolvingSymlinksInPath().appending(path: "SKILL.md")
-                    let data = try PackageFileReader.read(root: readable.deletingLastPathComponent(),
-                                                          path: readable.lastPathComponent, limit: PackageFileReader.manifestLimit)
-                    let cached = scannedManifests[file.path]
-                    let manifest: SkillManifest
-                    if let cached, cached.digest == SHA256.hash(data: data) {
-                        manifest = cached
-                    } else {
-                        manifest = try SkillManifest.read(data, fallback: folder.lastPathComponent)
-                    }
-                    nextManifests[file.path] = manifest
-                    let realFolder = folder.resolvingSymlinksInPath()
-                    let id = FileIdentity(realFolder)
-                    let previous = history.locations[file.path]
-                    let installed = id == nil || id != previous?.identity ? nil : previous?.installation
-                    let firstSeen = previous?.identity == id ? previous?.firstSeen ?? now : now
-                    let seen = Seen(identity: id, firstSeen: firstSeen, installation: installed)
-                    if seen != previous {
-                        history.locations[file.path] = seen
-                        historyChanged = true
-                    }
-                    let resolved = readable.standardizedFileURL
-                    let directoryOrigin = directoryOrigins[resolved.deletingLastPathComponent().path]
-                    let modified = try? resolved.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate?.plausibleFileDate
-                    let linked = resolved.path != file.standardizedFileURL.path
-                    let isICloudCopy = root.scope == .personal && cloudPaths.contains(folder.path)
-                    let removal = if canSave, localScopes.contains(root.scope), folder.path != root.url.path {
-                        removableItem(at: folder)
-                    } else {
-                        nil as SkillRemoval?
-                    }
-                    let inventory: PackageInventory?
-                    // Links make several locations share one real folder; walk it once per scan.
-                    let physical = realFolder.standardizedFileURL.path
-                    let outcome = walked[physical] ?? Result { try PackageScanner.inventory(of: folder, cache: fingerprints) }
-                    walked[physical] = outcome
-                    switch outcome {
-                    case .success(let found):
-                        inventory = found
-                        if let limit = found.limitMessage {
-                            issues.append(ScanIssue(.oversizedPackage, path: folder.path, limit + " Atlas can’t tell whether copies match."))
+                for folder in skillFolders(in: root, issues: &issues) {
+                    let file = folder.appending(path: "SKILL.md")
+                    let agents = discovery.agents(for: root, folder: folder)
+                    guard !agents.isEmpty else { continue }
+                    guard seenPaths.insert(file.path).inserted else {
+                        if let index = locationIndices[file.path],
+                           localScopes.contains(root.scope), root.scope == locations[index].scope {
+                            locations[index].agents = Set(locations[index].agents).union(agents).sorted()
                         }
-                    case .failure(let error):
-                        inventory = nil
-                        issues.append(ScanIssue(.unreadableFolder, path: folder.path, error.localizedDescription))
+                        continue
                     }
-                    // `gh skill install` keeps its record in SKILL.md, not a lock file.
-                    let gitHubCLI = localScopes.contains(root.scope) ? GitHubCLIRecord(metadata: manifest.metadata) : nil
-                    let origin = installed?.source ?? directoryOrigin ?? root.origin ?? gitHubCLI?.origin
-                    var availability: SkillAvailability = switch root.scope {
-                    case .cache: root.availability ?? .cached
-                    case .plugin: root.availability ?? .unknown
-                    default: .available
+                    do {
+                        let readable = allowLinkedManifests ? try readableManifest(file) : folder.resolvingSymlinksInPath().appending(path: "SKILL.md")
+                        let data = try PackageFileReader.read(root: readable.deletingLastPathComponent(),
+                                                              path: readable.lastPathComponent, limit: PackageFileReader.manifestLimit)
+                        let cached = scannedManifests[file.path]
+                        let manifest: SkillManifest
+                        if let cached, cached.digest == SHA256.hash(data: data) {
+                            manifest = cached
+                        } else {
+                            manifest = try SkillManifest.read(data, fallback: folder.lastPathComponent)
+                        }
+                        nextManifests[file.path] = manifest
+                        let realFolder = folder.resolvingSymlinksInPath()
+                        let id = FileIdentity(realFolder)
+                        let previous = history.locations[file.path]
+                        let installed = id == nil || id != previous?.identity ? nil : previous?.installation
+                        let firstSeen = previous?.identity == id ? previous?.firstSeen ?? now : now
+                        let seen = Seen(identity: id, firstSeen: firstSeen, installation: installed)
+                        if seen != previous {
+                            history.locations[file.path] = seen
+                            historyChanged = true
+                        }
+                        let resolved = readable.standardizedFileURL
+                        let directoryOrigin = directoryOrigins[resolved.deletingLastPathComponent().path]
+                        let modified = try? resolved.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate?.plausibleFileDate
+                        let linked = resolved.path != file.standardizedFileURL.path
+                        let isICloudCopy = root.scope == .personal && cloudPaths.contains(folder.path)
+                        let removal = if canSave, localScopes.contains(root.scope), folder.path != root.url.path {
+                            removableItem(at: folder)
+                        } else {
+                            nil as SkillRemoval?
+                        }
+                        let inventory: PackageInventory?
+                        // Links make several locations share one real folder; walk it once per scan.
+                        let physical = realFolder.standardizedFileURL.path
+                        let outcome = walked[physical] ?? Result { try PackageScanner.inventory(of: folder, cache: fingerprints) }
+                        walked[physical] = outcome
+                        switch outcome {
+                        case .success(let found):
+                            inventory = found
+                            if let limit = found.limitMessage {
+                                issues.append(ScanIssue(.oversizedPackage, path: folder.path, limit + " Atlas can’t tell whether copies match."))
+                            }
+                        case .failure(let error):
+                            inventory = nil
+                            issues.append(ScanIssue(.unreadableFolder, path: folder.path, error.localizedDescription))
+                        }
+                        // `gh skill install` keeps its record in SKILL.md, not a lock file.
+                        let gitHubCLI = localScopes.contains(root.scope) ? GitHubCLIRecord(metadata: manifest.metadata) : nil
+                        let origin = installed?.source ?? directoryOrigin ?? root.origin ?? gitHubCLI?.origin
+                        var availability: SkillAvailability = switch root.scope {
+                        case .cache: root.availability ?? .cached
+                        case .plugin: root.availability ?? .unknown
+                        default: .available
+                        }
+                        if let switches = root.skillSwitches {
+                            availability = switches.availability(availability, name: manifest.name, file: readable)
+                        }
+                        locationIndices[file.path] = locations.count
+                        locations.append(SkillLocation(
+                            file: file, folder: folder, resolvedFolder: resolved.deletingLastPathComponent(),
+                            scope: root.scope, agents: agents, manifest: manifest, origin: origin,
+                            provenance: Provenance.key(origin: origin, scope: root.scope)
+                                ?? (origin != nil && origin == gitHubCLI?.origin ? gitHubCLI?.provenanceKey : nil),
+                            namespace: root.claudeNamespace,
+                            linked: linked, firstSeen: firstSeen, installedAt: installed?.date, folderCreatedAt: id?.created?.plausibleFileDate, modifiedAt: modified,
+                            isICloudManaged: iCloudEnabled && isICloudCopy,
+                            isICloudCopy: isICloudCopy,
+                            fingerprint: inventory?.fingerprint,
+                            hasUncomparedContents: inventory?.hasUnrestorableContents ?? true,
+                            installedFingerprint: installed?.fingerprint,
+                            availability: availability,
+                            removal: removal
+                        ))
+                    } catch {
+                        issues.append(ScanIssue(.invalidManifest, path: file.path, error.localizedDescription))
                     }
-                    if let switches = root.skillSwitches {
-                        availability = switches.availability(availability, name: manifest.name, file: readable)
-                    }
-                    locationIndices[file.path] = locations.count
-                    locations.append(SkillLocation(
-                        file: file, folder: folder, resolvedFolder: resolved.deletingLastPathComponent(),
-                        scope: root.scope, agents: agents, manifest: manifest, origin: origin,
-                        provenance: Provenance.key(origin: origin, scope: root.scope)
-                            ?? (origin != nil && origin == gitHubCLI?.origin ? gitHubCLI?.provenanceKey : nil),
-                        namespace: root.claudeNamespace,
-                        linked: linked, firstSeen: firstSeen, installedAt: installed?.date, folderCreatedAt: id?.created?.plausibleFileDate, modifiedAt: modified,
-                        isICloudManaged: iCloudEnabled && isICloudCopy,
-                        isICloudCopy: isICloudCopy,
-                        fingerprint: inventory?.fingerprint,
-                        hasUncomparedContents: inventory?.hasUnrestorableContents ?? true,
-                        installedFingerprint: installed?.fingerprint,
-                        availability: availability,
-                        removal: removal
-                    ))
-                } catch {
-                    issues.append(ScanIssue(.invalidManifest, path: file.path, error.localizedDescription))
+                }
+            }
+            let range = start..<locations.count
+            let details = installationDetails(for: Array(locations[range]), project: project, history: history, globalEntries: globalEntries)
+            for index in range {
+                let key = locations[index].id
+                locations[index].attribution = details[key]?.attribution
+                if locations[index].scope == .personal { scopeByLocation[key] = .personal }
+                if locations[index].scope == .project, let scope = input.scope {
+                    locations[index].projectID = scope.projectID
+                    scopeByLocation[key] = scope
                 }
             }
         }
@@ -220,12 +259,11 @@ public actor Library {
             catch { issues.append(ScanIssue(.history, path: historyFile.path, "Atlas couldn’t save its history. \(error.localizedDescription)")) }
         }
 
-        let details = installationDetails(for: locations, project: project, history: history)
-        for index in locations.indices { locations[index].attribution = details[locations[index].id]?.attribution }
-
         // A partial scan keeps the cached manifests of the roots it skipped.
         scannedManifests = skipsRoots ? scannedManifests.merging(nextManifests) { $1 } : nextManifests
-        return Catalog(skills: SkillGrouping.group(locations), issues: issues)
+        var seenIssues = Set<String>()
+        let catalog = Catalog(skills: SkillGrouping.group(locations), issues: issues.filter { seenIssues.insert($0.id).inserted })
+        return (catalog, scopeByLocation)
     }
 
     public func inspect(folder: URL, allowLinkedManifest: Bool = true) throws -> SkillManifest {
@@ -297,10 +335,8 @@ public actor Library {
         }
     }
 
-    func install(
-        manifest: SkillManifest, agent: Agent, project: URL?, origin: String, source: URL? = nil,
-        reviewedFingerprint: String? = nil, provenance: ProvenanceRecord? = nil, stage: (URL) throws -> Void
-    ) throws -> String {
+    /// New installs and reviewed replacements share the same destination constraints.
+    func checkedDestination(for manifest: SkillManifest, agent: Agent, project: URL?, source: URL?) throws -> URL {
         let name = manifest.name
         guard manifest.warning == nil, isInstallableSkillName(name)
         else { throw AtlasError("Check the name and description in SKILL.md. Use up to 64 lowercase letters, numbers, and hyphens for the name.") }
@@ -309,7 +345,6 @@ public actor Library {
         let manager = FileManager.default
         let target = destination(for: name, agent: agent, project: project).standardizedFileURL
         let parent = target.deletingLastPathComponent()
-        guard !exists(target) else { throw AtlasError("A folder already exists at \(target.path). Choose another agent or project.") }
         if let source {
             let resolved = parent.resolvingSymlinksInPath().path
             guard resolved != source.path, !resolved.hasPrefix(source.path + "/") else {
@@ -319,6 +354,18 @@ public actor Library {
         if let project, !manager.fileExists(atPath: project.path) {
             throw AtlasError("Atlas can’t find this project folder. Choose the project again.")
         }
+        return target
+    }
+
+    func install(
+        manifest: SkillManifest, agent: Agent, project: URL?, origin: String, source: URL? = nil,
+        reviewedFingerprint: String? = nil, provenance: ProvenanceRecord? = nil, stage: (URL) throws -> Void
+    ) throws -> String {
+        let name = manifest.name
+        let manager = FileManager.default
+        let target = try checkedDestination(for: manifest, agent: agent, project: project, source: source)
+        let parent = target.deletingLastPathComponent()
+        guard !exists(target) else { throw AtlasError("A folder already exists at \(target.path). Choose another agent or project.") }
 
         var history = try loadHistory()
         var installOrigin = origin
@@ -331,7 +378,8 @@ public actor Library {
         if let source { try validatePackage(source) }
         try manager.createDirectory(at: parent, withIntermediateDirectories: true)
         let staging = parent.appending(path: ".atlas-import-\(UUID().uuidString)", directoryHint: .isDirectory)
-        defer { try? manager.removeItem(at: staging) }
+        var cleanUp = true
+        defer { if cleanUp { try? manager.removeItem(at: staging) } }
         try stage(staging)
         try validatePackage(staging)
         try PackageScanner.normalizePermissions(in: staging)
@@ -345,20 +393,10 @@ public actor Library {
             throw AtlasError("Couldn’t verify the identity of the new skill folder.")
         }
         let date = Date()
-        let key = target.appending(path: "SKILL.md").path
-        let previous = history.locations[key]
-        history.locations[key] = Seen(
-            identity: identity, firstSeen: date,
-            installation: Installation(date: date, source: installOrigin, fingerprint: staged.fingerprint, provenance: provenance)
-        )
-        try saveHistory(history)
-        guard renamex_np(staging.path, target.path, UInt32(RENAME_EXCL)) == 0 else {
-            let failure = errno
-            history.locations[key] = previous
-            try? saveHistory(history)
-            if failure == EEXIST { throw AtlasError("A folder already exists at \(target.path). Choose another agent or project.") }
-            throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO)
-        }
+        let next = Seen(identity: identity, firstSeen: date,
+                        installation: Installation(date: date, source: installOrigin, fingerprint: staged.fingerprint, provenance: provenance))
+        try commitPackage(PendingPackage(target: target, staging: staging, previousIdentity: nil, previousDigest: nil, next: next),
+                          history: &history, cleanUp: &cleanUp)
         return name
     }
 
@@ -378,7 +416,7 @@ public actor Library {
         let previousICloud = history.iCloud
         if let key = previousICloud?.first(where: { $0.value.path == folder.path && $0.value.removedLocally != true })?.key {
             history.iCloud?[key]?.removedLocally = true
-            try saveHistory(history)
+            try saveProgress(&history)
         }
         var trashURL: NSURL?
         do {
@@ -480,15 +518,18 @@ public actor Library {
         var found: [URL] = []
         var broken: [ScanIssue] = []
         var budget = maxFolders
+        var truncated = false
 
         func visit(_ folder: URL, depth: Int, ancestors: Set<String>, resolvedPath: String? = nil) {
             let resolved = resolvedPath ?? folder.resolvingSymlinksInPath().path
-            guard !ancestors.contains(resolved), budget > 0 else { return }
-            budget -= 1
-            if budget == 0 {
+            guard !ancestors.contains(resolved) else { return }
+            guard budget > 0 else {
+                truncated = true
                 broken.append(ScanIssue(.tooManyFolders, path: root.url.path,
                                         "Atlas stopped after \(maxFolders.formatted()) folders, so some skills here may be missing. Check for links to large folders, such as your home folder."))
+                return
             }
+            budget -= 1
             // Without search permission SKILL.md can't even be seen, so the skill would vanish silently.
             if depth > 0, access(folder.path, R_OK | X_OK) != 0 {
                 broken.append(ScanIssue(.unreadableFolder, path: folder.path,
@@ -501,7 +542,16 @@ public actor Library {
             }
             guard depth < root.depth else { return }
             let next = ancestors.union([resolved])
-            for child in children(folder) {
+            let names: [String]
+            do { names = try directoryNames(atPath: folder.path) }
+            catch {
+                broken.append(ScanIssue(.unreadableFolder, path: folder.path,
+                                        "Atlas couldn’t list this skills folder. Check its permissions and refresh."))
+                return
+            }
+            for name in names.sorted() where !name.hasPrefix(".") {
+                if truncated { break }
+                let child = folder.appending(path: name, directoryHint: .inferFromPath)
                 if depth == 0 && root.excludedFolders.contains(child.lastPathComponent.lowercased()) { continue }
                 let target = child.resolvingSymlinksInPath()
                 guard isFolder(target) else {
@@ -516,7 +566,7 @@ public actor Library {
             }
         }
 
-        visit(root.url, depth: 0, ancestors: [])
+        if exists(root.url) { visit(root.url, depth: 0, ancestors: []) }
         issues += broken
         return found
     }
@@ -539,22 +589,56 @@ public actor Library {
     }
 
     func loadHistory() throws -> History {
+        let history = try readHistory()
+        guard history.pendingPackage != nil else { return history }
+        guard allowPackageRecovery else {
+            throw AtlasError("Open Skills Atlas to finish the interrupted package change.")
+        }
+        return try recoverPackage()
+    }
+
+    func readHistory() throws -> History {
         guard exists(historyFile) else { return History() }
-        var history = try JSONDecoder().decode(History.self, from: Data(contentsOf: historyFile))
+        let data = try Data(contentsOf: historyFile)
+        var history = try JSONDecoder().decode(History.self, from: data)
+        history.revision = SHA256.hash(data: data)
         history.separateICloudFormats()
         return history
     }
 
     func saveHistory(_ history: History) throws {
+        var snapshot = history
+        try saveProgress(&snapshot)
+    }
+
+    /// Keep the new revision when a multi-step operation may write again.
+    func saveProgress(_ history: inout History) throws {
+        let fd = try transactionLock()
+        defer { close(fd) }
+        try writeLockedHistory(&history)
+    }
+
+    /// The caller holds the state directory lock. Compare against the bytes this
+    /// particular snapshot came from, even if another read happened in the meantime.
+    func writeLockedHistory(_ history: inout History) throws {
+        let previous = exists(historyFile) ? try Data(contentsOf: historyFile) : nil
+        guard history.revision == previous.map({ SHA256.hash(data: $0) }) else {
+            throw AtlasError("Install history changed. Refresh the library before trying again.")
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(history)
-        guard (try? Data(contentsOf: historyFile)) != data else { return }
-        try FileManager.default.createDirectory(at: historyFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard previous != data else { return }
         try data.write(to: historyFile, options: .atomic)
+        history.revision = SHA256.hash(data: data)
     }
 
     struct History: Codable {
+        private enum CodingKeys: String, CodingKey {
+            case pendingPackage, locations, iCloud, iCloudFirstFormat, iCloudStopped
+        }
+        var revision: SHA256Digest?
+        var pendingPackage: PendingPackage?
         var locations: [String: Seen] = [:]
         /// Synced skills by name.
         var iCloud: [String: CloudReceipt]?

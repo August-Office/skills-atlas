@@ -16,6 +16,16 @@ struct FormatTests {
         #expect(Format.listText([]) == "No skills found.")
     }
 
+    @Test func incompleteListResultsPreserveKnownDifferences() throws {
+        var row = SkillRow(id: "a", name: "alpha", sources: [], agents: [], copies: 3, copiesDiffer: false, uncheckedCopies: 1)
+        #expect(Format.listText([row]).contains("unknown"))
+        let json = try #require(JSONSerialization.jsonObject(with: Data(Format.listJSON([row]).utf8)) as? [String: Any])
+        let first = try #require((json["skills"] as? [[String: Any]])?.first)
+        #expect(first["uncheckedCopies"] as? Int == 1)
+        row.copiesDiffer = true
+        #expect(Format.listText([row]).contains("yes"))
+    }
+
     @Test func listJSONHasStableKeys() throws {
         let rows = [SkillRow(id: "a", name: "alpha", sources: [], agents: ["claude"], copies: 1, copiesDiffer: false)]
         let object = try #require(JSONSerialization.jsonObject(with: Data(Format.listJSON(rows).utf8)) as? [String: Any])

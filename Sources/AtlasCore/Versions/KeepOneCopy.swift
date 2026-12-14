@@ -118,6 +118,7 @@ extension Skill {
                 continue
             }
             guard location.canRemove else { leave("Atlas can’t safely move this item."); continue }
+            guard location.fingerprint != nil else { leave(CopyMatchSkip.unreadable.explanation); continue }
             if location.linked {
                 steps.append(.init(location: location, action: .relink, changesVersion: location.fingerprint != keep.fingerprint, losesLocalEdits: false))
                 continue
@@ -177,9 +178,16 @@ extension Library {
     /// so a copy that changed since the scan is left alone; links are then created in their place.
     public func keepOneCopy(_ plan: KeepOneCopyPlan) -> KeepOneCopyResult {
         var target = plan.keep.resolvedFolder.standardizedFileURL.path
-        guard let expected = plan.keep.fingerprint,
-              (try? PackageScanner.inventory(of: plan.keep.resolvedFolder))?.fingerprint == expected else {
-            return KeepOneCopyResult(changes: [], failures: [(plan.keep.folder.path, "The copy to keep changed after Atlas scanned it. Refresh the library and try again.")])
+        // A manifest check misses edits to supporting files. Check all real folders
+        // before the first move, including metadata the fingerprint deliberately omits.
+        for copy in [plan.keep] + plan.steps.map(\.location) where !copy.linked {
+            guard let expected = copy.fingerprint, let removal = copy.removal,
+                  removableItem(at: copy.folder) == removal,
+                  let inventory = try? PackageScanner.inventory(of: copy.folder),
+                  inventory.fingerprint == expected, !inventory.hasUnrestorableContents else {
+                return KeepOneCopyResult(changes: [], failures: [(copy.folder.path,
+                    "This copy changed or can’t be safely moved. Refresh the library and review the copies again.")])
+            }
         }
         var changes: [KeepOneCopyResult.Change] = []
         var failures: [(path: String, message: String)] = []
@@ -188,15 +196,15 @@ extension Library {
             // Trash the shared folder's other version, move the kept copy in, and link back if needed.
             let location = shared.location
             let manager = FileManager.default
-            var history = (try? loadHistory()) ?? History()
-            let savedShared = history.locations[location.file.path]
-            let savedKept = history.locations[plan.keep.file.path]
             do {
+                var history = try loadHistory()
+                let savedShared = history.locations[location.file.path]
+                let savedKept = history.locations[plan.keep.file.path]
                 let trashed = try moveToTrash(location)
                 // Puts the shared folder's own version back when a later step fails, so its agents keep it.
                 func restoreShared() {
                     guard let trashed, (try? manager.moveItem(at: trashed, to: location.folder)) != nil, let savedShared else { return }
-                    var history = (try? loadHistory()) ?? History()
+                    guard var history = try? loadHistory() else { return }
                     history.locations[location.file.path] = savedShared
                     try? saveHistory(history)
                 }

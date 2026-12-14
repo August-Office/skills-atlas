@@ -167,6 +167,28 @@ struct ProjectScopeTests {
         #expect(Set(flat.skills.map(\.manifest.name)) == ["root-skill", "personal-skill"])
     }
 
+    @Test func savedSubprojectOwnsItsSubtreeInEitherOrder() async throws {
+        let fixture = try ProjectFixture()
+        defer { fixture.cleanUp() }
+        let parent = try await fixture.library.addProject(folder: fixture.folder("mono"))
+        let child = try await fixture.library.addProject(folder: fixture.folder("mono/web"))
+        try fixture.makeSkill(at: "mono/web/.claude/skills/example")
+        try fixture.makeSkill(at: "mono/web/api/.claude/skills/service", name: "service")
+        try fixture.makeSkill(at: "mono/web2/.claude/skills/sibling", name: "sibling")
+
+        for projects in [[parent, child], [child, parent]] {
+            let catalog = await fixture.library.scan(projects: projects)
+            #expect(catalog.projects == projects)
+            #expect(catalog.scopes.count == 4)
+            let scopes = Dictionary(uniqueKeysWithValues: catalog.skills.flatMap(\.locations).map {
+                ($0.manifest.name, catalog.scope(of: $0))
+            })
+            #expect(scopes["example"] == .project(child.id, subpath: ""))
+            #expect(scopes["service"] == .project(child.id, subpath: "api"))
+            #expect(scopes["sibling"] == .project(parent.id, subpath: "web2"))
+        }
+    }
+
     @Test func matrixShowsWhereEachSkillIsAndWhichCopiesDiffer() async throws {
         let fixture = try ProjectFixture()
         defer { fixture.cleanUp() }
@@ -200,6 +222,31 @@ struct ProjectScopeTests {
 }
 
 struct ProjectCopyTests {
+    @Test func replacementRequiresTheReviewedProjectAndSource() async throws {
+        let fixture = try ProjectFixture()
+        defer { fixture.cleanUp() }
+        let source = try fixture.makeSkill(at: ".claude/skills/example")
+        let first = try fixture.folder("first")
+        let second = try fixture.folder("second")
+        let target = try fixture.makeSkill(at: "first/.claude/skills/example", body: "Original")
+        let other = try fixture.makeSkill(at: "second/.claude/skills/example", body: "Original")
+        let location = try #require(await fixture.library.scan().skills.first?.locations.first)
+        let conflict = try #require(await #expect(throws: SkillConflictError.self) {
+            try await fixture.library.copySkill(location, to: .claude, project: first)
+        })
+        await #expect(throws: AtlasError.self) {
+            try await fixture.library.copySkill(location, to: .claude, project: second, replacing: conflict)
+        }
+        try fixture.write("New file", to: source.appending(path: "helper"))
+        await #expect(throws: AtlasError.self) {
+            try await fixture.library.copySkill(location, to: .claude, project: first, replacing: conflict)
+        }
+        for folder in [target, other] {
+            #expect(try fixture.read(folder.appending(path: "SKILL.md")).contains("Original"))
+        }
+        #expect(await fixture.library.versionHistory(for: location).isEmpty)
+    }
+
     @Test func copiesBetweenScopesAndOnlyReplacesWhenAskedWithABackup() async throws {
         let fixture = try ProjectFixture()
         defer { fixture.cleanUp() }
@@ -215,12 +262,27 @@ struct ProjectCopyTests {
         #expect(try await fixture.library.copySkill(location, to: .claude, project: project) == .alreadyPresent(target))
 
         try fixture.write("---\nname: review\ndescription: Test instructions\n---\n# Project edit\n", to: target.appending(path: "SKILL.md"))
-        await #expect(throws: SkillConflictError.self) {
+        let conflict = try #require(await #expect(throws: SkillConflictError.self) {
             try await fixture.library.copySkill(location, to: .claude, project: project)
-        }
+        })
         #expect(try fixture.read(target.appending(path: "SKILL.md")).contains("Project edit"))
 
-        let replaced = try await fixture.library.copySkill(location, to: .claude, project: project, replaceExisting: true)
+        let extra = target.appending(path: "notes.txt")
+        try fixture.write("edited after review", to: extra)
+        await #expect(throws: AtlasError.self) {
+            try await fixture.library.copySkill(location, to: .claude, project: project, replacing: conflict)
+        }
+        #expect(try fixture.read(extra) == "edited after review")
+        try FileManager.default.removeItem(at: extra)
+        let git = target.appending(path: ".git/HEAD")
+        try fixture.write("local metadata", to: git)
+        await #expect(throws: AtlasError.self) {
+            try await fixture.library.copySkill(location, to: .claude, project: project, replacing: conflict)
+        }
+        #expect(try fixture.read(git) == "local metadata")
+        try FileManager.default.removeItem(at: git.deletingLastPathComponent())
+
+        let replaced = try await fixture.library.copySkill(location, to: .claude, project: project, replacing: conflict)
         guard case .replaced(let url, let backup) = replaced else {
             Issue.record("Expected a replacement, got \(replaced)")
             return
@@ -234,6 +296,10 @@ struct ProjectCopyTests {
         #expect(leftovers == ["review"])
 
         let copied = try #require(await fixture.library.scan(project: project).skills.first?.locations.first { $0.scope == .project })
+        let saved = try #require(await fixture.library.versionHistory(for: copied).first)
+        #expect(saved.receipt?.fingerprint == location.fingerprint)
+        #expect(saved.version == nil)
+        #expect(saved.pinned)
         #expect(copied.installedFingerprint == location.fingerprint)
         #expect(!copied.hasLocalModifications)
     }

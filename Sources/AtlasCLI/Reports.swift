@@ -9,7 +9,7 @@ enum Reports {
                 id: skill.id, name: skill.manifest.name,
                 sources: Set(skill.locations.compactMap(\.provenance)).sorted(),
                 agents: skill.agents.map(\.rawValue), installedBy: skill.installers.map(\.name),
-                copies: skill.locations.count, copiesDiffer: skill.hasDifferentPackages
+                copies: skill.locations.count, copiesDiffer: skill.hasDifferentPackages, uncheckedCopies: skill.packageComparison.uncheckedCopies
             )
         }.sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) }
     }

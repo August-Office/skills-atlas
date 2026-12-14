@@ -34,7 +34,7 @@ extension LibraryView {
                     await show("copy", open: { model.portabilitySheet = .copyToProject(skill) }, close: { model.portabilitySheet = nil })
                 }
                 if let fixture {
-                    let lockfile = await model.library.generateLockfile(project: fixture.url)
+                    guard let lockfile = try? await model.library.generateLockfile(project: fixture.url) else { continue }
                     let existing = try? await model.library.readLockfile(project: fixture.url)
                     await show("lockfile", open: { model.portabilitySheet = .writeLockfile(fixture, lockfile, existing: existing ?? nil) },
                                close: { model.portabilitySheet = nil })
@@ -110,6 +110,21 @@ extension LibraryView {
         }
         SnapshotCapture.prepareWindow()
         while !model.hasLoaded { await SnapshotCapture.settle(0.2) }
+        if only == "matrix" {
+            SnapshotCapture.prepareWindow(width: 920, height: 770)
+            model.showingMatrix = true
+            await SnapshotCapture.settle(2)
+            SnapshotCapture.capture("matrix")
+            if FixtureMode.isActive, let sheet = NSApp.windows.first(where: { $0.isVisible && $0.sheetParent != nil }) {
+                SnapshotCapture.click(x: 280, yFromTop: 183, in: sheet)
+                await SnapshotCapture.settle(0.7)
+                SnapshotCapture.capture("matrix-detail")
+            }
+            model.showingMatrix = false
+            await SnapshotCapture.settle(0.6)
+            NSApp.terminate(nil)
+            return
+        }
         if only == "health" {
             await runHealthSnapshots()
             NSApp.terminate(nil)

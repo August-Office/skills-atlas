@@ -66,6 +66,12 @@ extension LibraryView {
             sectionHeading("Projects", isExpanded: $showProjects, count: model.projects.count)
             if showProjects {
                 ForEach(model.projects) { status in projectRow(status) }
+                if !model.projects.isEmpty {
+                    Button { model.showingMatrix = true } label: {
+                        SidebarRow(title: "Compare Projects…", icon: "square.grid.3x3", agent: nil, count: nil, selected: false, muted: true)
+                    }
+                    .buttonStyle(SidebarButtonStyle(selected: false, focused: false, namespace: sidebarSelection))
+                }
                 // Same row and icon column as the filters, so its plus lines up with the icons above.
                 Button { model.chooseProject() } label: {
                     SidebarRow(title: "Add Project…", icon: "plus", agent: nil, count: nil, selected: false, muted: true)
