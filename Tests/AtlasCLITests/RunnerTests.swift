@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import AtlasCLI
+@testable import AtlasCore
 
 private final class Collector: @unchecked Sendable {
     private let lock = NSLock()
@@ -42,6 +43,27 @@ private struct Home {
 }
 
 struct RunnerTests {
+    @Test func readOnlySessionLeavesInterruptedInstallForTheApp() async throws {
+        let home = try Home()
+        defer { home.cleanUp() }
+        let env = home.environment
+        let library = Library(home: env.home, stateDirectory: env.libraryState, environment: [:])
+        let target = env.home.appending(path: ".claude/skills/example")
+        let name = ".atlas-import-\(UUID())"
+        let staging = target.deletingLastPathComponent().appending(path: name)
+        try home.skill("home/.claude/skills/" + name, name: "example")
+        let digest = try await library.inventory(folder: staging).fingerprint
+        let next = Library.Seen(identity: FileIdentity(staging), firstSeen: Date(),
+                                installation: .init(date: Date(), source: "new", fingerprint: digest))
+        var history = Library.History()
+        history.pendingPackage = .init(target: target, staging: staging, previousIdentity: nil, previousDigest: nil, next: next)
+        try await library.saveHistory(history)
+        let result = await home.run(["list", "--json"])
+        #expect(result.err.contains("Open Skills Atlas"))
+        #expect(FileManager.default.fileExists(atPath: staging.path))
+        #expect(try await library.readHistory().pendingPackage != nil)
+    }
+
     @Test func usageErrorsExitTwoWithUsageOnStderr() async throws {
         let home = try Home()
         defer { home.cleanUp() }

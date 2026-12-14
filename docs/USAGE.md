@@ -8,13 +8,17 @@ The first time you open Skills Atlas, or the first time after updating to a vers
 
 Press ⌥⌘K from any app, or click the search button in the toolbar (⌘F), to open Quick Find and search your skills by name, author, description or installer. Return opens the selected skill in **All Skills**. Switch the list between **All** and **Recent** (installed or first seen in the last two weeks). Atlas shows a byline when a skill credits its author. If Atlas knows only the repository owner, it labels that name **Published by**. When the author is a GitHub account, the skill shows their avatar and profile (see [Privacy](PRIVACY.md)).
 
-In the sidebar, each agent shows who makes it and what kind of tool it is, and agents with no skills yet are dimmed. Collapse **Library Tools**, **Projects** and **Agents** with the chevron next to each heading.
+Skill rows show agents Atlas detected on this Mac and custom agents you added. A logo means the agent can find the folder. Agent settings and project trust can still prevent loading. In the sidebar, each agent shows who makes it and what kind of tool it is, and agents with no skills yet are dimmed. Collapse **Library Tools**, **Projects** and **Agents** with the chevron next to each heading.
 
 Use **Installed By** in **All Skills** to show only the skills one installer put on this Mac: an agent (including its built-in, synced and plugin skills), the Skills CLI, Skills Atlas or iCloud. Choose **No Record** to see the skills nothing on this Mac explains. Atlas doesn’t guess from a folder, so a copy with no record shows no installer. On an agent’s page, the **All** / **From** switch shows either what that agent brought itself or everything it loads. Each row and the inspector name the installer.
 
-Under **Library Tools**, **Multiple Versions** shows skills whose copies differ anywhere in the package, including supporting files. Built-in and account-synced copies are left out, since their agent owns them. Skills that share a name but come from different sources are listed separately. To look inside a repo, use **Add Project…** in the sidebar.
+Under **Library Tools**, **Compare Copies** lists skills with different packages or incomplete comparisons. Overlapping squares indicate a verified difference, including a change to a supporting file. A question mark means the comparison is incomplete. Built-in and account-synced copies are left out, since their agent owns them. Skills that share a name but come from different sources are listed separately. To look inside a repo, use **Add Project…** in the sidebar.
 
 Open a skill’s **Overview → Skill Dates** to see its publication and update dates when the author lists them. **Check GitHub History** looks up the first commit for the instruction file and the latest change to its folder. **Edited on this Mac** comes from the local copy.
+
+With a saved project, choose **Compare Projects…** in the sidebar. Select the agent icons in a cell to inspect the folders, see which compatible agents Atlas detected and reveal a copy in Finder. Select an agent to compare only the copies it reads. A ≠ marks a difference from the most common version. If there’s a tie, Atlas marks all the versions involved. A question mark means Atlas couldn’t check a package. Turn off **Only Differences** to include unchecked copies. When you save a subproject separately, its skills appear under that project.
+
+Expand **Partial scan** to see which folders Atlas couldn’t check. An inventory export includes these warnings. If a project scan is incomplete, Atlas stops before writing or verifying the lockfile. Check folder permissions or scan smaller projects and try again.
 
 Atlas looks in the skill folders of every [supported agent](AGENTS.md). Shared folders and linked copies show up in the same library. Agent settings and project trust still determine which copies an agent loads.
 
@@ -45,7 +49,7 @@ Save with **⌘S**. Open **Health** to check the manifest and its file reference
 
 ## Install or remove a copy
 
-Choose **Install Skill** > **From a Folder…** and pick a folder with a `SKILL.md`, or choose **Install Copy** on a skill you already have. The review lists every file Atlas will copy, including hidden and executable files. Atlas leaves out `.git`, `.DS_Store` and `__MACOSX`. If the folder changes after you review it, Atlas asks you to review it again. Pick an agent, then choose **All My Projects** or the project you’ve opened. Atlas records where its copy came from and when you installed it. For copies installed elsewhere, Atlas shows when it first saw the folder and any dates macOS reports.
+Choose **Install Skill** > **From a Folder…** and pick a folder with a `SKILL.md`, or choose **Install Copy** on a skill you already have. The review lists every file Atlas will copy, including hidden and executable files. Atlas leaves out `.git`, `.DS_Store` and `__MACOSX`. If the folder changes after you review it, Atlas asks you to review it again. Pick an agent, then choose **All My Projects** or the project you’ve opened. The footer shows your selection while you read the findings. If the security review fails, choose **Retry Review**. Reopen the sheet if the files have changed. Atlas records where its copy came from and when you installed it. For copies installed elsewhere, Atlas shows when it first saw the folder and any dates macOS reports.
 
 When the agents you pick need more than one folder, Atlas installs **one copy** and makes the other folders links to it, the layout the open-source `skills` CLI uses. The copy goes in the shared `~/.agents/skills` folder when one of the agents you picked reads it, otherwise in the first agent's folder; Atlas never adds the shared folder on its own, since other agents read it too. The review shows which folder gets the copy and which get links before anything is written. Every agent then reads the same files, an update replaces the one copy for all of them, and each link carries the same install record, so its source and local-change checks still work. If a link can't be made, that folder gets its own copy and the sheet says why. Turn this off with **Settings → General → One Copy for All Agents** to give each folder its own copy. Installs into a project always get copies, because a repository would commit links that only work on this Mac.
 
@@ -101,7 +105,9 @@ After you scan local agent history, **Activity** may suggest personal skills wit
 
 Installing a skill for several agents often leaves a copy in each agent's folder. Edit one and the others don't change; update one and the others fall behind, which Health reports as **Different versions of this skill**.
 
-**Keep One Copy…** on such an item turns them into one folder, the way the open-source `skills` CLI lays skills out: one real copy in the shared `~/.agents/skills` folder, and a link to it in each agent folder that doesn't read the shared one. An agent that already reads the kept copy loses its own copy instead of getting a link, so it doesn't load the skill twice. Every agent keeps finding the skill where it looks, and from then on one edit or update reaches them all.
+Choose **Review Versions…** in Health and then **Compare Versions** to inspect file changes. To keep separate folders, choose the replacement button on the version you want. Its count covers only the copies Atlas can replace. Review the paths before confirming. Atlas backs up each replaced copy.
+
+When consolidation is available, choose **⋯ → Keep One Copy…** on a conflict. For identical duplicates, choose **Keep One Copy…** directly. This turns the copies into one folder, the way the open-source `skills` CLI lays skills out: one real copy in the shared `~/.agents/skills` folder, and a link to it in each agent folder that doesn't read the shared one. An agent that already reads the kept copy loses its own copy instead of getting a link, so it doesn't load the skill twice. Every agent keeps finding the skill where it looks, and from then on one edit or update reaches them all.
 
 When the copies differ, choose the version to keep. Atlas recommends one: your edited copy first, then the highest version number the copies declare, then the version most agents read. If that version lives in one agent's folder, Atlas moves it into the shared folder, puts the other version in the Trash and leaves a link behind. The sheet shows what happens to each copy before anything changes, and warns when a copy has your edits or a different version.
 
@@ -171,6 +177,8 @@ atlas export inventory --output <path> [--format json|markdown]
 atlas check [<path> ...] [--format text|json|github|sarif] [--fail-on <severity>] [--no-fail] [--sarif <file>]
 atlas mcp [--project <path>]
 ```
+
+In `atlas list`, `unknown` means Atlas couldn’t compare every copy and found no confirmed difference. The JSON list, MCP skill summaries and details, and inventory exports include `uncheckedCopies` when any comparable copies lack a fingerprint. A true `copiesDiffer` means at least two verified packages differ. A false value with `uncheckedCopies` leaves the comparison open.
 
 `atlas check` reviews every skill folder in a repository; see [Atlas Check](CHECK.md). `atlas mcp` is
 the server agents connect to; see [Connect agents to Atlas](MCP.md).

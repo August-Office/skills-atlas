@@ -202,10 +202,10 @@ struct LockfileTests {
         try fixture.write(#"{"version":1,"skills":{"from-cli":{"source":"owner/repo","sourceType":"github"},"gone":{"source":"owner/repo","sourceType":"github"}}}"#,
                           to: project.appending(path: "skills-lock.json"))
 
-        let lock = await fixture.library.generateLockfile(project: project)
+        let lock = try await fixture.library.generateLockfile(project: project)
         #expect(lock.skills.map(\.path) == [".agents/skills/from-cli", ".claude/skills/review", "packages/web/.agents/skills/web"])
         #expect(lock.skills.allSatisfy { $0.fingerprint?.hasPrefix("sha256:") == true })
-        #expect(await fixture.library.generateLockfile(project: project) == lock, "Deterministic")
+        #expect(try await fixture.library.generateLockfile(project: project) == lock, "Deterministic")
         #expect(!FileManager.default.fileExists(atPath: project.appending(path: ProjectLockfile.fileName).path), "Generating writes nothing")
         let written = try await fixture.library.writeLockfile(lock, project: project)
         #expect(written.lastPathComponent == "skills-atlas.lock.json")

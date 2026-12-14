@@ -297,10 +297,8 @@ extension Library {
         return folder
     }
 
-    /// Stages `source` next to `target`, checks it, records the receipt, then swaps it in with
-    /// `RENAME_SWAP` (or `RENAME_EXCL` when `target` doesn't exist). If the folder that was swapped
-    /// out isn't the one Atlas checked (`expectedOld`), it swaps back and fails. On every failure the
-    /// original folder and history are left as they were.
+    /// Validate the staged package before handing it to the journaled rename.
+    /// The transaction keeps the old receipts until it verifies the displaced folder.
     func replacePackage(
         at target: URL, with source: URL, expectedNew: String, expectedOld: String?,
         installation: Installation, firstSeen: Date, history: inout History, expectedOldIdentity: FileIdentity? = nil
@@ -321,38 +319,10 @@ extension Library {
         }
         guard let identity = FileIdentity(staging) else { throw AtlasError("Couldn’t verify the identity of the new folder.") }
 
-        let key = target.appending(path: "SKILL.md").path
-        let previous = history.locations[key]
-        let replacedIdentity = FileIdentity(target)
-        history.locations[key] = Seen(identity: identity, firstSeen: firstSeen, installation: installation)
-        try saveHistory(history)
-        func restoreHistory() {
-            history.locations[key] = previous
-            try? saveHistory(history)
-        }
-
-        let flags = expectedOld == nil ? RENAME_EXCL : RENAME_SWAP
-        guard renamex_np(staging.path, target.path, UInt32(flags)) == 0 else {
-            let failure = errno
-            restoreHistory()
-            throw AtlasError("Atlas couldn’t replace the folder (\(String(cString: strerror(failure)))). Nothing was changed.")
-        }
-        if let expectedOld {
-            // `staging` now holds what was at `target`. Make sure it's what Atlas backed up.
-            guard let replaced = try? PackageScanner.inventory(of: staging),
-                  replaced.fingerprint == expectedOld, !replaced.hasUnrestorableContents,
-                  expectedOldIdentity == nil || FileIdentity(staging) == expectedOldIdentity else {
-                if renamex_np(staging.path, target.path, UInt32(RENAME_SWAP)) != 0 {
-                    cleanUp = false
-                    restoreHistory()
-                    throw AtlasError("The skill changed while Atlas was replacing it. The other version is at \(staging.path).")
-                }
-                restoreHistory()
-                throw AtlasError("The skill changed while Atlas was replacing it. Nothing was replaced. Try again.")
-            }
-        }
-        if syncLinkedReceipts(to: target, replacing: replacedIdentity, identity: identity, installation: installation, history: &history) {
-            try? saveHistory(history)
-        }
+        let next = Seen(identity: identity, firstSeen: firstSeen, installation: installation)
+        let oldIdentity = expectedOld == nil ? nil : expectedOldIdentity ?? FileIdentity(target)
+        guard expectedOld == nil || oldIdentity != nil else { throw AtlasError("The previous folder disappeared. Refresh the library.") }
+        try commitPackage(PendingPackage(target: target, staging: staging, previousIdentity: oldIdentity,
+                                         previousDigest: expectedOld, next: next), history: &history, cleanUp: &cleanUp)
     }
 }

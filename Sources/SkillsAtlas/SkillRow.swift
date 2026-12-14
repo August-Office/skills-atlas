@@ -4,20 +4,12 @@ import SwiftUI
 
 private struct SkillRow: View {
     let skill: Skill
-    /// The agent set most skills in the list share. A row shows its agents only when they differ,
-    /// so the strip marks the exceptions instead of repeating "+14" on every row.
-    let usualAgents: [Agent]
+    let agents: [Agent]
     var install: InstallSummary?
     var iCloudState: ICloudSkillState?
     @AppStorage(AuthorProfiles.settingKey) private var showProfiles = true
 
-    private var agents: [Agent] {
-        let found = Set(skill.locations.filter { $0.scope != .cache }.flatMap(\.agents))
-        return Agent.allCases.filter(found.contains)
-    }
-
     var body: some View {
-        let agents = self.agents
         let readers = agents.map(\.name).joined(separator: ", ")
         let author = skill.author
         HStack(alignment: .top, spacing: AtlasSpace.m) {
@@ -28,12 +20,13 @@ private struct SkillRow: View {
                         .font(AtlasFont.rowTitle)
                         .lineLimit(1)
                         .help(skill.displayName)
-                    if skill.hasDifferentInstructions {
-                        Image(systemName: "square.on.square")
+                    if skill.needsCopyReview {
+                        let differs = skill.hasDifferentPackages
+                        Image(systemName: differs ? "square.on.square" : "questionmark.circle")
                             .font(AtlasFont.metadata)
                             .foregroundStyle(AtlasColor.muted)
-                            .accessibilityLabel("Multiple instruction versions")
-                            .help("Copies of this skill have different instructions")
+                            .accessibilityLabel(differs ? "Different versions" : "Comparison incomplete")
+                            .help(differs ? "Copies differ in instructions or supporting files" : "Atlas couldn’t compare every copy")
                     }
                     if let iCloudState, iCloudState != .removedHere {
                         Image(systemName: iCloudState.icon)
@@ -43,10 +36,10 @@ private struct SkillRow: View {
                             .help("iCloud: \(iCloudState.title)")
                     }
                     Spacer(minLength: 4)
-                    if agents != usualAgents {
+                    if !agents.isEmpty {
                         AgentStrip(agents: agents, limit: 3)
                             .foregroundStyle(AtlasColor.muted)
-                            .help(readers.isEmpty ? "No agent loads this copy" : "Read by \(readers)")
+                            .help("Available to \(readers)")
                     }
                 }
                 Text(skill.manifest.description.isEmpty ? "No description" : skill.manifest.description)
@@ -67,7 +60,7 @@ private struct SkillRow: View {
         .padding(.vertical, 10)
         .accessibilityElement(children: .combine)
         .accessibilityValue([author?.byline, "\(skill.locations.count) \(skill.locations.count == 1 ? "copy" : "copies")",
-                              install?.sentence, readers.isEmpty ? nil : "Read by \(readers)"]
+                              install?.sentence, readers.isEmpty ? nil : "Available to \(readers)"]
             .compactMap { $0 }.joined(separator: ", "))
     }
 
@@ -108,12 +101,12 @@ struct UncreditedMark: View {
 struct HighlightedSkillRow: View {
     let skill: Skill
     let highlighted: Bool
-    var usualAgents: [Agent] = []
+    let agents: [Agent]
     var install: InstallSummary?
     var iCloudState: ICloudSkillState?
 
     var body: some View {
-        SkillRow(skill: skill, usualAgents: usualAgents, install: install, iCloudState: iCloudState)
+        SkillRow(skill: skill, agents: agents, install: install, iCloudState: iCloudState)
             // Matches the list's own rounded selection, reaching past the row insets.
             .background {
                 if highlighted { SkillRowSelection.shape.fill(AtlasColor.selected).padding(SkillRowSelection.outset) }
@@ -125,7 +118,8 @@ struct HighlightedSkillRow: View {
 /// the selection moves.
 struct SkillListRow: View {
     let skill: Skill
-    let usualAgents: [Agent]
+    let filter: LibraryFilter
+    let readers: [Agent]
     let install: InstallSummary?
     let model: LibraryModel
 
@@ -134,7 +128,8 @@ struct SkillListRow: View {
         let highlighted = several ? model.multiSelection.contains(skill.id) : model.selectedSkillID == skill.id
         // The highlight is a row input: the table doesn't redraw row backgrounds when selection is
         // set from code (⌘A from the sidebar), only when the row changes.
-        HighlightedSkillRow(skill: skill, highlighted: several && highlighted, usualAgents: usualAgents,
+        let agents = filter == .cache ? [] : filter.shownCopies(of: skill).readers(among: readers)
+        HighlightedSkillRow(skill: skill, highlighted: several && highlighted, agents: agents,
                             install: install, iCloudState: model.iCloudState(for: skill))
             // A rounded pill inset from the edges, like the sidebar, instead of a full-width slab.
             .listRowBackground(

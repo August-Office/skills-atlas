@@ -1,3 +1,4 @@
+import AppKit
 import AtlasCore
 import SwiftUI
 
@@ -8,9 +9,15 @@ struct AvailabilityMatrixView: View {
     let model: LibraryModel
     @State private var catalog: ProjectCatalog?
     @State private var matrix: AvailabilityMatrix?
+    @State private var visibleRows: [AvailabilityMatrix.Row] = []
     @State private var onlyDifferences = false
     /// Nil shows every agent.
     @State private var agent: Agent?
+    private struct Selection: Hashable {
+        let row: String
+        let scope: LibraryScope
+    }
+    @State private var selection: Selection?
     @State private var search = ""
     @FocusState private var searchFocused: Bool
 
@@ -21,19 +28,38 @@ struct AvailabilityMatrixView: View {
         VStack(alignment: .leading, spacing: 14) {
             header
             if let catalog, let matrix {
-                controls(matrix)
-                let rows = filteredRows(matrix)
+                if let issue = catalog.issues.first {
+                    DisclosureGroup(catalog.issues.count == 1 ? "Partial scan · 1 issue" : "Partial scan · \(catalog.issues.count) issues") {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(catalog.issues) { item in
+                                    Text([item.path, item.message].compactMap { $0 }.joined(separator: " · "))
+                                        .textSelection(.enabled)
+                                }
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                        }.frame(maxHeight: 100)
+                    }
+                    .font(AtlasFont.caption)
+                    .help(issue.message)
+                }
+                let rows = filteredRows()
+                controls(matrix, count: rows.count)
                 if rows.isEmpty {
-                    let filtered = agent != nil || !search.trimmingCharacters(in: .whitespaces).isEmpty
-                    if matrix.rows.isEmpty {
+                    if !catalog.issues.isEmpty || !catalog.unavailable.isEmpty {
+                        ContentUnavailableView("Scan Incomplete", systemImage: "exclamationmark.triangle",
+                                               description: Text("Some folders or projects were unavailable. Results may be missing."))
+                    } else if matrix.rows.isEmpty {
                         ContentUnavailableView("No Skills to Compare", systemImage: "square.grid.3x3",
                                                description: Text("Add a personal or project skill to see it here."))
-                    } else if filtered {
+                    } else if onlyDifferences && matchingRows.contains(where: { $0.comparison.isIncomplete }) {
+                        ContentUnavailableView("Comparison Incomplete", systemImage: "questionmark.circle",
+                                               description: Text("No confirmed differences. Turn off Only Differences to see unchecked copies."))
+                    } else if onlyDifferences && !matchingRows.isEmpty {
+                        ContentUnavailableView("No Differences Found", systemImage: "checkmark.seal",
+                                               description: Text("No verified copies differ within this selection."))
+                    } else {
                         ContentUnavailableView("No Matching Skills", systemImage: "magnifyingglass",
                                                description: Text("Try changing the filters."))
-                    } else {
-                        ContentUnavailableView("No Differences", systemImage: "checkmark.seal",
-                                               description: Text("The copies Atlas compared all match."))
                     }
                 } else {
                     table(matrix, rows: rows)
@@ -45,6 +71,13 @@ struct AvailabilityMatrixView: View {
             }
             AtlasDivider()
             HStack {
+                if agent != nil || onlyDifferences || !search.isEmpty {
+                    Button("Clear Filters") {
+                        agent = nil
+                        onlyDifferences = false
+                        search = ""
+                    }
+                }
                 Spacer()
                 Button("Done") { dismiss() }
                     .keyboardShortcut(.defaultAction)
@@ -59,43 +92,49 @@ struct AvailabilityMatrixView: View {
         .background(AtlasColor.canvas)
         .task {
             let scanned = await model.scanAllProjects()
-            matrix = scanned.availabilityMatrix
+            let result = scanned.availabilityMatrix
+            matrix = result
+            visibleRows = result.rows(for: agent)
             catalog = scanned
         }
+        .onChange(of: agent) { _, chosen in visibleRows = matrix?.rows(for: chosen) ?? [] }
     }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Skills Across Projects").atlasHeading().accessibilityAddTraits(.isHeader)
-            Text("Personal and project copies, by agent")
+            Text("Select a skill’s agent icons to see its folders and compatible agents.")
                 .foregroundStyle(AtlasColor.muted)
         }
     }
 
-    private func controls(_ matrix: AvailabilityMatrix) -> some View {
+    private func controls(_ matrix: AvailabilityMatrix, count: Int) -> some View {
         HStack(spacing: 12) {
             AtlasSearchField(prompt: "Filter skills", accessibilityTitle: "Filter Skills", text: $search, focus: $searchFocused)
                 .frame(maxWidth: 260)
             Picker("Agent", selection: $agent) {
-                Text("All Agents").tag(Agent?.none)
+                Text("All Compatible Agents").tag(Agent?.none)
                 Divider()
-                ForEach(matrix.agents) { Text($0.name).tag(Agent?.some($0)) }
+                ForEach(matrix.agents) { reader in
+                    Text(model.relevantAgents.contains(reader) ? reader.name : "\(reader.name) · Not detected")
+                        .tag(Agent?.some(reader))
+                }
             }
-            .fixedSize()
+            .frame(maxWidth: 250)
             Toggle("Only Differences", isOn: $onlyDifferences).toggleStyle(.checkbox)
             Spacer()
-            Text("\(filteredRows(matrix).count) of \(matrix.rows.count)")
+            Text("\(count) of \(visibleRows.count)")
                 .font(AtlasFont.caption).monospacedDigit().foregroundStyle(AtlasColor.muted)
         }
     }
 
-    private func filteredRows(_ matrix: AvailabilityMatrix) -> [AvailabilityMatrix.Row] {
-        let query = search.trimmingCharacters(in: .whitespaces).lowercased()
-        return matrix.rows.filter { row in
-            (!onlyDifferences || row.differs)
-                && (query.isEmpty || row.name.lowercased().contains(query))
-                && agent.map { chosen in matrix.scopes.contains { row.cell(agent: chosen, scope: $0)?.isPresent == true } } != false
-        }
+    private var matchingRows: [AvailabilityMatrix.Row] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return query.isEmpty ? visibleRows : visibleRows.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
+
+    private func filteredRows() -> [AvailabilityMatrix.Row] {
+        onlyDifferences ? matchingRows.filter(\.differs) : matchingRows
     }
 
     private func table(_ matrix: AvailabilityMatrix, rows: [AvailabilityMatrix.Row]) -> some View {
@@ -160,49 +199,101 @@ struct AvailabilityMatrixView: View {
         let shown = agent.map { [$0] } ?? agents
         let present = shown.filter { row.cell(agent: $0, scope: scope)?.isPresent == true }
         let outlier = present.contains { row.isOutlier(agent: $0, scope: scope) }
-            || present.contains { row.cell(agent: $0, scope: scope)?.differs == true }
         let copies = Dictionary(present.flatMap { row.cell(agent: $0, scope: scope)?.copies ?? [] }.map { ($0.id, $0) },
-                                uniquingKeysWith: { first, _ in first }).values
-        HStack(spacing: 5) {
-            if present.isEmpty {
-                Text("·").foregroundStyle(AtlasColor.muted).accessibilityLabel("Not installed")
-            } else {
-                if agent == nil {
-                    AgentStrip(agents: present, limit: 3)
-                } else {
-                    Image(systemName: "checkmark").font(AtlasFont.system(.caption, weight: .semibold))
+                                uniquingKeysWith: { first, _ in first }).values.sorted { $0.id < $1.id }
+        let key = Selection(row: row.id, scope: scope)
+        if present.isEmpty {
+            Text("·").foregroundStyle(AtlasColor.muted).accessibilityLabel("No copy found")
+        } else {
+            let help = cellHelp(present: present, copies: copies, outlier: outlier, tied: row.mostCommonFingerprint == nil)
+            Button { selection = key } label: {
+                HStack(spacing: 5) {
+                    if agent == nil {
+                        AgentStrip(agents: present.filter(model.relevantAgents.contains) + present.filter { !model.relevantAgents.contains($0) }, limit: 3)
+                    } else {
+                        Image(systemName: "checkmark").font(AtlasFont.system(.caption, weight: .semibold))
+                    }
+                    if let version = copies.first?.version, copies.allSatisfy({ $0.version == version }) {
+                        Text("v\(version)").font(AtlasFont.metadata).foregroundStyle(AtlasColor.muted).lineLimit(1)
+                    }
+                    if outlier {
+                        Text("≠")
+                            .font(AtlasFont.rowTitle)
+                            .padding(.horizontal, AtlasSpace.xs)
+                            .background(AtlasColor.selected, in: RoundedRectangle(cornerRadius: AtlasRadius.badge, style: .continuous))
+                            .accessibilityLabel("Differs")
+                    }
+                    if copies.contains(where: { $0.fingerprint == nil }) {
+                        Image(systemName: "questionmark.circle").accessibilityLabel("Unchecked package")
+                    }
+                    if copies.contains(where: \.hasLocalModifications) {
+                        Image(systemName: "pencil").font(AtlasFont.system(.caption)).foregroundStyle(AtlasColor.muted)
+                            .accessibilityLabel("Edited since install")
+                    }
                 }
-                if let version = Set(copies.compactMap(\.version)).sorted().first {
-                    Text("v\(version)").font(AtlasFont.metadata).foregroundStyle(AtlasColor.muted).lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(help)
+            .accessibilityLabel("\(row.name), \(name(scope))")
+            .accessibilityValue(help)
+            .popover(isPresented: Binding(get: { selection == key }, set: { if !$0 && selection == key { selection = nil } })) {
+                VStack(alignment: .leading, spacing: AtlasSpace.m) {
+                    Text(row.name).font(AtlasFont.rowTitle)
+                    Text(name(scope)).foregroundStyle(AtlasColor.muted)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: AtlasSpace.m) {
+                            ForEach(copies) { copy in
+                                let readers = present.filter { row.cell(agent: $0, scope: scope)?.copies.contains(copy) == true }
+                                let local = readers.filter(model.relevantAgents.contains)
+                                let others = readers.filter { !model.relevantAgents.contains($0) }
+                                AtlasDivider()
+                                HStack {
+                                    Text(abbreviatedPath(copy.folder)).font(AtlasFont.mono).textSelection(.enabled)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Spacer()
+                                    Button { NSWorkspace.shared.activateFileViewerSelecting([copy.folder]) } label: {
+                                        Image(systemName: "folder")
+                                    }
+                                    .help("Reveal in Finder").accessibilityLabel("Reveal in Finder")
+                                }
+                                Text(copy.fingerprint == nil ? "Comparison unavailable" : "Fingerprint · " + shortFingerprint(copy.fingerprint))
+                                    .foregroundStyle(AtlasColor.muted)
+                                if !local.isEmpty {
+                                    Text("Available to " + local.map(\.name).formatted(.list(type: .and)))
+                                }
+                                if !others.isEmpty {
+                                    DisclosureGroup("Compatible but not detected (\(others.count))") {
+                                        Text(others.map(\.name).joined(separator: ", ")).foregroundStyle(AtlasColor.muted)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .frame(height: copies.count > 1 ? 300 : 180)
                 }
-                if outlier {
-                    Text("≠")
-                        .font(AtlasFont.rowTitle)
-                        .padding(.horizontal, AtlasSpace.xs)
-                        .background(AtlasColor.selected, in: RoundedRectangle(cornerRadius: AtlasRadius.badge, style: .continuous))
-                        .accessibilityLabel("Differs")
-                }
-                if copies.contains(where: \.hasLocalModifications) {
-                    Image(systemName: "pencil").font(AtlasFont.system(.caption)).foregroundStyle(AtlasColor.muted)
-                        .accessibilityLabel("Edited since install")
-                }
+                .padding(AtlasSpace.l)
+                .frame(width: 380)
+                .font(AtlasFont.body)
             }
         }
-        .help(present.isEmpty ? "Not in \(name(scope))" : cellHelp(present: present, copies: Array(copies), outlier: outlier))
     }
 
-    private func cellHelp(present: [Agent], copies: [AvailabilityMatrix.Copy], outlier: Bool) -> String {
+    private func cellHelp(present: [Agent], copies: [AvailabilityMatrix.Copy], outlier: Bool, tied: Bool) -> String {
         var lines = [present.map(\.name).joined(separator: ", ")]
-        lines += copies.map { abbreviatedPath($0.folder) + " · " + shortFingerprint($0.fingerprint) }
-        if outlier { lines.append("This copy differs from the most common version.") }
+        lines += copies.map { abbreviatedPath($0.folder) + " · " + ($0.fingerprint == nil ? "Couldn’t compare" : shortFingerprint($0.fingerprint)) }
+        if outlier { lines.append(tied ? "Versions differ. No single version is most common." : "A copy here differs from the most common version.") }
         return lines.joined(separator: "\n")
     }
 
     private func legend(_ catalog: ProjectCatalog) -> some View {
         HStack(spacing: 16) {
-            Label("Differs from the most common version", systemImage: "notequal")
+            Label("Different version", systemImage: "notequal")
+            Label("Unchecked", systemImage: "questionmark.circle")
             Label("Edited Since Install", systemImage: "pencil")
-            if catalog.projects.isEmpty {
+            if catalog.projects.isEmpty && catalog.unavailable.isEmpty {
                 Label("Add projects in the sidebar to compare them", systemImage: "folder.badge.plus")
             }
             if !catalog.unavailable.isEmpty {

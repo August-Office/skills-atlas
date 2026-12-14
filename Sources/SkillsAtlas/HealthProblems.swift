@@ -306,8 +306,12 @@ private struct HealthRow: View {
                 .buttonStyle(AtlasButtonStyle())
                 .padding(.trailing, AtlasSpace.xs)
                 .help("Download the script to preview a local copy")
+        } else if item.kind == .conflictingVersions, let skill = skills.first {
+            Button("Review Versions…") { actions.resolveVersions(skill) }
+                .buttonStyle(AtlasButtonStyle())
+                .accessibilityLabel("Review versions of \(name)")
         } else if canFix {
-            let button = Button([.duplicatePackage, .conflictingVersions].contains(item.kind) ? "Keep One Copy…" : "Fix…") { actions.fix(item, nil) }
+            let button = Button(item.kind == .duplicatePackage ? "Keep One Copy…" : "Fix…") { actions.fix(item, nil) }
                 .help("Preview the changes Atlas can make to fix this")
                 .accessibilityLabel("Fix \(name)")
             if quietFix {
@@ -324,7 +328,11 @@ private struct HealthRow: View {
 
     private var moreActions: some View {
         Menu {
-            if canFix || !pinURLs.isEmpty, let action = recommendedAction { Button(action.title, action: action.perform) }
+            if canFix && item.kind == .conflictingVersions {
+                Button("Keep One Copy…") { actions.fix(item, nil) }
+            } else if canFix || !pinURLs.isEmpty, let action = recommendedAction {
+                Button(action.title, action: action.perform)
+            }
             if let skill = skills.first { Button("Open Skill") { actions.openSkill(skill.id, nil, affectedLocation?.id) } }
             if let folder {
                 Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }

@@ -149,7 +149,10 @@ struct FileDiffView: View {
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
             }
-            if file.isBinary {
+            if file.path.hasSuffix("/") {
+                Label(file.status == .added ? "Empty folder added." : "Empty folder removed.", systemImage: "folder")
+                    .foregroundStyle(AtlasColor.muted)
+            } else if file.isBinary {
                 Label(binaryText, systemImage: "doc")
                     .foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)

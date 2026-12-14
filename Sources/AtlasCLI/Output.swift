@@ -13,6 +13,7 @@ public struct SkillRow: Codable, Equatable, Sendable {
     public var installedBy: [String] = []
     public var copies: Int
     public var copiesDiffer: Bool
+    public var uncheckedCopies: Int?
 }
 
 public struct FindingRow: Codable, Equatable, Sendable {
@@ -118,7 +119,7 @@ public enum Format {
             [row.name, row.sources.isEmpty ? "-" : row.sources.joined(separator: ", "),
              row.agents.isEmpty ? "-" : row.agents.joined(separator: ", "),
              row.installedBy.isEmpty ? "-" : row.installedBy.joined(separator: ", "),
-             String(row.copies), row.copiesDiffer ? "yes" : "no"]
+             String(row.copies), row.copiesDiffer ? "yes" : (row.uncheckedCopies == nil ? "no" : "unknown")]
         }
         let widths = (0..<6).map { column in table.map { $0[column].count }.max() ?? 0 }
         let lines = table.map { cells in

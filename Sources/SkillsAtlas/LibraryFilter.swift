@@ -38,7 +38,7 @@ enum LibraryFilter: Hashable {
         case .health: "Health"
         case .all: "All Skills"
         case .favourites: "Favourites"
-        case .variants: "Multiple Versions"
+        case .variants: "Compare Copies"
         case .cache: "Plugin Cache"
         case .agent(let agent): agent.name
         case .project: "Project"
@@ -71,7 +71,7 @@ enum LibraryFilter: Hashable {
         case .activity: "See which skills your agents use"
         case .recentChanges: "What Atlas changed, and how to undo it"
         case .health: "Problems in your skills, and how to fix them"
-        case .variants: "Skills whose copies don’t match"
+        case .variants: "Review different versions and copies Atlas couldn’t compare"
         case .cache: "Plugin skills Codex keeps, including old versions"
         case .agent, .project: ""
         }
@@ -82,7 +82,7 @@ enum LibraryFilter: Hashable {
         case .home, .activity, .recentChanges, .updates, .health: false
         case .all: !skill.isCacheOnly
         case .favourites: favourites.contains(skill.id)
-        case .variants: skill.hasDifferentPackages && !skill.isCacheOnly
+        case .variants: skill.needsCopyReview && !skill.isCacheOnly
         case .cache, .agent, .project: skill.locations.contains(where: includesLocation)
         }
     }

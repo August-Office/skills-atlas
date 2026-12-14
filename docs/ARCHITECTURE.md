@@ -1,11 +1,13 @@
 # Architecture
 
-Skills Atlas is a Swift package with two targets:
+SwiftPM builds two executables. The SwiftUI app and the command-line tool share AtlasCore.
 
-- **AtlasCore**: a library with no UI. It does discovery, identity, package inspection, installation, removal, iCloud sync, activity reading and file watching. Every filesystem operation runs inside the `Library` actor, off the main thread.
-- **SkillsAtlas**: the SwiftUI app. `LibraryModel` (`@MainActor`, `@Observable`) owns app state and calls into `Library`.
+- **AtlasCore** owns discovery, identity, comparisons, placement, sync, activity and Health. The `Library` actor coordinates scans and writes. Independent operations such as Health analysis also run outside the actor.
+- **AtlasCoordination** owns refresh generations, watcher lifetimes, iCloud scheduling and serialization of sync actions. This target has no SwiftUI dependency.
+- **SkillsAtlas** presents the macOS app. Its main-actor `LibraryModel` owns selection, sheets and published results.
+- **AtlasCLI** implements commands, reports and the MCP server. The **atlas** executable supplies the entry point.
 
-Dependencies: [Yams](https://github.com/jpsim/Yams) for YAML frontmatter, plus Apple frameworks (CryptoKit, CoreServices/FSEvents, Charts).
+[Package.swift](../Package.swift) declares dependencies and vendored targets. The [architecture audit](AUDIT.md) describes the design priorities and remaining risks.
 
 ## Core modules
 
@@ -73,7 +75,7 @@ Limits are 10,000 entries and 128 MB. Past either limit the fingerprint is `nil`
 1. The person reviews a `PackageInventory`. It lists every file, including hidden and executable files, links, and anything excluded.
 2. Atlas copies the source into a hidden staging folder next to the destination and removes the excluded names.
 3. It rejects links and special files, resets permissions (folders 0755, files 0644, or 0755 when executable, so no setuid, setgid, sticky or group/other write bits survive), then fingerprints the staged copy. If the fingerprint differs from the reviewed one, it refuses.
-4. It records a receipt (date, source, fingerprint), then publishes the staged folder with `renamex_np(RENAME_EXCL)`. The rename is atomic and never replaces an existing folder. If the rename fails, Atlas rolls the receipt back.
+4. It records the pending install, publishes the staged folder with `renamex_np(RENAME_EXCL)`, then commits its receipt. The rename is atomic and refuses to replace an existing folder.
 
 `installTargets(for:project:)` picks the fewest install folders that cover a set of agents. It also reports any unrequested agents that read the same folder.
 
@@ -147,7 +149,9 @@ Files that disappear keep their counts, because agents prune old transcripts. Co
 
 ## File watching
 
-After each scan, `LibraryModel` watches the skills roots, discovery's settings, plugin and lock files, and the real folders behind linked skills. The stream uses file-level FSEvents coalesced at 0.75 s. `EventFilter` drops unrelated changes such as transcripts under `~/.claude`.
+`RefreshCoordinator` coalesces overlapping requests. It publishes only when the generation and selection still match after the scan and agent lookup. Each watcher checks its generation before reloading and again before asking iCloud to sync. `SyncCoordinator` combines pending requests, queues manual changes and schedules checks every 15 seconds during transfers or every five minutes when idle.
+
+After each scan, `LibraryModel` supplies the coordinator with the skill roots, discovery's settings, plugin and lock files, and the real folders behind linked skills. The stream uses file-level FSEvents coalesced at 0.75 s. `EventFilter` drops unrelated changes such as transcripts under `~/.claude`.
 
 Missing roots are watched through their nearest existing ancestor below the home folder. The home folder itself is never watched. Paths are canonicalised with `realpath` because FSEvents reports `/private/var` where Foundation's `resolvingSymlinksInPath` returns `/var`.
 
@@ -185,7 +189,13 @@ Projects are saved in `<state>/projects.json` (`version`, `projects`, `legacyMig
 
 A project folder may contain nested scopes: folders up to four levels down that have their own agent skill folders, such as `packages/web/.claude/skills`. The walk skips hidden folders, links, skill packages, and dependency or build folders (`node_modules`, `build`, `dist`, `target`, `Pods`, …).
 
-`scan(projects:)` scans the personal library once and each scope of each available project with `scan(project:)`, de-duplicates copies by path, and regroups them. The only change to the model is `SkillLocation.projectID` (a `UUID?`, nil for personal copies and single-project scans); the finer scope (`LibraryScope.project(id, subpath:)`) lives in `ProjectCatalog`.
+`scan(projects:)` plans the personal and project scopes, then uses `scanBatch` to read history and global installation records once. It deduplicates paths, walks each physical package once, applies scope-local attribution and groups the combined locations once. Project copies carry `SkillLocation.projectID` and `ProjectCatalog` maps each path to its scope.
+
+Each project walk admits up to 20,000 folders. Reaching the limit with additional eligible folders or failing to read a directory produces a scan issue. The matrix reports partial results. Inventory JSON includes `scanWarnings` when needed. Lockfile generation and verification fail on scan issues. Before publishing, Atlas regenerates the proposed lockfile and rereads the existing one. If either differs from the reviewed values, the user must review again.
+
+A separately saved project owns its subtree, independent of sidebar order. The matrix counts each resolved package folder once when deciding which version is most common. Selecting an agent recomputes the comparison using only that agent’s cells. When several versions tie for first place, the matrix marks all verified versions involved.
+
+`PackageComparisonSummary` tracks verified package fingerprints and unchecked copies independently. Two known fingerprints establish a difference even if another copy is unreadable. Tidy Up requires a complete comparison and exactly one verified fingerprint.
 
 ## Plans, copies and backups
 
@@ -196,7 +206,13 @@ Collections, collection imports and restores produce an `InstallPlan`. Each item
 - `conflict`: a different copy is there. `existingIsModified` says whether it changed since Atlas installed it. Replaced only when the person passes the item's id in `replacing`.
 - `unavailable`: with the reason.
 
-Planning writes nothing. `execute` installs each item through the normal pipeline (stage, validate, fingerprint check, receipt, `RENAME_EXCL`). To replace, Atlas checks the existing copy still has the fingerprint from the plan, backs it up into the shared version history (`<state>/backups/<skill>/<id>/` with `manifest.json`, pruned by `BackupPolicy`), moves it aside, installs, and puts it back if the install fails.
+Planning writes nothing. New installs use `RENAME_EXCL`. Both direct copies and plans check the reviewed destination and source digest before writing. A replacement also requires the destination folder identity and digest from review. Keep One Copy rechecks every physical folder and its full inventory before cleanup. Atlas refuses to replace folders containing Git metadata, links or special files that a backup cannot restore.
+
+### Recovering an interrupted install or replacement
+
+`PackageTransaction.swift` holds an advisory lock on the state directory during publication and recovery. Each history snapshot carries an in-memory SHA-256 digest of the bytes it read. Under the lock, writers check that digest against the current catalog before saving. A second read cannot make an older snapshot current. An atomic write to `catalog.json` keeps existing receipts and adds `pendingPackage` with the target, staging path, old identity and digest, and proposed receipt. The transaction renames the staged folder into place, verifies the displaced package on replacement, and commits the new receipt and linked receipts together while clearing the pending record. A failed verification triggers a swap back.
+
+The next history load checks the identities and digests on disk. A completed rename advances the receipt. An untouched target retains its previous receipt. Unexpected contents leave the journal and folders in place and surface a history issue. CLI and MCP sessions operate on copies of history with recovery disabled. The [audit](AUDIT.md) lists interruption coverage and limits.
 
 ## File formats
 
@@ -315,7 +331,7 @@ Skills installed by the `skills` CLI are read from `~/.agents/.skill-lock.json` 
 1. `Library.updateCandidates(in:project:)` finds copies with a GitHub receipt, a legacy skills.sh/GitHub origin, or a CLI lock entry.
 2. `UpdateChecker.check` makes one trees call per repository and ref and compares the folder's tree SHA with the recorded one. Local modifications come from the receipt fingerprint, or the CLI tree hash; when neither exists the state is `unknown` and treated as modified.
 3. `UpdateChecker.plan` stages the new version and diffs it against the current copy (`PackageDifference`, with Myers line diffs).
-4. `Library.applyUpdate(_:decision:)` refuses `.update` when the copy has (or may have) local changes; `.overwriteLocalChanges` and `.keepBoth` (a pinned, never-pruned backup of the edits) are explicit. It re-checks the local fingerprint, backs up, stages next to the target, checks the staged fingerprint, writes the receipt, swaps with `renamex_np(RENAME_SWAP)`, then verifies the swapped-out folder is the one it backed up and swaps back if not. Links are never replaced. Last, it syncs the CLI lock (below).
+4. `Library.applyUpdate(_:decision:)` refuses `.update` when the copy has (or may have) local changes; `.overwriteLocalChanges` and `.keepBoth` (a pinned, never-pruned backup of the edits) are explicit. It re-checks the local fingerprint, backs up, stages next to the target, checks the staged fingerprint, journals the change, swaps with `renamex_np(RENAME_SWAP)`, then verifies the swapped-out folder is the one it backed up and swaps back if not. Links are never replaced. Last, it syncs the CLI lock (below).
 
 Backups live in `stateDirectory/backups/<skill>/<epoch-ms>-<fingerprint prefix>/` with `package/` and `manifest.json`. `BackupPolicy` keeps 5 unpinned versions per skill and 200 MB in total, pruning oldest first and never the backup just taken. `rollback(location:to:)` backs up the current copy first (so a rollback can be undone), restores through the same swap, and records `restoredFrom`. `compare` works between any two folders, a copy and a staged version, or a copy and a backup.
 
@@ -339,7 +355,7 @@ After an update or a rollback replaces a copy in `~/.agents/skills/<name>` or `<
 
 ## Screenshot checks
 
-`scripts/snapshots.sh` renders the app's screens and compares them with the PNGs in `Tests/Snapshots`. It builds the debug app and runs the debug snapshot modes (`ATLAS_SNAPSHOTS`, `ATLAS_SNAPSHOT_ONLY`; see `LibraryView+Snapshots.swift`) for home, quickfind, welcome, highlight, health, activity, iCloud, installers, use, narrow, sidebar and settings. The current references were reviewed on macOS 27.0.1 with a Retina display. Native controls and window chrome can differ on the macOS 15 CI runner. Modes that draw both appearances run once. Narrow, sidebar and settings draw one, so they run twice with `ATLAS_SNAPSHOT_APPEARANCE=light` and `dark`. The animated modes (orb, breath) and the ones that need the network or a project folder (routes, command, portability, promo) are left out. Tour repeats other modes, so it is left out too.
+`scripts/snapshots.sh` renders the app's screens and compares them with the PNGs in `Tests/Snapshots`. It builds the debug app and runs the debug snapshot modes (`ATLAS_SNAPSHOTS`, `ATLAS_SNAPSHOT_ONLY`; see `LibraryView+Snapshots.swift`) for home, quickfind, welcome, highlight, health, activity, iCloud, installers, use, narrow, sidebar and settings. Fixture runs render attached sheets and their parents separately through AppKit. Quick Find uses the same path so window-server blur does not affect the background comparison. The optional `matrix` mode opens a fixture cell for inspection. Pass `ATLAS_SNAPSHOT_PROJECT` to include a project. Native controls and window chrome can differ on the macOS 15 CI runner. Modes that draw both appearances run once. Narrow, sidebar and settings draw one, so they run twice with `ATLAS_SNAPSHOT_APPEARANCE=light` and `dark`. The animated modes (orb, breath) and the ones that need the network or a project folder (routes, command, portability, promo) are left out. Tour repeats other modes, so it is left out too.
 
 Nothing reads the real home folder. `ATLAS_SNAPSHOT_FIXTURE` points at a copy of `Tests/Fixtures/SnapshotLibrary`, which holds a fake `home/` with a few skills for Claude Code and `.agents/skills`, plus a Claude transcript for the Activity screens. In that mode (debug builds only, see `FixtureMode.swift`):
 

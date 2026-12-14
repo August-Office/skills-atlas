@@ -111,8 +111,9 @@ public enum AtlasCommandLine {
             let root = try projectURL(project)!
             let session = await ReadOnlySession(environment, streams: streams)
             defer { session.finish() }
-            let lockfile = await session.library.generateLockfile(project: root)
-            let url = try await session.library.writeLockfile(lockfile, project: root)
+            let existing = try await session.library.readLockfile(project: root)
+            let lockfile = try await session.library.generateLockfile(project: root)
+            let url = try await session.library.writeLockfile(lockfile, project: root, replacing: existing)
             streams.out("Wrote \(url.path) (\(lockfile.skills.count) skill\(lockfile.skills.count == 1 ? "" : "s")).")
             return ExitCode.success
 
@@ -251,7 +252,9 @@ final class ReadOnlySession: Sendable {
                 streams.err("atlas: warning: Couldn’t read agent settings. \(error.localizedDescription)")
             }
         }
-        library = Library(home: environment.home, stateDirectory: folder, environment: environment.variables, registry: registry)
+        // The copied catalog can refer to live staging folders owned by the app.
+        library = Library(home: environment.home, stateDirectory: folder, environment: environment.variables,
+                          registry: registry, allowPackageRecovery: false)
         if let problem = await library.loadAgentSettings() {
             streams.err("atlas: warning: \(problem.localizedDescription)")
         }

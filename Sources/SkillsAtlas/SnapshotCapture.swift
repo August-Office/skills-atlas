@@ -43,8 +43,8 @@ enum SnapshotCapture {
     }
 
     /// Clicks at a point measured from the window's top-left corner, to check where click areas are.
-    static func click(x: CGFloat, yFromTop: CGFloat) {
-        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.sheetParent == nil }),
+    static func click(x: CGFloat, yFromTop: CGFloat, in target: NSWindow? = nil) {
+        guard let window = target ?? NSApp.windows.first(where: { $0.isVisible && $0.sheetParent == nil }),
               let height = window.contentView?.frame.height else { return }
         let point = NSPoint(x: x, y: height - yFromTop)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
@@ -115,8 +115,15 @@ enum SnapshotCapture {
         for (index, window) in windows.enumerated() {
             let suffix = window.sheetParent != nil ? "-sheet" : (index == 0 ? "" : "-w\(index)")
             let url = folder.appending(path: "\(name)\(suffix).png")
-            if screenCapture(window, to: url) { continue }
-            FileHandle.standardError.write(Data("snapshot: \(name)\(suffix) didn't match its window on screen; drawing the view instead\n".utf8))
+            // The window server composites an attached sheet with its parent. AppKit
+            // renders each separately. Use the same pair of images in either session.
+            // Quick Find also uses separate windows. Its background blur is a
+            // window-server effect and disappears in an offscreen render.
+            let separate = FixtureMode.isActive && (window.sheetParent != nil || window.attachedSheet != nil || name.hasPrefix("quickfind-"))
+            if !separate {
+                if screenCapture(window, to: url) { continue }
+                FileHandle.standardError.write(Data("snapshot: \(name)\(suffix) didn't match its window on screen; drawing the view instead\n".utf8))
+            }
             guard let view = window.contentView?.superview ?? window.contentView,
                   let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
             view.cacheDisplay(in: view.bounds, to: rep)

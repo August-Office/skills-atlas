@@ -455,11 +455,11 @@ struct LibraryView: View {
                             }
                         }
                     )
-                    let usualAgents = visible.usualAgents
+                    let readers = model.relevantAgents
                     List(skills, selection: selection) { skill in
                         // The row reads the selection itself. A closure that read it would run again for
                         // every skill in the list each time the selection moved, not just the visible rows.
-                        SkillListRow(skill: skill, usualAgents: usualAgents, install: visible.installs[skill.id], model: model)
+                        SkillListRow(skill: skill, filter: currentFilter, readers: readers, install: visible.installs[skill.id], model: model)
                             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                             // Spacing and the avatar column separate rows; lines between them only added noise.
                             .listRowSeparator(.hidden)
@@ -625,7 +625,7 @@ struct LibraryView: View {
             }
         case .favourites: "Star a skill to keep it here."
         case .all where recentOnly: "New skills appear here for two weeks after installation."
-        case .variants: "All good. Every copy matches."
+        case .variants: "No differences or unchecked pairs were found in the scanned copies."
         case .cache: "Codex hasn’t cached any plugin skills on this Mac."
         case .agent(let agent): "Choose \(agent.name) when you install a skill."
         case .project: "Choose this project when you install a skill."
@@ -639,7 +639,7 @@ struct LibraryView: View {
         case .all where recentOnly: "No Recently Added Skills"
         case .home, .activity, .recentChanges, .updates, .health, .all: "No Skills Yet"
         case .favourites: "No Favourites Yet"
-        case .variants: "No Different Versions"
+        case .variants: "No Copies to Review"
         case .cache: "No Cached Skills"
         case .agent(let agent): "No Skills for \(agent.name)"
         case .project: "No Project Skills"

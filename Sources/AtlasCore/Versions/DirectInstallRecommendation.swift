@@ -68,11 +68,16 @@ extension Library {
 
     /// For callers that already hold the history, such as a scan.
     func installationDetails(
-        for locations: [SkillLocation], project: URL?, history: History?
+        for locations: [SkillLocation], project: URL?, history: History?, globalFolders: Set<String>? = nil
     ) -> [String: SkillInstallationDetails] {
-        let recordedFolders = Set(skillsCLIEntries(project: project).map {
+        var recordedFolders = globalFolders ?? Set(skillsCLIEntries().map {
             $0.folder.resolvingSymlinksInPath().standardizedFileURL.path
         })
+        if let project {
+            let local = SkillsCLILock.read(project.appending(path: "skills-lock.json"),
+                                           installRoot: project.appending(path: ".agents/skills"), scope: .project)
+            recordedFolders.formUnion(local.map { $0.folder.resolvingSymlinksInPath().standardizedFileURL.path })
+        }
         let originals = Dictionary(locations.lazy.filter { !$0.linked }.map {
             ($0.resolvedFolder.standardizedFileURL.path, $0)
         }, uniquingKeysWith: { first, _ in first })

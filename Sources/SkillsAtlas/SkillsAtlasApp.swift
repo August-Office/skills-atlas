@@ -1,5 +1,5 @@
 import AppKit
-import OSLog
+import AtlasCoordination
 import AtlasCore
 import Sparkle
 import SwiftUI
@@ -445,7 +445,8 @@ final class LibraryModel {
         agentLoads = loads
     }
     #endif
-    private var reloadRequested = false
+    private let refreshCoordinator = RefreshCoordinator()
+    private let syncCoordinator = SyncCoordinator()
     private var settingsLoaded = false
     private var includesPluginCache = false
 
@@ -463,42 +464,31 @@ final class LibraryModel {
     }
 
     func reload() async {
-        if loading {
-            reloadRequested = true
-            return
-        }
-        loading = true
-        let reloadStart = ContinuousClock.now
-        defer { AtlasPerf.mark("reload total \(ContinuousClock.now - reloadStart)") }
-        if !settingsLoaded {
-            let settingsStart = ContinuousClock.now
-            // A damaged agents.json leaves only the built-in agents; the alert says why.
-            if let problem = await library.loadAgentSettings() { notification = problem.localizedDescription }
-            await loadProjects()
-            await loadSavedActivity()
-            await refreshChangeLog()
-            settingsLoaded = true
-            AtlasPerf.mark("reload: settings, projects, saved activity \(ContinuousClock.now - settingsStart)")
-        }
-        repeat {
-            reloadRequested = false
-            let snapshot = project
-            let includePluginCache = includesPluginCache
-            let includeICloud = iCloudEnabled
+        await refreshCoordinator.refresh(prepare: {
+            loading = true
+            if !settingsLoaded {
+                let settingsStart = ContinuousClock.now
+                // A damaged agents.json leaves only the built-in agents; the alert says why.
+                if let problem = await library.loadAgentSettings() { notification = problem.localizedDescription }
+                await loadProjects()
+                await loadSavedActivity()
+                await refreshChangeLog()
+                settingsLoaded = true
+                AtlasPerf.mark("reload: settings, projects, saved activity \(ContinuousClock.now - settingsStart)")
+            }
+        }, selection: {
+            .init(project: project, includePluginCache: includesPluginCache, iCloudEnabled: iCloudEnabled)
+        }, load: { selection in
             let catalog = await AtlasPerf.measure("reload: scan") {
-                await library.scan(project: snapshot, includePluginCache: includePluginCache, iCloudEnabled: includeICloud)
+                await library.scan(project: selection.project, includePluginCache: selection.includePluginCache,
+                                   iCloudEnabled: selection.iCloudEnabled)
             }
-            guard snapshot == project, includeICloud == iCloudEnabled else {
-                reloadRequested = true
-                continue
-            }
-            // Fetched before anything is published, so the sidebar's Agents list doesn't appear a
-            // moment after the skills do.
             let statuses = await AtlasPerf.measure("reload: agentStatuses") { await library.agentStatuses() }
-            guard snapshot == project, includeICloud == iCloudEnabled else {
-                reloadRequested = true
-                continue
-            }
+            return (catalog, statuses)
+        }, publish: { selection, result in
+            let (catalog, statuses) = result
+            let snapshot = selection.project
+            let includePluginCache = selection.includePluginCache
             let publishStart = ContinuousClock.now
             // An idle rescan usually finds the same library. Assigning equal values still tells SwiftUI
             // the model changed, so each property is written only when it differs, and the derived
@@ -527,32 +517,19 @@ final class LibraryModel {
             }
             if hasLoadedPluginCache != includePluginCache { hasLoadedPluginCache = includePluginCache }
             AtlasPerf.mark("reload: publish \(ContinuousClock.now - publishStart)")
-        } while reloadRequested
-        loading = false
-        await AtlasPerf.measure("reload: watchForChanges") { await watchForChanges() }
+            loading = false
+            watchForChanges()
+        })
     }
 
-    private static let log = Logger(subsystem: "com.augustoffice.SkillsAtlas", category: "library")
-    private var watchTargets: [URL] = []
-    private var watchTask: Task<Void, Never>?
-
-    /// Rescans when skill folders change on disk. Restarts only when the set of watched paths
-    /// changes, such as after choosing a project or when a linked skill appears.
-    private func watchForChanges() async {
+    private func watchForChanges() {
         let linked = skills.flatMap(\.locations).filter(\.linked).map(\.resolvedFolder)
         let targets = library.watchTargets(project: project, includePluginCache: includesPluginCache, linkedFolders: linked)
-        guard targets != watchTargets || watchTask == nil else { return }
-        watchTargets = targets
-        watchTask?.cancel()
-        watchTask = Task { [weak self] in
-            for await changed in FileWatcher.changes(in: targets) {
-                guard !Task.isCancelled else { return }
-                Self.log.debug("Rescanning after changes in \(changed.count) watched folders")
-                AtlasPerf.mark("fsevents: \(changed.count) folders changed")
-                await self?.reload()
-                await self?.syncICloud(after: changed)
-            }
-        }
+        refreshCoordinator.watch(targets, reload: { [weak self] in
+            await self?.reload()
+        }, sync: { [weak self] changed in
+            await self?.syncICloud(after: changed)
+        })
     }
 
     /// After a rescan: a change in a synced folder goes up now rather than on the timer. With new
@@ -577,16 +554,16 @@ final class LibraryModel {
 
     func enableICloud() async {
         guard !iCloudWorking else { return }
-        iCloudWorking = true
-        iCloudError = nil
-        do {
-            try await library.prepareICloudFolder()
-            iCloudEnabled = true
-            UserDefaults.standard.set(true, forKey: "iCloudSyncEnabled")
-        } catch {
-            iCloudError = error.localizedDescription
+        await withICloudAction {
+            iCloudError = nil
+            do {
+                try await library.prepareICloudFolder()
+                iCloudEnabled = true
+                UserDefaults.standard.set(true, forKey: "iCloudSyncEnabled")
+            } catch {
+                iCloudError = error.localizedDescription
+            }
         }
-        iCloudWorking = false
         if iCloudEnabled { await refresh() }
     }
 
@@ -648,16 +625,6 @@ final class LibraryModel {
      * A request while a pass runs isn't dropped: one more pass follows. Most passes find
      * nothing changed and return from the library's cache without reading any skill.
      * ───────────────────────────────────────────────────────── */
-    private enum ICloudSchedule {
-        static let eventLatency: TimeInterval = 1.0
-        static let tick: Duration = .seconds(15)
-        static let idleInterval: TimeInterval = 5 * 60
-    }
-
-    /// Set when a sync is asked for while one runs, so another pass follows it.
-    @ObservationIgnored private var iCloudSyncRequested = false
-    @ObservationIgnored private var iCloudLastSync = Date.distantPast
-
     /// True while files are still moving between this Mac and iCloud.
     var iCloudTransfersPending: Bool {
         guard let report = iCloudReport else { return false }
@@ -667,40 +634,17 @@ final class LibraryModel {
     /// Keeps iCloud in step while sync is on: on changes in the iCloud folder, and on a timer that
     /// runs fast while transfers are pending and slow otherwise. Ends when the task is cancelled.
     func keepICloudInStep() async {
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { [weak self, iCloudFolder] in
-                for await _ in FileWatcher.changes(in: [iCloudFolder], latency: ICloudSchedule.eventLatency) {
-                    guard !Task.isCancelled else { return }
-                    AtlasPerf.mark("fsevents: iCloud folder changed")
-                    await self?.syncICloud()
-                }
-            }
-            group.addTask { [weak self] in
-                while !Task.isCancelled {
-                    do { try await Task.sleep(for: ICloudSchedule.tick) } catch { return }
-                    guard let self else { return }
-                    if await self.iCloudSyncDue { await self.syncICloud() }
-                }
-            }
-        }
+        await syncCoordinator.monitor(folder: iCloudFolder, transfersPending: { [weak self] in
+            self?.iCloudTransfersPending ?? false
+        }, sync: { [weak self] in await self?.syncICloud() })
     }
 
     private func updateICloudSyncing() {
         iCloudSyncingIndicator.update(busy: iCloudWorking, shown: iCloudSyncing) { [weak self] in self?.iCloudSyncing = $0 }
     }
 
-    /// Whether the timer should sync now: transfers are pending, or the idle interval has passed.
-    private var iCloudSyncDue: Bool {
-        iCloudTransfersPending || Date().timeIntervalSince(iCloudLastSync) >= ICloudSchedule.idleInterval
-    }
-
-    /// Runs a person's iCloud change on its own: after any pass in progress, with sync marked busy
-    /// until it's done.
     private func withICloudAction<T>(_ body: () async -> T) async -> T {
-        while iCloudWorking { try? await Task.sleep(for: .milliseconds(100)) }
-        iCloudWorking = true
-        defer { iCloudWorking = false }
-        return await body()
+        await syncCoordinator.exclusive(busyChanged: { iCloudWorking = $0 }, perform: body)
     }
 
     func syncICloud(reloadCatalog: Bool = false) async {
@@ -708,26 +652,15 @@ final class LibraryModel {
             if reloadCatalog { await reload() }
             return
         }
-        guard !iCloudWorking else {
-            iCloudSyncRequested = true
-            if reloadCatalog { await reload() }
-            return
-        }
-        iCloudWorking = true
-        defer { iCloudWorking = false }
-        var reloadNeeded = reloadCatalog
-        repeat {
-            iCloudSyncRequested = false
-            if await syncICloudPass() { reloadNeeded = true }
-        } while iCloudSyncRequested && iCloudEnabled
-        if reloadNeeded { await reload() }
+        await syncCoordinator.request(reloadCatalog: reloadCatalog, busyChanged: { iCloudWorking = $0 },
+                                      enabled: { iCloudEnabled }, pass: { await syncICloudPass() },
+                                      reload: { await reload() })
     }
 
     /// One pass. Returns whether the library needs rescanning.
     private func syncICloudPass() async -> Bool {
         let syncStart = ContinuousClock.now
         defer { AtlasPerf.mark("icloud sync \(ContinuousClock.now - syncStart)") }
-        iCloudLastSync = Date()
         var shared = 0
         // Most passes end the way the last one did. Each result is written only when it differs,
         // so a quiet pass doesn't tell SwiftUI that anything changed.
@@ -847,6 +780,7 @@ final class LibraryModel {
     }
 
     func updateProject(_ url: URL?) {
+        refreshCoordinator.invalidate()
         project = url?.resolvingSymlinksInPath().standardizedFileURL
         UserDefaults.standard.set(project?.path, forKey: "projectFolder")
         Task { await reload() }

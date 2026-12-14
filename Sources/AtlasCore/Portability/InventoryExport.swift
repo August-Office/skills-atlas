@@ -44,6 +44,7 @@ public struct LibraryInventory: Codable, Sendable {
         public let sources: [String]
         public let versions: [String]
         public let copiesDiffer: Bool
+        public let uncheckedCopies: Int?
         /// Display names of who installed the skill's active copies, agents first. Empty when unrecorded.
         public let installedBy: [String]
         public let copies: [CopyEntry]
@@ -55,8 +56,14 @@ public struct LibraryInventory: Codable, Sendable {
     public let agents: [AgentEntry]
     public let projects: [ProjectEntry]
     public let skills: [SkillEntry]
+    /// Missing in older exports and when every requested scope was scanned.
+    public let scanWarnings: [String]?
 
     public init(_ catalog: ProjectCatalog, generatedAt: Date = Date(), registry: AgentRegistry = .shared) {
+        let warnings = catalog.issues.map { issue in
+            [issue.title, issue.path.map(abbreviate)].compactMap { $0 }.joined(separator: " · ")
+        } + catalog.unavailable.map { "Project unavailable · " + abbreviate($0.project.path) }
+        scanWarnings = warnings.isEmpty ? nil : warnings
         format = Self.format
         version = 1
         self.generatedAt = generatedAt
@@ -79,7 +86,7 @@ public struct LibraryInventory: Codable, Sendable {
                 id: skill.id, name: skill.manifest.name, description: skill.manifest.description,
                 sources: Array(Set(skill.locations.compactMap(\.provenance))).sorted(),
                 versions: Array(Set(skill.locations.compactMap(\.manifest.version))).sorted(),
-                copiesDiffer: skill.hasDifferentPackages,
+                copiesDiffer: skill.hasDifferentPackages, uncheckedCopies: skill.packageComparison.uncheckedCopies,
                 installedBy: skill.installers.map(\.name), copies: copies
             )
         }
@@ -111,6 +118,11 @@ public struct LibraryInventory: Codable, Sendable {
         var lines = ["# Skills Atlas inventory", ""]
         lines.append("Generated \(generatedAt.formatted(.iso8601)). \(skills.count) skills, \(skills.reduce(0) { $0 + $1.copies.count }) copies.")
         lines.append("")
+        if let scanWarnings {
+            lines += ["## Partial inventory", ""]
+            lines += scanWarnings.map { "- " + Self.escape($0) }
+            lines.append("")
+        }
         if !agents.isEmpty {
             lines.append("**Agents:** " + agents.map(\.name).joined(separator: ", "))
             lines.append("")
@@ -134,6 +146,7 @@ public struct LibraryInventory: Codable, Sendable {
             if !skill.versions.isEmpty { facts.append("Version: " + skill.versions.joined(separator: ", ")) }
             if !skill.installedBy.isEmpty { facts.append("Installed by: " + skill.installedBy.joined(separator: ", ")) }
             if skill.copiesDiffer { facts.append("Copies differ") }
+            if let count = skill.uncheckedCopies { facts.append("Unchecked copies: \(count)") }
             if !facts.isEmpty { lines += [facts.joined(separator: " · "), ""] }
             lines.append("| Location | Scope | Agents | Fingerprint | Notes |")
             lines.append("|---|---|---|---|---|")

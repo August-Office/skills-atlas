@@ -129,7 +129,7 @@ struct CopyToProjectSheet: View {
                     .buttonStyle(AtlasButtonStyle(prominent: true))
             } else {
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(conflict == nil ? "Copy" : "Replace") { copy(replace: conflict != nil) }
+                Button(conflict == nil ? "Copy" : "Replace") { copy() }
                     .buttonStyle(AtlasButtonStyle(prominent: true))
                     .keyboardShortcut(.defaultAction)
                     .disabled(location == nil || project == nil || working)
@@ -155,18 +155,21 @@ struct CopyToProjectSheet: View {
         }
     }
 
-    private func copy(replace: Bool) {
+    private func copy() {
         guard let location, let project else { return }
         working = true
         error = nil
+        let reviewed = conflict
+        let selectedAgent = agent
         Task {
             do {
-                outcome = try await model.library.copySkill(location, to: agent, project: project.url, replaceExisting: replace)
+                outcome = try await model.library.copySkill(location, to: selectedAgent, project: project.url, replacing: reviewed)
                 conflict = nil
                 await model.reload()
             } catch let found as SkillConflictError {
                 conflict = found
             } catch {
+                conflict = nil
                 self.error = error.localizedDescription
             }
             working = false
@@ -195,7 +198,7 @@ struct AddToCollectionSheet: View {
 
     var body: some View {
         PortabilitySheetFrame(title: "Add to Collection", subtitle: skill.displayName, width: 480) {
-            if skill.hasDifferentPackages {
+            if skill.needsCopyReview {
                 Form { SkillCopyPicker(skill: skill, selection: $copyID) }.formStyle(.columns)
             }
             AtlasCard {
@@ -340,7 +343,7 @@ struct WriteLockfileSheet: View {
         working = true
         Task {
             do {
-                let url = try await model.library.writeLockfile(lockfile, project: project.url)
+                let url = try await model.library.writeLockfile(lockfile, project: project.url, replacing: existing)
                 NSWorkspace.shared.activateFileViewerSelecting([url])
                 dismiss()
             } catch { self.error = error.localizedDescription }

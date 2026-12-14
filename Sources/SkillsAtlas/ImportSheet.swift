@@ -64,11 +64,9 @@ struct ImportSheet: View {
     private var isReinstall: Bool { request.reinstallLocation != nil }
     private var action: String { isReinstall ? "Reinstall" : "Install" }
     private var canSubmit: Bool {
-        guard !installing, request.manifest.warning == nil, request.blocker == nil, security != .checking else { return false }
-        if isReinstall {
-            guard case .reviewed(let review) = security, let fingerprint = request.fingerprint else { return false }
-            return review.fingerprint == fingerprint
-        }
+        guard !installing, request.manifest.warning == nil, request.blocker == nil,
+              case .reviewed = security else { return false }
+        if isReinstall { return true }
         return plannedKey == destinationKey && !pending.isEmpty
     }
 
@@ -171,12 +169,26 @@ struct ImportSheet: View {
         HStack {
             if installing {
                 AtlasProgress(isReinstall ? "Reinstalling…" : "Installing…")
+            } else if case .failed = security {
+                Button("Retry Review") {
+                    security = .checking
+                    Task { await reviewSecurity() }
+                }
+                .buttonStyle(AtlasButtonStyle())
             } else if !isReinstall, plannedKey == destinationKey, pending.isEmpty, installed.isEmpty {
                 // Say why Install is unavailable instead of leaving a grey button to decode.
                 Text(agents.isEmpty ? "Choose at least one agent." : "The chosen agents already have this skill.")
                     .font(AtlasFont.caption)
                     .foregroundStyle(AtlasColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
+            } else if !isReinstall, plannedKey == destinationKey, !pending.isEmpty {
+                let chosen = plan.filter { pending.contains($0.agent) }.flatMap(\.serves).map(\.name).joined(separator: ", ")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(chosen).font(AtlasFont.label).lineLimit(1).help(chosen)
+                    Text(project?.lastPathComponent ?? "All My Projects")
+                        .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted).lineLimit(1)
+                        .help(project?.path ?? "Personal skill folders")
+                }
             }
             Spacer()
             Button("Cancel", role: .cancel) { dismiss() }
@@ -346,8 +358,9 @@ struct ImportSheet: View {
                 .font(AtlasFont.caption)
                 .foregroundStyle(AtlasColor.muted)
                 .help("Agents you chose that will load the skill from this folder")
-                if !target.alsoReadBy.isEmpty {
-                    Label("Also read by \(target.alsoReadBy.map(\.name).joined(separator: ", "))", systemImage: "info.circle")
+                let additional = target.alsoReadBy.filter(model.relevantAgents.contains)
+                if !additional.isEmpty {
+                    Label("Also available to \(additional.map(\.name).joined(separator: ", "))", systemImage: "info.circle")
                         .font(AtlasFont.caption)
                         .foregroundStyle(AtlasColor.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -529,7 +542,10 @@ struct ImportSheet: View {
             case .staged(let staged): try await model.library.securityReview(folder: staged.folder, checkFolderName: false)
             }
             guard !Task.isCancelled else { return }
-            if isReinstall, review.fingerprint != request.fingerprint {
+            // Directory packages are immutable in memory. Disk-backed previews must
+            // still refer to the files listed when the sheet opened.
+            if excerptFolder != nil, request.blocker == nil,
+               request.fingerprint == nil || review.fingerprint != request.fingerprint {
                 security = .failed("The files changed. Close this review and try again.")
                 return
             }
@@ -549,10 +565,8 @@ struct ImportSheet: View {
             case .failed(let message):
                 Label("Atlas couldn’t review this package: \(message)", systemImage: "exclamationmark.triangle")
                     .fixedSize(horizontal: false, vertical: true)
-                if !isReinstall {
-                    Text("Read the package files before deciding whether to install.")
-                        .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
-                }
+                Text("Installation requires a completed review.")
+                    .font(AtlasFont.caption).foregroundStyle(AtlasColor.muted)
             case .reviewed(let review):
                 DisclosureGroup(isExpanded: $showingSecurity) {
                     SecurityReviewSummary(review: review, excerptFolder: excerptFolder, compact: true)
