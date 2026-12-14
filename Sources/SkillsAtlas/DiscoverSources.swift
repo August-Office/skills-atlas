@@ -173,6 +173,10 @@ struct DiscoverSourcesSection: View {
     @State private var browser = SourceBrowser.shared
     @State private var review: ImportRequest?
     @State private var showingToken = false
+    /// The collection saved from the pack listing on screen, and any error from saving it.
+    @State private var packSaved: String?
+    @State private var packSaveError: String?
+    @State private var packSaving = false
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
@@ -204,6 +208,7 @@ struct DiscoverSourcesSection: View {
             browser.focusPending = false
         }
         .sheet(isPresented: $showingToken) { GitHubTokenSheet(store: UpdatesStore.shared) }
+        .onChange(of: browser.listingName) { packSaved = nil; packSaveError = nil; packSaving = false }
     }
 
     private var controls: some View {
@@ -250,6 +255,7 @@ struct DiscoverSourcesSection: View {
                         .padding(.top, 10)
                 }
                 if let command = browser.command { commandSummary(command, listing: listing) }
+                packRow(listing)
                 if listing.skills.isEmpty {
                     Text("No SKILL.md files found here.")
                         .foregroundStyle(AtlasColor.muted)
@@ -306,6 +312,56 @@ struct DiscoverSourcesSection: View {
         }
         .padding(.horizontal, AtlasSpace.l)
         .padding(.vertical, 10)
+    }
+
+    /// For a skills.sh pack with two or more skills installed: saves those copies as one collection.
+    @ViewBuilder
+    private func packRow(_ listing: RemoteListing) -> some View {
+        let installed = listing.skills.compactMap { skill -> SkillCollection.Item? in
+            guard case .installed(let copies) = skill.installStatus(in: model.skills), let copy = copies.first else { return nil }
+            return SkillCollection.Item(copy)
+        }
+        if let pack = browser.source as? WellKnownSource, let id = pack.packID, installed.count >= 2 {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(packSaved.map { "Saved as “\($0)”." } ?? "\(installed.count) skills from this pack are installed.")
+                        .font(AtlasFont.caption)
+                        .foregroundStyle(AtlasColor.muted)
+                    if let packSaveError {
+                        Label(packSaveError, systemImage: "exclamationmark.triangle")
+                            .font(AtlasFont.caption)
+                            .foregroundStyle(AtlasColor.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: AtlasSpace.s)
+                if packSaved == nil {
+                    Button("Save as Collection") {
+                        saveCollection(listing.title ?? "Skill Pack \(id)", items: installed)
+                    }
+                    .buttonStyle(AtlasButtonStyle())
+                    .fixedSize()
+                    // One click, one collection: a second click while saving would make a duplicate.
+                    .disabled(packSaving)
+                    .help("Save the \(installed.count) installed skills from this pack as a collection")
+                }
+            }
+            .padding(.horizontal, AtlasSpace.l)
+            .padding(.vertical, 10)
+        }
+    }
+
+    private func saveCollection(_ name: String, items: [SkillCollection.Item]) {
+        packSaving = true
+        Task {
+            defer { packSaving = false }
+            do {
+                packSaved = try await model.library.createCollection(name: name, items: items).name
+                packSaveError = nil
+            } catch {
+                packSaveError = error.localizedDescription
+            }
+        }
     }
 
     /// What the pasted command asked for, and what Atlas will do with it.

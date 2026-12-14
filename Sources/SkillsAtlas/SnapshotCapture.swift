@@ -43,8 +43,8 @@ enum SnapshotCapture {
     }
 
     /// Clicks at a point measured from the window's top-left corner, to check where click areas are.
-    static func click(x: CGFloat, yFromTop: CGFloat) {
-        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.sheetParent == nil }),
+    static func click(x: CGFloat, yFromTop: CGFloat, in target: NSWindow? = nil) {
+        guard let window = target ?? NSApp.windows.first(where: { $0.isVisible && $0.sheetParent == nil }),
               let height = window.contentView?.frame.height else { return }
         let point = NSPoint(x: x, y: height - yFromTop)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
@@ -115,13 +115,42 @@ enum SnapshotCapture {
         for (index, window) in windows.enumerated() {
             let suffix = window.sheetParent != nil ? "-sheet" : (index == 0 ? "" : "-w\(index)")
             let url = folder.appending(path: "\(name)\(suffix).png")
+            // The window server only photographs a window it shows on screen. After sample data
+            // changes the layout, give it a moment to order the window front before asking.
+            window.orderFrontRegardless()
+            for _ in 0..<10 where !window.occlusionState.contains(.visible) {
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+            }
             if screenCapture(window, to: url) { continue }
             FileHandle.standardError.write(Data("snapshot: \(name)\(suffix) didn't match its window on screen; drawing the view instead\n".utf8))
-            guard let view = window.contentView?.superview ?? window.contentView,
-                  let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
-            view.cacheDisplay(in: view.bounds, to: rep)
+            guard let rep = drawnImage(of: window) else { continue }
             try? rep.representation(using: .png, properties: [:])?.write(to: url)
         }
+    }
+
+    /// Draws a window the way `screencapture -l` photographs it: at the window's own frame size, with
+    /// its sheet on it when it has one. A sheet is drawn on its parent, where the screen shows it.
+    private static func drawnImage(of window: NSWindow) -> NSBitmapImageRep? {
+        let parent = window.sheetParent ?? window
+        guard let parentView = parent.contentView?.superview ?? parent.contentView,
+              let rep = parentView.bitmapImageRepForCachingDisplay(in: parentView.bounds) else { return nil }
+        parentView.cacheDisplay(in: parentView.bounds, to: rep)
+        let sheets = window.sheetParent != nil ? [window] : (parent.attachedSheet.map { [$0] } ?? [])
+        guard let context = NSGraphicsContext(bitmapImageRep: rep) else { return rep }
+        for sheet in sheets {
+            guard let sheetView = sheet.contentView?.superview ?? sheet.contentView,
+                  let sheetRep = sheetView.bitmapImageRepForCachingDisplay(in: sheetView.bounds) else { continue }
+            sheetView.cacheDisplay(in: sheetView.bounds, to: sheetRep)
+            let sheetImage = NSImage(size: sheetView.bounds.size)
+            sheetImage.addRepresentation(sheetRep)
+            // Both frames are in screen coordinates, so the sheet's offset inside its parent is their difference.
+            let origin = NSPoint(x: sheet.frame.minX - parent.frame.minX, y: sheet.frame.minY - parent.frame.minY)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            sheetImage.draw(in: NSRect(origin: origin, size: sheetView.bounds.size))
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        return rep
     }
 }
 

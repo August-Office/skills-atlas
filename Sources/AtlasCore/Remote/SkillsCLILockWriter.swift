@@ -13,6 +13,8 @@ public struct SkillsCLILockSnapshot: Codable, Hashable, Sendable {
     public let commit: String?
     /// Global lock only. The project lock has no timestamps.
     public let updatedAt: String?
+    /// A website skill's digest, in both locks. Nil for every other entry.
+    public var wellKnownDigest: String? = nil
 }
 
 /// What Atlas did to the `skills` CLI lock after an update or a restore.
@@ -41,19 +43,20 @@ struct SkillsCLILockTarget {
     let name: String
 }
 
-/// Rewrites one entry of a `skills` CLI lock (vercel-labs/skills, `src/skill-lock.ts` and
-/// `src/local-lock.ts`) in the file format the CLI writes.
+/// Rewrites one entry of a `skills` CLI lock (vercel-labs/skills, `src/lock/`) in the file format the
+/// CLI writes. Checked against skills 1.10.1, whose `writeLockFile` is `JSON.stringify` with a
+/// two-space indent, keys sorted at every level and a final newline, for both locks.
 ///
-/// - Global lock, version 3: `JSON.stringify(lock, null, 2)` with no final newline. An update sets
-///   `skillFolderHash` and `commit` (dropped when unknown) and moves `updatedAt` to now, leaving
-///   `installedAt` and every other field as they were.
-/// - Project lock, version 2: the same, with a final newline and no timestamps. An update sets
-///   `computedHash` and `commit`. The CLI migrates version 1 itself, so Atlas leaves those alone.
+/// - Global lock, version 3: an update sets `skillFolderHash` and `commit` (dropped when unknown) and
+///   moves `updatedAt` to now, leaving `installedAt` and every other field as they were.
+/// - Project lock, version 2: an update sets `computedHash` and `commit`; there are no timestamps.
 ///
-/// Only the members Atlas changes are touched. Key order, unknown fields and the text of every other
-/// value stay as they were. A lock that is damaged, or that has a version Atlas doesn't know, is never
-/// written. The write is atomic: a temporary file next to the lock, then a rename. For the project
-/// lock Atlas also holds the CLI's own `skills-lock.json.lock` guard file while it works.
+/// Only the members Atlas changes get new values. Unknown fields and the values of every other member
+/// stay as they were, but the file is written in the CLI's order (sorted keys), as the CLI would on its
+/// next write. A lock that is damaged, or that has another version, is never written: the CLI migrates
+/// version 1 and 2 global locks and version 1 project locks itself, and Atlas leaves that to it. The
+/// write is atomic: a temporary file next to the lock, then a rename. Atlas holds the CLI's own
+/// `<lock>.lock` guard file while it works, as the CLI does for both locks.
 enum SkillsCLILockWriter {
     static let supportedGlobalVersion = 3
     static let supportedProjectVersion = 2
@@ -75,7 +78,7 @@ enum SkillsCLILockWriter {
     private enum Loaded {
         case missing
         case problem(String)
-        case entry(OrderedJSON, newline: Bool, stamp: Stamp)
+        case entry(OrderedJSON, stamp: Stamp)
         case noEntry
     }
 
@@ -105,32 +108,35 @@ enum SkillsCLILockWriter {
         }
         let known = target.scope == .global ? supportedGlobalVersion : supportedProjectVersion
         guard version == known else {
-            let advice = target.scope == .project && version == 1 ? " The CLI upgrades it the next time it runs." : ""
+            let advice = version < known ? " The CLI upgrades it the next time it writes the lock." : ""
             return .problem("The Skills CLI lock at \(shown) is version \(version), and Atlas writes only version \(known), so it was left alone." + advice)
         }
         guard case .object? = json["skills"]?[target.name] else { return .noEntry }
-        return .entry(json, newline: data.last == 0x0A, stamp: stamp)
+        return .entry(json, stamp: stamp)
     }
 
     /// The fields Atlas changes, as they are now. Nil when the copy has no usable entry.
     static func snapshot(_ target: SkillsCLILockTarget) -> SkillsCLILockSnapshot? {
-        guard case .entry(let json, _, _) = load(target), let entry = json["skills"]?[target.name] else { return nil }
+        guard case .entry(let json, _) = load(target), let entry = json["skills"]?[target.name] else { return nil }
         return SkillsCLILockSnapshot(
             scope: target.scope.rawValue, name: target.name,
             skillFolderHash: target.scope == .global ? entry.string("skillFolderHash") : nil,
             computedHash: target.scope == .project ? entry.string("computedHash") : nil,
             commit: entry.string("commit"),
-            updatedAt: target.scope == .global ? entry.string("updatedAt") : nil
+            updatedAt: target.scope == .global ? entry.string("updatedAt") : nil,
+            wellKnownDigest: entry.string("wellKnownDigest")
         )
     }
 
     /// The members to set for a snapshot, in the order the CLI would write them.
     static func changes(restoring snapshot: SkillsCLILockSnapshot, scope: SkillsCLILockEntry.Scope) -> [(String, String?)] {
-        switch scope {
+        // Only a website entry has a digest, and only then is it Atlas's to put back.
+        let digest = snapshot.wellKnownDigest.map { [("wellKnownDigest", Optional($0))] } ?? []
+        return switch scope {
         case .global:
-            [("skillFolderHash", snapshot.skillFolderHash), ("commit", snapshot.commit), ("updatedAt", snapshot.updatedAt)]
+            [("skillFolderHash", snapshot.skillFolderHash), ("commit", snapshot.commit), ("updatedAt", snapshot.updatedAt)] + digest
         case .project:
-            [("computedHash", snapshot.computedHash), ("commit", snapshot.commit)]
+            [("computedHash", snapshot.computedHash), ("commit", snapshot.commit)] + digest
         }
     }
 
@@ -146,11 +152,12 @@ enum SkillsCLILockWriter {
     ) -> SkillsCLILockSync {
         let url = target.url.resolvingSymlinksInPath()
         let shown = abbreviate(target.url.path)
-        let guardFile = url.appendingPathExtension("lock")
-        if target.scope == .project, !acquire(guardFile) {
+        // The CLI names the guard after the path it was given, not after where a link leads.
+        let guardFile = URL(fileURLWithPath: target.url.path + ".lock")
+        guard acquire(guardFile) else {
             return .skipped("Another program is using the Skills CLI lock at \(shown).")
         }
-        defer { if target.scope == .project { unlink(guardFile.path) } }
+        defer { unlink(guardFile.path) }
 
         for _ in 0..<2 {
             switch load(target) {
@@ -158,13 +165,13 @@ enum SkillsCLILockWriter {
                 return .notTracked
             case .problem(let message):
                 return .skipped(message)
-            case .entry(var json, let newline, let stamp):
+            case .entry(var json, let stamp):
                 guard let entry = json["skills"]?[target.name] else { return .notTracked }
                 if let reason = check(entry) { return .skipped(reason) }
                 for (key, value) in changes {
                     json.setMember(key, to: value.map(OrderedJSON.stringToken), at: ["skills", target.name])
                 }
-                let text = json.serialized() + (newline ? "\n" : "")
+                let text = json.sortedForLock().serialized() + "\n"
                 do {
                     try write(Data(text.utf8), to: url, unlessChangedFrom: stamp)
                     return .updated(lock: shown)

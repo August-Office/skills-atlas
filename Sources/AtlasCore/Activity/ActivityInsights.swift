@@ -86,7 +86,7 @@ public enum ActivityInsights {
         }
 
         let project = skill.locations.filter { $0.scope == .project }
-        let versions = Set(project.map { $0.fingerprint ?? "unknown:" + $0.id }).count
+        let versions = PackageComparisonSummary(project.lazy.map(\.fingerprint)).fingerprints.count
         if versions > 1 {
             result.append(ActivityInsight(.conflictingProjectVersions, id,
                 "This project contains \(versions) different versions of this skill."))

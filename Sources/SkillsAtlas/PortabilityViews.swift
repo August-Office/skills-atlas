@@ -66,7 +66,7 @@ struct PortabilityCommands: Commands {
         .disabled(selectedSkill == nil)
         Divider()
         Button("Back Up Atlas-Installed Skills…") { model.backUpManagedSkills() }
-        Button("Restore from Backup…") { model.restoreBackup() }
+        Button("Restore From Backup…") { model.restoreBackup() }
     }
 }
 
@@ -99,9 +99,14 @@ extension LibraryModel {
         return available
     }
 
-    /// The personal library plus every available saved project.
+    /// Let the scan recheck availability so disconnected projects are reported and
+    /// reconnected projects return even if the sidebar still has an old status.
     func scanAllProjects() async -> ProjectCatalog {
-        await library.scan(projects: availableProjects)
+        var saved = projects.map(\.project)
+        #if DEBUG
+        if let fixture = SnapshotFixture.project { saved.append(fixture) }
+        #endif
+        return await library.scan(projects: saved)
     }
 
     func exportInventory() {
@@ -117,7 +122,11 @@ extension LibraryModel {
         let base = url.deletingPathExtension().lastPathComponent
         Task {
             do {
-                let urls = try await library.exportInventory(await scanAllProjects(), to: directory, baseName: base)
+                let catalog = await scanAllProjects()
+                let urls = try await library.exportInventory(catalog, to: directory, baseName: base)
+                if !catalog.issues.isEmpty || !catalog.unavailable.isEmpty {
+                    notification = "Exported a partial inventory. The report lists the folders Atlas couldn’t check."
+                }
                 NSWorkspace.shared.activateFileViewerSelecting(urls)
             } catch { notification = error.localizedDescription }
         }
@@ -155,9 +164,11 @@ extension LibraryModel {
     /// Shows what the lockfile will contain. It's written only from that sheet.
     func writeLockfile(for project: Project) {
         Task {
-            let lockfile = await library.generateLockfile(project: project.url)
-            let existing = try? await library.readLockfile(project: project.url)
-            portabilitySheet = .writeLockfile(project, lockfile, existing: existing ?? nil)
+            do {
+                let lockfile = try await library.generateLockfile(project: project.url)
+                let existing = try await library.readLockfile(project: project.url)
+                portabilitySheet = .writeLockfile(project, lockfile, existing: existing)
+            } catch { notification = error.localizedDescription }
         }
     }
 
@@ -244,14 +255,14 @@ struct SkillCopyPicker: View {
     }
 
     var body: some View {
-        if skill.hasDifferentPackages {
+        if skill.needsCopyReview {
             Picker("Copy", selection: $selection) {
                 ForEach(skill.activeLocations) { location in
                     Text(abbreviatedPath(location.folder) + (location.manifest.version.map { "  v\($0)" } ?? ""))
                         .tag(location.id)
                 }
             }
-            .help("The copies of this skill differ. Choose which one to use.")
+            .help("Choose which copy to use.")
         }
     }
 }

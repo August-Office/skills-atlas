@@ -176,6 +176,40 @@ enum OrderedJSON: Equatable {
         return token + "\""
     }
 
+    // MARK: Sorting
+
+    /// The document as the CLI's `stringifyLock` writes it (skills 1.10.0): object keys sorted at every
+    /// level and strings written the way `JSON.stringify` does. Array order is kept. Keys sort by UTF-16
+    /// code unit, except that an integer-like key (`"7"`) comes first and in numeric order, because
+    /// JavaScript objects enumerate those first.
+    func sortedForLock() -> OrderedJSON {
+        switch self {
+        case .scalar(let raw):
+            if raw.hasPrefix("\""), let text = try? Parser.decode(raw) { return .scalar(Self.stringToken(text)) }
+            return self
+        case .array(let items):
+            return .array(items.map { $0.sortedForLock() })
+        case .object(let members):
+            let sorted = members.map { Member(key: $0.key, rawKey: Self.stringToken($0.key), value: $0.value.sortedForLock()) }
+                .sorted { Self.keyPrecedes($0.key, $1.key) }
+            return .object(sorted)
+        }
+    }
+
+    private static func arrayIndex(_ key: String) -> UInt32? {
+        guard key == "0" || key.wholeMatch(of: /[1-9][0-9]{0,9}/) != nil, let value = UInt32(key), value < UInt32.max else { return nil }
+        return value
+    }
+
+    private static func keyPrecedes(_ left: String, _ right: String) -> Bool {
+        switch (arrayIndex(left), arrayIndex(right)) {
+        case let (a?, b?): return a < b
+        case (_?, nil): return true
+        case (nil, _?): return false
+        case (nil, nil): return Array(left.utf16).lexicographicallyPrecedes(Array(right.utf16))
+        }
+    }
+
     // MARK: Reading and editing
 
     var members: [Member]? {

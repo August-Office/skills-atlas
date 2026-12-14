@@ -15,7 +15,8 @@ public struct WellKnownArtifact: Sendable, Hashable {
     /// The SKILL.md, the archive, or for `.files` the folder the files sit in.
     let url: URL
     /// `<index URL>#<name>`, using the index URL Atlas asked for rather than wherever it was
-    /// redirected. Stored in the receipt, and the source of the provenance key.
+    /// redirected. Stored in the receipt, and the source of the provenance key. A skill whose pack
+    /// pointer names its original GitHub repo uses `https://github.com/owner/repo#<name>` instead.
     let origin: String
 
     /// `sha256:<64 hex>`, or nil for the v0.1 layout.
@@ -46,6 +47,8 @@ public struct WellKnownSource: SkillSource {
 
     /// `https://host[:port]`.
     public let site: URL
+    /// `/p/<id>` for a skills.sh skill pack, whose files sit under that path. Empty for a site root.
+    let basePath: String
     /// The index the person pasted, if they named one. Otherwise Atlas tries the standard path, then the v0.1 one.
     let explicitIndex: URL?
     let transport: any HTTPTransport
@@ -59,8 +62,9 @@ public struct WellKnownSource: SkillSource {
         site.host = host
         site.port = url.port
         self.site = site.url!
-        // A link to /.well-known/ itself names no index, so Atlas looks in the usual places.
-        if url.path.contains("/.well-known/"), url.path != "/.well-known/" {
+        basePath = Self.packPath(url) ?? ""
+        // A link to /.well-known/ itself (a pack's included) names no index, so Atlas looks in the usual places.
+        if url.path.contains("/.well-known/"), url.path != basePath + "/.well-known/" {
             explicitIndex = url.path.hasSuffix(".json") ? url : url.appending(path: "index.json")
         } else {
             explicitIndex = nil
@@ -72,7 +76,19 @@ public struct WellKnownSource: SkillSource {
     /// Other paths are left to the git source, since `https://host/owner/repo` is usually a repository.
     public static func matches(_ text: String) -> Bool {
         guard let url = url(text) else { return false }
-        return url.path.isEmpty || url.path == "/" || url.path.contains("/.well-known")
+        return url.path.isEmpty || url.path == "/" || url.path.contains("/.well-known") || packPath(url) != nil
+    }
+
+    /// `/p/<id>` for a skills.sh pack link, with or without a trailing slash, or for an index inside the
+    /// pack (`/p/<id>/.well-known/…`, the origin Atlas records). Nil for any other path.
+    static func packPath(_ url: URL) -> String? {
+        guard let host = url.host()?.lowercased(), SkillsDirectory.hosts.contains(host) else { return nil }
+        let parts = url.path.split(separator: "/")
+        guard parts.count == 2 || (parts.count > 2 && parts[2] == ".well-known"), parts[0] == "p",
+              let id = parts.dropFirst().first.map(String.init),
+              id != ".", id != "..", id.wholeMatch(of: /[A-Za-z0-9._-]+/) != nil
+        else { return nil }
+        return "/p/" + id
     }
 
     /// An HTTPS URL with a dotted host and no credentials. A bare host gets `https://`.
@@ -87,14 +103,23 @@ public struct WellKnownSource: SkillSource {
         return components.url
     }
 
-    /// The host, with the port when there is one: two ports are two different sites.
-    public var displayName: String { Provenance.siteKey(site) ?? site.absoluteString }
+    /// The host, with the port when there is one: two ports are two different sites. A pack adds its path.
+    public var displayName: String {
+        let host = Provenance.siteKey(site) ?? site.absoluteString
+        return host + basePath
+    }
+
+    /// The `<id>` of a skills.sh pack, or nil for a site.
+    public var packID: String? { basePath.isEmpty ? nil : String(basePath.dropFirst("/p/".count)) }
 
     // MARK: Listing
 
     public func list() async throws -> RemoteListing {
         let (data, requested, served) = try await fetchIndex()
         let index: Index
+        // The pack's own name, when its index has a usable one. Read apart from Index so a bad name costs nothing else.
+        let title = (try? JSONDecoder().decode(IndexTitle.self, from: data))?.name
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
         do { index = try JSONDecoder().decode(Index.self, from: data) } catch {
             throw AtlasError("\(displayName) publishes a skills index Atlas can’t read.")
         }
@@ -116,11 +141,16 @@ public struct WellKnownSource: SkillSource {
                 // v0.2 entries is still read as v0.2.
                 let legacy = index.schema == nil && entry.type == nil && entry.files != nil
                 let kind = try legacy ? Self.legacyKind(entry) : Self.kind(entry)
-                let url = try Self.resolve(legacy ? name + "/" : entry.url, against: served)
+                // Root-relative paths in a pack stay inside the pack.
+                let relative = legacy ? name + "/" : entry.url.map { basePath.isEmpty || !$0.hasPrefix("/") ? $0 : basePath + $0 }
+                let url = try Self.resolve(relative, against: served)
                 guard names.insert(name).inserted else { throw AtlasError("is listed more than once") }
-                var origin = URLComponents(url: requested, resolvingAgainstBaseURL: false)!
+                // A valid pointer names the original GitHub copy, so this install groups with it. The files are still the pack's own.
+                let original = basePath.isEmpty ? nil : item.pointer.flatMap { URL(string: "https://github.com/" + $0.repo) }
+                var origin = URLComponents(url: original ?? requested, resolvingAgainstBaseURL: false)!
                 origin.fragment = name
                 skills.append(remoteSkill(name: name, description: entry.description,
+                                          repository: original?.absoluteString ?? base.absoluteString,
                                           artifact: WellKnownArtifact(kind: kind, url: url, origin: origin.url!.absoluteString)))
             } catch {
                 skipped.append("“\(entry.name ?? "entry \(position + 1)")” \(error.localizedDescription)")
@@ -134,14 +164,15 @@ public struct WellKnownSource: SkillSource {
         if !skipped.isEmpty {
             warnings.append("Skipped \(skipped.count == 1 ? "1 entry" : "\(skipped.count) entries"): \(skipped.joined(separator: "; ")).")
         }
-        return RemoteListing(skills: skills, warnings: warnings, revision: sha256Digest(data))
+        return RemoteListing(skills: skills, warnings: warnings, revision: sha256Digest(data), title: title)
     }
 
     /// The pasted index, or the standard path with the v0.1 path as a fallback when it's missing.
     /// Returns the URL Atlas asked for and the one that answered, which relative URLs resolve against.
     func fetchIndex() async throws -> (data: Data, requested: URL, served: URL) {
-        let candidates = explicitIndex.map { [$0] }
-            ?? [Self.indexPath, Self.legacyIndexPath].map { URL(string: $0, relativeTo: site)!.absoluteURL }
+        // A pack is only in the legacy layout, under its own path.
+        let paths = basePath.isEmpty ? [Self.indexPath, Self.legacyIndexPath] : [basePath + Self.legacyIndexPath]
+        let candidates = explicitIndex.map { [$0] } ?? paths.map { URL(string: $0, relativeTo: site)!.absoluteURL }
         for candidate in candidates {
             let (data, response) = try await get(candidate, limit: Self.indexLimit, accept: "application/json")
             if response.statusCode == 404 || response.statusCode == 410 { continue }
@@ -150,7 +181,7 @@ public struct WellKnownSource: SkillSource {
             }
             return (data, candidate, response.url ?? candidate)
         }
-        throw AtlasError("\(displayName) doesn’t publish agent skills. Atlas looked for \(explicitIndex?.path ?? Self.indexPath).")
+        throw AtlasError("\(displayName) doesn’t publish agent skills. Atlas looked for \(explicitIndex?.path ?? paths[0]).")
     }
 
     static func kind(_ entry: Index.Entry) throws -> WellKnownArtifact.Kind {
@@ -190,11 +221,14 @@ public struct WellKnownSource: SkillSource {
         return url
     }
 
-    func remoteSkill(name: String, description: String?, artifact: WellKnownArtifact) -> RemoteSkill {
+    /// The site, or the pack's URL, as the base for relative paths and the repository shown.
+    var base: URL { basePath.isEmpty ? site : URL(string: basePath, relativeTo: site)!.absoluteURL }
+
+    func remoteSkill(name: String, description: String?, repository: String, artifact: WellKnownArtifact) -> RemoteSkill {
         RemoteSkill(
-            id: "\(displayName)/\(name)", name: name, description: description, repository: site.absoluteString,
+            id: "\(displayName)/\(name)", name: name, description: description, repository: repository,
             origin: .wellKnown(artifact),
-            provenance: ProvenanceRecord(kind: .wellKnown, repository: site.absoluteString, path: name, contentHash: artifact.digest)
+            provenance: ProvenanceRecord(kind: .wellKnown, repository: repository, path: name, contentHash: artifact.digest)
         )
     }
 
@@ -250,6 +284,10 @@ public struct WellKnownSource: SkillSource {
 
     // MARK: Index format
 
+    struct IndexTitle: Decodable {
+        var name: String?
+    }
+
     struct Index: Decodable {
         var schema: String?
         var skills: [Item]
@@ -272,7 +310,47 @@ public struct WellKnownSource: SkillSource {
 
         struct Item: Decodable {
             let entry: Entry?
-            init(from decoder: any Decoder) { entry = try? Entry(from: decoder) }
+            /// Read apart from the entry, so a bad pointer costs only the pointer. Nil unless valid.
+            let pointer: Pointer?
+
+            init(from decoder: any Decoder) {
+                entry = try? Entry(from: decoder)
+                pointer = (try? decoder.container(keyedBy: SourceKey.self))
+                    .flatMap { try? $0.decode(RawPointer.self, forKey: .source) }
+                    .flatMap { Pointer(repo: $0.repo, skill: $0.skill, treeHash: $0.treeHash) }
+            }
+
+            private enum SourceKey: String, CodingKey { case source }
+        }
+
+        /// The pack's pointer to the original repo, as written. Checked by `Pointer.init`.
+        struct RawPointer: Decodable {
+            var repo: String?
+            var skill: String?
+            var treeHash: String?
+        }
+
+        /// A `source` pointer that passed the Skills CLI's checks (`getPackSkillPointer`), so the
+        /// original repo is `github.com/<repo>`. Anything else returns nil, and the pack's own copy is used.
+        struct Pointer: Equatable {
+            let repo: String
+            let skill: String
+            let treeHash: String
+
+            init?(repo: String?, skill: String?, treeHash: String?) {
+                guard let repo, let skill, let treeHash else { return nil }
+                // owner/repo: no URL, no extra segments, no `..`, and no `.` as the repo name.
+                guard repo.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+/) != nil, !repo.contains(".."),
+                      !repo.hasSuffix("/.")
+                else { return nil }
+                // A plain skill id: no `/`, no `..`.
+                guard skill.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._-]*/) != nil, !skill.contains("..") else { return nil }
+                // The skills.sh tree hash: 64 lowercase hex characters.
+                guard treeHash.wholeMatch(of: /[0-9a-f]{64}/) != nil else { return nil }
+                self.repo = repo
+                self.skill = skill
+                self.treeHash = treeHash
+            }
         }
     }
 }

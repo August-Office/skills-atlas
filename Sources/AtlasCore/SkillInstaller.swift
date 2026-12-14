@@ -10,6 +10,8 @@ public enum SkillInstaller: Hashable, Identifiable, Sendable {
     case agent(Agent)
     case atlas
     case skillsCLI
+    /// GitHub CLI's `gh skill install`, from the record it writes into SKILL.md.
+    case githubCLI
     case iCloud
 
     public var id: String {
@@ -17,6 +19,7 @@ public enum SkillInstaller: Hashable, Identifiable, Sendable {
         case .agent(let agent): "agent:" + agent.rawValue
         case .atlas: "atlas"
         case .skillsCLI: "skillsCLI"
+        case .githubCLI: "githubCLI"
         case .iCloud: "iCloud"
         }
     }
@@ -26,6 +29,7 @@ public enum SkillInstaller: Hashable, Identifiable, Sendable {
         case .agent(let agent): agent.name
         case .atlas: "Skills Atlas"
         case .skillsCLI: "Skills CLI"
+        case .githubCLI: "GitHub CLI"
         case .iCloud: "iCloud"
         }
     }
@@ -35,8 +39,9 @@ public enum SkillInstaller: Hashable, Identifiable, Sendable {
         switch self {
         case .agent(let agent): AgentRegistry.shared.order[agent.rawValue] ?? 500
         case .skillsCLI: 1_000
-        case .atlas: 1_001
-        case .iCloud: 1_002
+        case .githubCLI: 1_001
+        case .atlas: 1_002
+        case .iCloud: 1_003
         }
     }
 }
@@ -52,6 +57,7 @@ extension SkillInstallAttribution {
         switch self {
         case .atlas, .atlasManaged: .atlas
         case .skillsCLI: .skillsCLI
+        case .githubCLI: .githubCLI
         case .iCloud: .iCloud
         case .plugin(let agent), .cache(let agent), .builtIn(let agent), .account(let agent): .agent(agent)
         }

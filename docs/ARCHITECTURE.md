@@ -1,11 +1,13 @@
 # Architecture
 
-Skills Atlas is a Swift package with two targets:
+SwiftPM builds two executables. The SwiftUI app and the command-line tool share AtlasCore.
 
-- **AtlasCore**: a library with no UI. It does discovery, identity, package inspection, installation, removal, iCloud sync, activity reading and file watching. Every filesystem operation runs inside the `Library` actor, off the main thread.
-- **SkillsAtlas**: the SwiftUI app. `LibraryModel` (`@MainActor`, `@Observable`) owns app state and calls into `Library`.
+- **AtlasCore** owns discovery, identity, comparisons, placement, sync, activity and Health. The `Library` actor coordinates scans and writes. Independent operations such as Health analysis also run outside the actor.
+- **AtlasCoordination** owns refresh generations, watcher lifetimes, iCloud scheduling and serialization of sync actions. This target has no SwiftUI dependency.
+- **SkillsAtlas** presents the macOS app. Its main-actor `LibraryModel` owns selection, sheets and published results.
+- **AtlasCLI** implements commands, reports and the MCP server. The **atlas** executable supplies the entry point.
 
-Dependencies: [Yams](https://github.com/jpsim/Yams) for YAML frontmatter, plus Apple frameworks (CryptoKit, CoreServices/FSEvents, Charts).
+[Package.swift](../Package.swift) declares dependencies and vendored targets. The [architecture audit](AUDIT.md) describes the design priorities and remaining risks.
 
 ## Core modules
 
@@ -43,7 +45,7 @@ A name is not an identity, because two authors can publish skills with the same 
 
 1. their package fingerprints match (identical content),
 2. they resolve to the same folder (a link and its target),
-3. they come from the same known source: `github.com/owner/repo` from an Atlas receipt or a Skills CLI lock file, or `plugin:name@marketplace`.
+3. they come from the same known source: `github.com/owner/repo` from an Atlas receipt, a Skills CLI lock file or GitHub CLI's `github-repo` metadata, or `plugin:name@marketplace`. A GitHub CLI copy from another host (`*.ghe.com`) keeps its host in the key, so it stays a different source.
 
 Copies with no known source join the name's only attributed group. When two or more distinct sources share a name, the groups stay separate. Their IDs become `name@source`, and an unattributed copy that matches neither gets `name@local-<fingerprint prefix>`.
 
@@ -73,21 +75,23 @@ Limits are 10,000 entries and 128 MB. Past either limit the fingerprint is `nil`
 1. The person reviews a `PackageInventory`. It lists every file, including hidden and executable files, links, and anything excluded.
 2. Atlas copies the source into a hidden staging folder next to the destination and removes the excluded names.
 3. It rejects links and special files, resets permissions (folders 0755, files 0644, or 0755 when executable, so no setuid, setgid, sticky or group/other write bits survive), then fingerprints the staged copy. If the fingerprint differs from the reviewed one, it refuses.
-4. It records a receipt (date, source, fingerprint), then publishes the staged folder with `renamex_np(RENAME_EXCL)`. The rename is atomic and never replaces an existing folder. If the rename fails, Atlas rolls the receipt back.
+4. It records the pending install, publishes the staged folder with `renamex_np(RENAME_EXCL)`, then commits its receipt. The rename is atomic and refuses to replace an existing folder.
 
 `installTargets(for:project:)` picks the fewest install folders that cover a set of agents. It also reports any unrequested agents that read the same folder.
 
 ## Installed by
 
-`SkillInstaller` answers who put a copy on this Mac: an agent (`.agent(Agent)`, for what the agent itself brings), Skills Atlas, the Skills CLI or iCloud. It is separate from who can read a copy (`SkillLocation.agents`) and from who published it (`provenance`).
+`SkillInstaller` answers who put a copy on this Mac: an agent (`.agent(Agent)`, for what the agent itself brings), Skills Atlas, the Skills CLI, GitHub CLI or iCloud. It is separate from who can read a copy (`SkillLocation.agents`) and from who published it (`provenance`).
 
 A scan sets `SkillLocation.attribution` from records only, using the same `installationDetails` code the review sheets use, so the two always agree:
 
 - Built-in roots (Codex `.system`, Grok Build `skills-cursor`): the agent. Account-synced copies (`~/.claude/skills/synced`, one or two levels deep): the agent. Claude and Gemini plugins and the Codex plugin cache: the agent.
-- Personal and project copies: an Atlas install or iCloud restore receipt, else an entry in the Skills CLI lock. A link takes the record of the real folder it points at, when that folder is in the scan.
+- Personal and project copies: an Atlas install or iCloud restore receipt, else an entry in the Skills CLI lock, else GitHub CLI's record in SKILL.md (below), else a receipt Atlas wrote when it updated the copy. A link takes the record of the real folder it points at, when that folder is in the scan.
 - A personal copy with no record has no installer, whichever folder it sits in. Any tool can write to `~/.cursor/skills` or `~/.agents/skills`, so Atlas never guesses from the path.
 
-`Skill.installers` lists the installers of the active copies once each, agents first in registry order, then the Skills CLI, Atlas and iCloud. CLI and MCP output show them as `installedBy` (display name; a list per skill and one name per copy, omitted when unrecorded), and so does the inventory export. These are additive keys, so the inventory stays at `version: 1`.
+`gh skill install` keeps no lock of its own for this. It re-serialises the frontmatter with `github-repo` (`https://<host>/<owner>/<repo>`), `github-repo-id`, `github-ref`, `github-tree-sha`, `github-path` and, with `--pin`, `github-pinned` in the `metadata` map; a local install gets `local-path`. A copy counts as GitHub CLI's when it has `github-repo` and a valid `github-tree-sha`, or `local-path` (`GitHubCLIRecord`). gh also writes every GitHub install into `~/.agents/.skill-lock.json`, so a lock entry with the same repository, folder and tree SHA as the copy's metadata is gh's, not the Skills CLI's. The Skills CLI never writes these keys, and a tree SHA can't name the folder that contains it, so the match can't come from a published SKILL.md that happens to carry gh's keys.
+
+`Skill.installers` lists the installers of the active copies once each, agents first in registry order, then the Skills CLI, GitHub CLI, Atlas and iCloud. CLI and MCP output show them as `installedBy` (display name; a list per skill and one name per copy, omitted when unrecorded), and so does the inventory export. These are additive keys, so the inventory stays at `version: 1`.
 
 Built-in and account-synced copies belong to their agent. They can't be removed, edited or synced, and `Skill.comparableLocations` leaves them out of version comparisons and Health duplicate checks, so a same-named personal copy doesn't raise a conflict against them.
 
@@ -147,7 +151,9 @@ Files that disappear keep their counts, because agents prune old transcripts. Co
 
 ## File watching
 
-After each scan, `LibraryModel` watches the skills roots, discovery's settings, plugin and lock files, and the real folders behind linked skills. The stream uses file-level FSEvents coalesced at 0.75 s. `EventFilter` drops unrelated changes such as transcripts under `~/.claude`.
+`RefreshCoordinator` coalesces overlapping requests. It publishes only when the generation and selection still match after the scan and agent lookup. Each watcher checks its generation before reloading and again before asking iCloud to sync. `SyncCoordinator` combines pending requests, queues manual changes and schedules checks every 15 seconds during transfers or every five minutes when idle.
+
+After each scan, `LibraryModel` supplies the coordinator with the skill roots, discovery's settings, plugin and lock files, and the real folders behind linked skills. The stream uses file-level FSEvents coalesced at 0.75 s. `EventFilter` drops unrelated changes such as transcripts under `~/.claude`.
 
 Missing roots are watched through their nearest existing ancestor below the home folder. The home folder itself is never watched. Paths are canonicalised with `realpath` because FSEvents reports `/private/var` where Foundation's `resolvingSymlinksInPath` returns `/var`.
 
@@ -185,7 +191,13 @@ Projects are saved in `<state>/projects.json` (`version`, `projects`, `legacyMig
 
 A project folder may contain nested scopes: folders up to four levels down that have their own agent skill folders, such as `packages/web/.claude/skills`. The walk skips hidden folders, links, skill packages, and dependency or build folders (`node_modules`, `build`, `dist`, `target`, `Pods`, …).
 
-`scan(projects:)` scans the personal library once and each scope of each available project with `scan(project:)`, de-duplicates copies by path, and regroups them. The only change to the model is `SkillLocation.projectID` (a `UUID?`, nil for personal copies and single-project scans); the finer scope (`LibraryScope.project(id, subpath:)`) lives in `ProjectCatalog`.
+`scan(projects:)` plans the personal and project scopes, then uses `scanBatch` to read history and global installation records once. It deduplicates paths, walks each physical package once, applies scope-local attribution and groups the combined locations once. Project copies carry `SkillLocation.projectID` and `ProjectCatalog` maps each path to its scope.
+
+Each project walk admits up to 20,000 folders. Reaching the limit with additional eligible folders or failing to read a directory produces a scan issue. The matrix reports partial results. Inventory JSON includes `scanWarnings` when needed. Lockfile generation and verification fail on scan issues. Before publishing, Atlas regenerates the proposed lockfile and rereads the existing one. If either differs from the reviewed values, the user must review again.
+
+A separately saved project owns its subtree, independent of sidebar order. The matrix counts each resolved package folder once when deciding which version is most common. Selecting an agent recomputes the comparison using only that agent’s cells. When several versions tie for first place, the matrix marks all verified versions involved.
+
+`PackageComparisonSummary` tracks verified package fingerprints and unchecked copies independently. Two known fingerprints establish a difference even if another copy is unreadable. Tidy Up requires a complete comparison and exactly one verified fingerprint.
 
 ## Plans, copies and backups
 
@@ -196,7 +208,13 @@ Collections, collection imports and restores produce an `InstallPlan`. Each item
 - `conflict`: a different copy is there. `existingIsModified` says whether it changed since Atlas installed it. Replaced only when the person passes the item's id in `replacing`.
 - `unavailable`: with the reason.
 
-Planning writes nothing. `execute` installs each item through the normal pipeline (stage, validate, fingerprint check, receipt, `RENAME_EXCL`). To replace, Atlas checks the existing copy still has the fingerprint from the plan, backs it up into the shared version history (`<state>/backups/<skill>/<id>/` with `manifest.json`, pruned by `BackupPolicy`), moves it aside, installs, and puts it back if the install fails.
+Planning writes nothing. New installs use `RENAME_EXCL`. Both direct copies and plans check the reviewed destination and source digest before writing. A replacement also requires the destination folder identity and digest from review. Keep One Copy rechecks every physical folder and its full inventory before cleanup. Atlas refuses to replace folders containing Git metadata, links or special files that a backup cannot restore.
+
+### Recovering an interrupted install or replacement
+
+`PackageTransaction.swift` holds an advisory lock on the state directory during publication and recovery. Each history snapshot carries an in-memory SHA-256 digest of the bytes it read. Under the lock, writers check that digest against the current catalog before saving. A second read cannot make an older snapshot current. An atomic write to `catalog.json` keeps existing receipts and adds `pendingPackage` with the target, staging path, old identity and digest, and proposed receipt. The transaction renames the staged folder into place, verifies the displaced package on replacement, and commits the new receipt and linked receipts together while clearing the pending record. A failed verification triggers a swap back.
+
+The next history load checks the identities and digests on disk. A completed rename advances the receipt. An untouched target retains its previous receipt. Unexpected contents leave the journal and folders in place and surface a history issue. CLI and MCP sessions operate on copies of history with recovery disabled. The [audit](AUDIT.md) lists interruption coverage and limits.
 
 ## File formats
 
@@ -308,16 +326,27 @@ Accepted GitHub forms: `owner/repo`, `github.com/owner/repo`, `https://github.co
 
 `Library.Installation` (in `catalog.json`) gained optional `provenance` (`ProvenanceRecord`: source kind, repository, path in repo, ref, commit, tree SHA, version, content hash), `updated` and `restoredFrom`. All new fields are optional, so catalogs written by earlier versions decode unchanged (tested). `Library.receipt(for:)` exposes the receipt.
 
-Skills installed by the `skills` CLI are read from `~/.agents/.skill-lock.json` (version 3; older versions are discarded, as the CLI does) and `<project>/skills-lock.json` (versions 1–2) by `Library.skillsCLIEntries(project:)`. `skillsCLIHasLocalModifications` compares the folder offline against `skillFolderHash` (git tree SHA, computed locally by `GitHash.tree`) or `computedHash` (a port of the CLI's `hashSkillFiles`). The port follows the CLI source and matches a `computedHash` written by `skills@1.9.0` for a folder with CRLF text, a binary file, `metadata.json`, a script and non-ASCII text (pinned in `SkillsCLIHashTests`).
+Skills installed by the `skills` CLI are read from `~/.agents/.skill-lock.json` (version 3; since skills 1.10.0 the CLI migrates versions 1 and 2 on read, and so does Atlas: those entries keep their source, path and dates and have no folder hash, so local edits are unknown) and `<project>/skills-lock.json` (versions 1–2) by `Library.skillsCLIEntries(project:)`. `skillsCLIHasLocalModifications` compares the folder offline against `skillFolderHash` (git tree SHA, computed locally by `GitHash.tree`) or `computedHash` (a port of the CLI's `hashSkillFiles`). The port follows the CLI source and matches a `computedHash` written by `skills@1.9.0` and again by `skills@1.10.1` (the algorithm didn't change between them) for a folder with CRLF text, a binary file, `metadata.json`, a script and non-ASCII text (pinned in `SkillsCLIHashTests`).
 
 ## Updates, backups and rollback
 
-1. `Library.updateCandidates(in:project:)` finds copies with a GitHub receipt, a legacy skills.sh/GitHub origin, or a CLI lock entry.
+1. `Library.updateCandidates(in:project:)` finds copies with a GitHub receipt, a legacy skills.sh/GitHub origin, a CLI lock entry, or GitHub CLI metadata for a github.com repository.
 2. `UpdateChecker.check` makes one trees call per repository and ref and compares the folder's tree SHA with the recorded one. Local modifications come from the receipt fingerprint, or the CLI tree hash; when neither exists the state is `unknown` and treated as modified.
 3. `UpdateChecker.plan` stages the new version and diffs it against the current copy (`PackageDifference`, with Myers line diffs).
-4. `Library.applyUpdate(_:decision:)` refuses `.update` when the copy has (or may have) local changes; `.overwriteLocalChanges` and `.keepBoth` (a pinned, never-pruned backup of the edits) are explicit. It re-checks the local fingerprint, backs up, stages next to the target, checks the staged fingerprint, writes the receipt, swaps with `renamex_np(RENAME_SWAP)`, then verifies the swapped-out folder is the one it backed up and swaps back if not. Links are never replaced. Last, it syncs the CLI lock (below).
+4. `Library.applyUpdate(_:decision:)` refuses `.update` when the copy has (or may have) local changes; `.overwriteLocalChanges` and `.keepBoth` (a pinned, never-pruned backup of the edits) are explicit. It re-checks the local fingerprint, backs up, stages next to the target, checks the staged fingerprint, journals the change, swaps with `renamex_np(RENAME_SWAP)`, then verifies the swapped-out folder is the one it backed up and swaps back if not. Links are never replaced. Last, it syncs the CLI lock (below).
 
 Backups live in `stateDirectory/backups/<skill>/<epoch-ms>-<fingerprint prefix>/` with `package/` and `manifest.json`. `BackupPolicy` keeps 5 unpinned versions per skill and 200 MB in total, pruning oldest first and never the backup just taken. `rollback(location:to:)` backs up the current copy first (so a rollback can be undone), restores through the same swap, and records `restoredFrom`. `compare` works between any two folders, a copy and a staged version, or a copy and a backup.
+
+### GitHub CLI copies
+
+Checked the way `gh skill update` does it (cli/cli `pkg/cmd/skills/update`, read on 2026-12-05):
+
+- A copy with `github-pinned` isn't checked. Its state is `pinned(ref)`, the Updates list shows "Pinned to <ref>", and Update All leaves it out.
+- The rest follow the latest release, else the default branch, whatever `github-ref` says: `GET /repos/{o}/{r}` (ID and default branch), then `GET /repos/{o}/{r}/releases/latest` (a 404 means no release), once per repository. A recorded `github-repo-id` that no longer matches fails the check, so a reused owner/name isn't trusted. Then one trees call as usual, compared with `github-tree-sha`.
+- Local edits: gh rewrites the frontmatter, so the copy never has the upstream bytes. Offline, Atlas removes gh's lines from the `metadata` block and compares the folder's tree SHA. That matches when only lines were added, as Atlas writes them. Otherwise, only when an update is available, it reads the installed tree (`git/trees/{github-tree-sha}`) and SKILL.md's blob: any other file that differs, or a different body, is `modified`; equal frontmatter values (gh's keys left out, timestamps compared as text) are `unmodified`; different values are `unknown`, since they can come from gh's YAML rewrite. gh writes every file 0644, so modes aren't compared.
+- After an Atlas receipt for the same tree SHA exists (from an update), its fingerprint decides instead.
+- `plan` writes gh's keys into the staged SKILL.md before the diff, so the review shows them: the new `github-tree-sha`, the ref it checked (`refs/tags/<tag>` or `refs/heads/<branch>`), and `github-repo`, `github-repo-id` and `github-path` as recorded. `github-owner`, `github-sha` and `github-pinned` are removed, as gh does when it rewrites. The edit is line by line inside the `metadata` block (`GitHubCLIFrontmatter`), so comments, quoting, key order and nested maps stay. A block Atlas can't edit that way (a flow map, an anchor, tabs, duplicate keys) is left as published, and the copy then reads as managed by Atlas. A copy in `~/.agents/skills` also gets gh's lock entry synced, as below.
+- Copies on other hosts aren't checked: the GitHub client only talks to api.github.com.
 
 ### Keeping the Skills CLI lock in step
 
@@ -326,10 +355,14 @@ After an update or a rollback replaces a copy in `~/.agents/skills/<name>` or `<
 - Global lock (version 3): `skillFolderHash` becomes the new git tree SHA, `commit` the new commit (removed when GitHub didn't report one, as the CLI does), and `updatedAt` now, as `toISOString()` writes it. `installedAt` and everything else stay.
 - Project lock (version 2): `computedHash` becomes the hash of the new files and `commit` as above. The file has no timestamps. A version 1 lock is left to the CLI, which migrates it.
 - Only entries with `sourceType` `github` and the same `owner/repo` as the update are touched.
-- `OrderedJSON` parses the lock and writes it back in the CLI's format (`JSON.stringify(_, null, 2)`, final newline kept as found). Only the changed members differ: key order, unknown fields, other skills and the text of every other value are untouched. A new member goes last, like a JavaScript assignment. `JSONSerialization` can't do this because it loses key order and writes `"key" : value`.
-- The write goes to a temporary file in the lock's folder, then a rename over the real file (a linked lock is written through its link; permissions are kept). If the file changes while Atlas works, it retries once and then gives up. For the project lock Atlas holds the CLI's `skills-lock.json.lock` guard file, with the same 5 second stale rule.
-- A lock that is damaged, has duplicate keys, or has a version Atlas doesn't write is never changed.
+- `OrderedJSON` parses the lock and writes it back in the CLI's format. Since skills 1.10.0 that is `JSON.stringify(_, null, 2)` with keys sorted at every level and a final newline, for both locks (`OrderedJSON.sortedForLock`). Only the changed members get new values: unknown fields, other skills and every other value are kept, but the whole file is written sorted, as the CLI would on its next write. `JSONSerialization` can't do this because it loses key order and writes `"key" : value`.
+- The write goes to a temporary file in the lock's folder, then a rename over the real file (a linked lock is written through its link; permissions are kept). If the file changes while Atlas works, it retries once and then gives up. Atlas holds the CLI's `<lock>.lock` guard file for both locks (the CLI takes it for the global lock since 1.10.0), with the same 5 second stale rule.
+- A lock that is damaged, has duplicate keys, or has a version Atlas doesn't write is never changed. That includes version 1 and 2 global locks: the CLI migrates those itself the next time it writes the lock.
 - Every backup saves the entry's old values (`lock` in `manifest.json`), so a rollback restores them, `updatedAt` included, and undoing a rollback does the same. Backups from before this change have no snapshot: the hash is worked out from the backup's files and the commit comes from its receipt, or is removed.
+
+### Website skills
+
+A copy installed from a website's discovery index has a digest to compare. `Library.wellKnownUpdateCandidates` finds them from two records: an Atlas receipt whose provenance is `well-known` (its `contentHash` is the index digest at install, its `source` the index link), and a Skills CLI lock entry with `sourceType` `well-known`, a `wellKnownDigest` and a site (`sourceBaseUrl` in the global lock, `sourceUrl` in the project lock). Entries without a digest or a site are skipped, as the CLI skips them. `WellKnownUpdateChecker` fetches each site's index once through `WellKnownSource.list()` (so the index size limit and transport timeouts apply), finds the entry by its upstream name (`skillName` after `--rename`, else the lock key) and compares digests. A site on the older v0.1 layout has no digests, so the result is a failure with that reason. Local edits come from the receipt fingerprint or the project lock's `computedHash`, and are unknown for the global lock. Nothing is downloaded or applied by the check.
 
 ## Welcome Tour and tips
 
@@ -341,7 +374,7 @@ After an update or a rollback replaces a copy in `~/.agents/skills/<name>` or `<
 
 ## Screenshot checks
 
-`scripts/snapshots.sh` renders the app's screens and compares them with the PNGs in `Tests/Snapshots`. It builds the debug app and runs the debug snapshot modes (`ATLAS_SNAPSHOTS`, `ATLAS_SNAPSHOT_ONLY`; see `LibraryView+Snapshots.swift`) for home, quickfind, welcome, highlight, health, activity, iCloud, installers, use, narrow, sidebar and settings. The current references were reviewed on macOS 27.0.1 with a Retina display. Native controls and window chrome can differ on the macOS 15 CI runner. Modes that draw both appearances run once. Narrow, sidebar and settings draw one, so they run twice with `ATLAS_SNAPSHOT_APPEARANCE=light` and `dark`. The animated modes (orb, breath) and the ones that need the network or a project folder (routes, command, portability, promo) are left out. Tour repeats other modes, so it is left out too.
+`scripts/snapshots.sh` renders the app's screens and compares them with the PNGs in `Tests/Snapshots`. It builds the debug app and runs the debug snapshot modes (`ATLAS_SNAPSHOTS`, `ATLAS_SNAPSHOT_ONLY`; see `LibraryView+Snapshots.swift`) for home, quickfind, welcome, highlight, health, activity, iCloud, installers, use, narrow, sidebar and settings. Fixture runs render attached sheets and their parents separately through AppKit. Quick Find uses the same path so window-server blur does not affect the background comparison. The optional `matrix` mode opens a fixture cell for inspection. Pass `ATLAS_SNAPSHOT_PROJECT` to include a project. Native controls and window chrome can differ on the macOS 15 CI runner. Modes that draw both appearances run once. Narrow, sidebar and settings draw one, so they run twice with `ATLAS_SNAPSHOT_APPEARANCE=light` and `dark`. The animated modes (orb, breath) and the ones that need the network or a project folder (routes, command, portability, promo) are left out. Tour repeats other modes, so it is left out too.
 
 Nothing reads the real home folder. `ATLAS_SNAPSHOT_FIXTURE` points at a copy of `Tests/Fixtures/SnapshotLibrary`, which holds a fake `home/` with a few skills for Claude Code and `.agents/skills`, plus a Claude transcript for the Activity screens. In that mode (debug builds only, see `FixtureMode.swift`):
 

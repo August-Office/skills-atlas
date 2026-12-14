@@ -107,7 +107,9 @@ struct CodexConfig {
             return type == .typeDirectory
         }
         if versions.contains("local") { return "local" }
-        let sorted = versions.sorted { compareVersions($0, $1) == .orderedAscending }
+        // Each name is parsed once: the checks below compare every pair.
+        let parsed = versions.map { (name: $0, version: SemanticVersion($0)) }
+        let sorted = parsed.sorted { compareVersions($0, $1) == .orderedAscending }
         // A mix of SemVer and other names may not sort consistently; give up rather than guess.
         for i in sorted.indices {
             for j in sorted.indices where j > i {
@@ -115,17 +117,18 @@ struct CodexConfig {
             }
         }
         if let last = sorted.last, sorted.dropLast().contains(where: { compareVersions($0, last) == .orderedSame }) { return nil }
-        return sorted.last
+        return sorted.last?.name
     }
 
     /// Codex's `compare_plugin_versions`: SemVer when both names parse, else byte order.
     /// Nil when build metadata would decide, because Atlas doesn't model that ordering.
-    static func compareVersions(_ left: String, _ right: String) -> ComparisonResult? {
-        if let a = SemanticVersion(left), let b = SemanticVersion(right) {
+    private static func compareVersions(_ left: (name: String, version: SemanticVersion?),
+                                        _ right: (name: String, version: SemanticVersion?)) -> ComparisonResult? {
+        if let a = left.version, let b = right.version {
             if (a.hasBuild || b.hasBuild) { return nil }
             return a.compare(b)
         }
-        let a = Array(left.utf8), b = Array(right.utf8)
+        let a = Array(left.name.utf8), b = Array(right.name.utf8)
         if a == b { return .orderedSame }
         return a.lexicographicallyPrecedes(b) ? .orderedAscending : .orderedDescending
     }

@@ -6,6 +6,89 @@ All notable changes to Skills Atlas are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-14
+
+### Added
+
+- **Skills installed with `gh skill`** now show **GitHub CLI** under Installed By, and group with other copies of
+  the same skill. Updates checks them the way `gh skill update` does, and after Atlas updates one it keeps the
+  record in its `SKILL.md` current, so `gh` agrees. Copies pinned with `--pin` show **Pinned to** their ref and are
+  left alone.
+- **Skill pack links.** Paste a `skills.sh/p/…` link into **Install From a Source** to list the pack's skills.
+  Once you've installed two or more, **Save as Collection** keeps them together. Pack skills that point at their
+  original GitHub repository group with other copies from there.
+- **Removed Upstream** and **New in owner/repo** on the Updates screen, after a check. A skill counts as removed
+  only when Atlas could read the whole repository and no skill of the same name is left in it. **Move to Trash…**
+  and **Review and Install…** go through the usual review.
+- **Updates for skills installed from a website.** Skills from a site's `/.well-known/agent-skills` index now
+  appear in Updates beside GitHub ones. Atlas checks them by the checksum the site lists, shows the changes,
+  backs up the old copy and keeps the Skills CLI lock in step. Restore them from the **Versions** tab. Sites on
+  the older index format list no checksums, so Atlas says it can't check them.
+- Before updating a `gh skill` copy whose metadata Atlas can't edit, the review says that `gh` won't recognise
+  the copy afterwards and that Atlas manages its updates from then on.
+
+- **Compare Projects…** in the sidebar, once you've saved a project. Click a cell to see each copy's folder and
+  fingerprint, which agents on your Mac can read it, and to show it in Finder.
+- **Unchecked copies.** When Atlas can't compare every file of a copy, such as an oversized package, it says so
+  with a question mark instead of calling the copies different or the same. `atlas list` prints `unknown`, and
+  the JSON, MCP and inventory output add `uncheckedCopies`.
+- **Partial scan** warnings. If Atlas hits its folder limit or a folder it can't read inside a project, the
+  project comparison and inventory export list what was skipped, and Atlas won't write or verify a lockfile
+  from an incomplete scan.
+
+### Changed
+
+- Atlas reads Skills CLI lock files written by older versions of the CLI instead of ignoring them, as Skills CLI
+  1.10 does. One damaged entry no longer hides the rest of the lock.
+- When Atlas updates a Skills CLI lock, it writes the keys in the same order as Skills CLI 1.10.1.
+- **Update All Without Local Changes…** now takes only copies Atlas knows you haven't edited. Edited copies
+  wait for you to review them one by one.
+- VoiceOver names the icons, status marks and key hints that it used to read as symbol names, and Escape
+  closes **Review Unused Skills**.
+- Warnings in Health use the same orange as the sidebar, Home and the menu bar.
+- Menu items and buttons capitalise From and In, like the rest of the app.
+- Scanning projects takes about half the time, and Quick Find answers each keystroke about twice as fast in a
+  library of 1,000 skills.
+- **Quick Find no longer takes ⌥⌘K.** Atlas sets no system-wide shortcut on its own, and the ⌥⌘K it saved at
+  first launch is cleared once. Search with the toolbar button or ⌘F, or record your own shortcut in
+  **Settings → General → Quick Find Shortcut**.
+- **Multiple Versions is now Compare Copies.** It also lists skills whose copies Atlas couldn't fully compare.
+- Health offers **Review Versions…** first for copies that differ, and **Compare Versions** comes before the
+  buttons that replace a copy. A replace button counts only the copies it will change.
+- Skill rows show the agents on your Mac and the ones you added, not every agent that could read the folder.
+  A copy's row says **Available to** those agents, and the tooltip lists the rest.
+- The install review keeps the chosen agents and project beside **Install** while you read the findings. If the
+  security review fails, choose **Retry Review**.
+- Scanning projects is faster again: about 135 ms for 100 project folders, down from about 350 ms.
+
+### Fixed
+
+- Atlas refuses to edit a `SKILL.md` when changing gh's metadata would also change something else in the
+  file, such as a frontmatter with old Mac line endings or no closing `---`. A byte order mark stays in place.
+- A skill whose files carry `gh skill` keys no longer gets updates from that repository when Atlas or the
+  Skills CLI installed it from somewhere else.
+- **Removed Upstream** no longer lists a skill that is missing from the latest release but still on the
+  branch it was installed from.
+- Two copies of one skill under **Removed Upstream** show their folders, so you can tell them apart.
+- **Save as Collection** can't create the same collection twice when clicked twice.
+- **Copy to Project** checks the source, the destination and the copy it replaces again when you confirm. If
+  any of them changed after the review, Atlas asks you to review again.
+- Replacing a copy in a project now goes through the same steps as an update: the old copy, its install record
+  and its lock entry are backed up, and a failure puts the old copy back. Atlas refuses to replace a folder it
+  couldn't restore.
+- If Atlas quits in the middle of an install or a replacement, it finishes or undoes the change at the next
+  launch. When the files don't match what it recorded, it keeps both folders for you to check.
+- The version count no longer treats every copy Atlas couldn't hash as a different version, and Tidy Up no
+  longer treats those copies as matching.
+- A folder shared by several agents counts once when Atlas works out the most common version. A tie marks
+  every version involved, and filtering by agent compares only the copies that agent reads.
+- A project saved inside another saved project keeps its own skills, whichever order they are in the sidebar.
+  Projects on a disconnected drive are reported as unavailable instead of being dropped.
+- The file comparison stops at Atlas's size limits instead of reporting two truncated copies as equal, and it
+  shows empty folders that were added or removed.
+- Results from an older refresh can't replace newer ones after you switch projects quickly, and iCloud sync
+  requests that overlap run once.
+
 ## [0.3.0] - 2026-12-02
 
 ### Added

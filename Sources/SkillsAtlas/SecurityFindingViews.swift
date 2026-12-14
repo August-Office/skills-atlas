@@ -293,7 +293,7 @@ extension FindingSeverity {
     var color: Color {
         switch self {
         case .info: AtlasColor.muted
-        case .warning: .orange
+        case .warning: AtlasColor.warning
         case .critical: .red
         }
     }

@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 
 /// A different copy already sits where Atlas would install. Nothing was changed.
@@ -7,6 +6,7 @@ public struct SkillConflictError: LocalizedError, Sendable {
     public let destination: URL
     public let existingFingerprint: String?
     public let incomingFingerprint: String?
+    let existingIdentity: FileIdentity
 
     public var errorDescription: String? {
         "A different copy of “\(name)” already exists at \(abbreviate(destination.path)). Choose Replace to back it up and replace it."
@@ -52,6 +52,7 @@ public struct InstallPlan: Sendable {
         /// Recorded in the install receipt as where the copy came from.
         public let origin: String
         public let action: Action
+        let existingIdentity: FileIdentity?
         /// Things the person should know, such as "the version differs from the one in the collection".
         public let notes: [String]
     }
@@ -82,12 +83,6 @@ public struct PlanReport: Sendable {
     }
 }
 
-enum ReplacePolicy {
-    case never
-    /// Replace after a backup, but only if the existing copy still has this fingerprint (nil: any).
-    case replace(expectedExisting: String?)
-}
-
 extension Library {
     /// The receipt origin to record when copying `location`: its published source when known, else
     /// its folder, so provenance survives copies between projects.
@@ -96,77 +91,76 @@ extension Library {
         return location.folder.path
     }
 
-    /// Copies a skill into another scope through the install pipeline. An identical copy already at
-    /// the destination is a no-op; a different one throws `SkillConflictError` unless
-    /// `replaceExisting` is true, in which case it is first backed up with the other package versions.
+    /// Pass the conflict shown in the review to authorize that particular replacement.
     @discardableResult
     public func copySkill(_ location: SkillLocation, to agent: Agent, project: URL?,
-                          replaceExisting: Bool = false) throws -> CopyOutcome {
-        try place(
-            source: location.folder, fingerprint: location.fingerprint, agent: agent, project: project,
-            origin: portableOrigin(for: location),
-            policy: replaceExisting ? .replace(expectedExisting: nil) : .never,
-            reason: "Replaced by a copy from \(abbreviate(location.folder.path))"
-        )
+                          replacing conflict: SkillConflictError? = nil) throws -> CopyOutcome {
+        let target = destination(for: location.manifest.name, agent: agent, project: project).standardizedFileURL
+        if let conflict {
+            guard conflict.destination == target, conflict.incomingFingerprint == location.fingerprint,
+                  conflict.existingFingerprint != nil else {
+                throw AtlasError("The copy selection changed. Review it again.")
+            }
+        }
+        return try place(source: location.folder, fingerprint: location.fingerprint, agent: agent, project: project,
+                         destination: target, origin: portableOrigin(for: location),
+                         replacing: conflict?.existingFingerprint, reviewedIdentity: conflict?.existingIdentity)
     }
 
-    func place(source: URL, fingerprint: String?, agent: Agent, project: URL?, origin: String,
-               policy: ReplacePolicy, reason: String) throws -> CopyOutcome {
+    private func place(source: URL, fingerprint: String?, agent: Agent, project: URL?, destination reviewed: URL,
+                       origin: String, replacing expected: String?, reviewedIdentity: FileIdentity?) throws -> CopyOutcome {
         let resolved = source.resolvingSymlinksInPath().standardizedFileURL
         let manifest = try inspect(folder: resolved)
-        let incoming = try fingerprint ?? PackageScanner.inventory(of: resolved).fingerprint
-        let target = destination(for: manifest.name, agent: agent, project: project).standardizedFileURL
+        let target = try checkedDestination(for: manifest, agent: agent, project: project, source: resolved)
+        guard target == reviewed, let incoming = fingerprint,
+              try PackageScanner.inventory(of: resolved).fingerprint == incoming else {
+            throw AtlasError("The source or destination changed. Refresh the library and review the copy again.")
+        }
         let stage: (URL) throws -> Void = { staging in
             try FileManager.default.copyItem(at: resolved, to: staging)
             try PackageScanner.removeExcludedEntries(in: staging)
         }
         guard exists(target) else {
+            guard expected == nil else { throw AtlasError("The reviewed copy is gone. Review the destination again.") }
             _ = try install(manifest: manifest, agent: agent, project: project, origin: origin, source: resolved,
                             reviewedFingerprint: incoming, stage: stage)
             return .installed(target)
         }
-        if target.resolvingSymlinksInPath().path == resolved.path { return .alreadyPresent(target) }
+        let physicalTarget = target.resolvingSymlinksInPath().path
+        if physicalTarget == resolved.path { return .alreadyPresent(target) }
+        guard !resolved.path.hasPrefix(physicalTarget + "/") else {
+            throw AtlasError("The destination contains the source skill. Choose a different destination.")
+        }
         guard !isSymbolicLink(target) else {
             throw AtlasError("\(abbreviate(target.path)) is a link. Remove or replace it in Finder first.")
         }
-        let existing = try PackageScanner.inventory(of: target).fingerprint
-        if let existing, existing == incoming { return .alreadyPresent(target) }
-        guard case .replace(let expected) = policy else {
-            throw SkillConflictError(name: manifest.name, destination: target, existingFingerprint: existing, incomingFingerprint: incoming)
+        guard let identity = FileIdentity(target) else { throw AtlasError("Couldn’t verify the destination folder.") }
+        let inventory = try PackageScanner.inventory(of: target)
+        guard let existing = inventory.fingerprint else {
+            throw AtlasError("Atlas couldn’t compare the destination. Check its files before trying again.")
         }
-        if let expected, expected != existing {
+        if existing == incoming { return .alreadyPresent(target) }
+        try inventory.validateReplacementTarget()
+        guard let expected else {
+            throw SkillConflictError(name: manifest.name, destination: target, existingFingerprint: existing, incomingFingerprint: incoming,
+                                     existingIdentity: identity)
+        }
+        guard expected == existing, reviewedIdentity == identity else {
             throw AtlasError("The copy at \(abbreviate(target.path)) changed after you reviewed it. Review it again.")
         }
-
-        guard let existing else {
-            throw AtlasError("Atlas can’t fingerprint the copy at \(abbreviate(target.path)), so it won’t replace it without a backup.")
-        }
-        let saved = try backups.save(target, name: manifest.name, fingerprint: existing, reason: .overwrite, pinned: false,
-                                     receipt: nil, version: manifest.version)
+        try validatePackage(resolved)
+        var history = try loadHistory()
+        let previous = receipt(forFolder: target, history: history)
+        let saved = try backups.save(target, name: manifest.name, fingerprint: existing, reason: .overwrite,
+                                     pinned: previous?.fingerprint.map { $0 != existing } ?? false,
+                                     receipt: previous, version: try? inspect(folder: target).version,
+                                     lock: cliLockSnapshot(for: target))
+        let now = Date()
+        let installation = Installation(date: now, source: origin, fingerprint: incoming)
+        try replacePackage(at: target, with: resolved, expectedNew: incoming, expectedOld: existing,
+                           installation: installation, firstSeen: now, history: &history, expectedOldIdentity: identity)
         backups.prune(.standard, keeping: [saved.id])
-        let backup = saved.packageFolder
-        let replacedIdentity = FileIdentity(target)
-        let aside = target.deletingLastPathComponent().appending(path: ".atlas-replaced-\(UUID().uuidString)", directoryHint: .isDirectory)
-        guard renamex_np(target.path, aside.path, UInt32(RENAME_EXCL)) == 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
-        do {
-            _ = try install(manifest: manifest, agent: agent, project: project, origin: origin, source: resolved,
-                            reviewedFingerprint: incoming, stage: stage)
-        } catch {
-            if renamex_np(aside.path, target.path, UInt32(RENAME_EXCL)) != 0 {
-                throw AtlasError("\(error.localizedDescription) The previous copy is at \(aside.path) and in \(abbreviate(backup.path)).")
-            }
-            throw error
-        }
-        try? FileManager.default.removeItem(at: aside)
-        // Links to the replaced copy now lead to the new one, so they carry its receipt.
-        if var history = try? loadHistory(), let seen = history.locations[target.appending(path: "SKILL.md").path] {
-            if syncLinkedReceipts(to: target, replacing: replacedIdentity, identity: seen.identity, installation: seen.installation, history: &history) {
-                try? saveHistory(history)
-            }
-        }
-        return .replaced(target, backup: backup)
+        return .replaced(target, backup: saved.packageFolder)
     }
 
     /// Builds one plan item for installing `source` for `agent` in `project`, checking what's at
@@ -174,21 +168,27 @@ extension Library {
     func planItem(name: String, source: URL?, fingerprint: String?, agent: Agent, project: URL?,
                   origin: String, notes: [String] = [], unavailable: String? = nil) -> InstallPlan.Item {
         let target = destination(for: name, agent: agent, project: project).standardizedFileURL
-        func item(_ action: InstallPlan.Action) -> InstallPlan.Item {
+        func item(_ action: InstallPlan.Action, identity: FileIdentity? = nil) -> InstallPlan.Item {
             InstallPlan.Item(name: name, agent: agent, project: project, destination: target, source: source,
-                             sourceFingerprint: fingerprint, origin: origin, action: action, notes: notes)
+                             sourceFingerprint: fingerprint, origin: origin, action: action, existingIdentity: identity, notes: notes)
         }
         if let unavailable { return item(.unavailable(unavailable)) }
         guard source != nil else { return item(.unavailable("Atlas can’t find a copy of “\(name)” on this Mac.")) }
+        guard fingerprint != nil else { return item(.unavailable("Atlas couldn’t compare the source. Refresh and review it again.")) }
         if let project, !exists(project) { return item(.unavailable("The project folder is missing.")) }
         guard exists(target) else { return item(.install) }
         if isSymbolicLink(target) { return item(.unavailable("\(abbreviate(target.path)) is a link. Remove it in Finder first.")) }
-        let existing = try? PackageScanner.inventory(of: target).fingerprint
-        if let existing, existing == fingerprint { return item(.alreadyPresent) }
-        let key = target.appending(path: "SKILL.md").path
-        let receipt = (try? loadHistory())?.locations[key]?.installation?.fingerprint
+        guard let identity = FileIdentity(target), let inventory = try? PackageScanner.inventory(of: target),
+              let existing = inventory.fingerprint else {
+            return item(.unavailable("Atlas couldn’t compare the destination. Check its files before trying again."))
+        }
+        if existing == fingerprint { return item(.alreadyPresent) }
+        guard !inventory.hasUnrestorableContents else {
+            return item(.unavailable("The destination contains Git metadata, links or special files Atlas can’t restore. Move it aside first."))
+        }
+        let receipt = receipt(forFolder: target, history: try? loadHistory())?.fingerprint
         let modified = receipt.map { $0 != existing } ?? true
-        return item(.conflict(existingFingerprint: existing, existingIsModified: modified))
+        return item(.conflict(existingFingerprint: existing, existingIsModified: modified), identity: identity)
     }
 
     /// Runs a reviewed plan. Items marked `.install` are installed; conflicts are replaced (after a
@@ -206,15 +206,16 @@ extension Library {
             case .conflict where !replacing.contains(item.id):
                 result = .skipped("Kept the existing copy.")
             case .install, .conflict:
-                guard let source = item.source, let agent = item.agent else {
+                guard let source = item.source, let agent = item.agent, let target = item.destination else {
                     results.append((item, .failed("Nothing to install.")))
                     continue
                 }
-                var policy = ReplacePolicy.never
-                if case .conflict(let existing, _) = item.action { policy = .replace(expectedExisting: existing) }
+                var expected: String?
+                if case .conflict(let existing, _) = item.action { expected = existing }
                 do {
                     switch try place(source: source, fingerprint: item.sourceFingerprint, agent: agent, project: item.project,
-                                     origin: item.origin, policy: policy, reason: "Replaced while applying \(plan.title)") {
+                                     destination: target, origin: item.origin, replacing: expected,
+                                     reviewedIdentity: item.existingIdentity) {
                     case .installed: result = .installed
                     case .alreadyPresent: result = .skipped("Already installed.")
                     case .replaced(_, let backup): result = .replaced(backup: backup)

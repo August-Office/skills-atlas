@@ -209,7 +209,7 @@ private struct GeneralSettings: View {
                 LabeledContent {
                     KeyboardShortcuts.Recorder(for: .quickFind)
                 } label: {
-                    SettingLabel("Quick Find", "Search your library from any app.")
+                    SettingLabel("Quick Find Shortcut", "Record one to search your library from any app.")
                 }
                 .help("Press Return to open the selected skill in Atlas.")
             }
@@ -569,6 +569,7 @@ private struct AgentStatusRow: View {
             if let url = status.definition.documentation {
                 Link(destination: url) { Image(systemName: "book") }
                     .help("Open \(status.definition.name)’s skills documentation")
+                    .accessibilityLabel("\(status.definition.name) Skills Documentation")
             }
         }
         .accessibilityElement(children: .combine)

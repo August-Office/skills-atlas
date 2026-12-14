@@ -150,7 +150,7 @@ extension Library {
                         name: entry.name, agent: nil, project: nil, destination: URL(fileURLWithPath: entry.originalPath),
                         source: package, sourceFingerprint: entry.fingerprint, origin: entry.source,
                         action: .unavailable("Atlas can’t tell which agent folder this copy belongs to. Export it from the backup by hand."),
-                        notes: []))
+                        existingIdentity: nil, notes: []))
                     continue
                 }
                 let project = entry.projectPath.map { URL(fileURLWithPath: $0, isDirectory: true) }
@@ -162,7 +162,7 @@ extension Library {
                     items.append(InstallPlan.Item(
                         name: item.name, agent: item.agent, project: item.project, destination: item.destination, source: item.source,
                         sourceFingerprint: item.sourceFingerprint, origin: item.origin, action: item.action,
-                        notes: item.notes + ["\(agent.name)’s install folder changed since the backup. Atlas will restore to the current one."]))
+                        existingIdentity: item.existingIdentity, notes: item.notes + ["\(agent.name)’s install folder changed since the backup. Atlas will restore to the current one."]))
                 } else {
                     items.append(item)
                 }

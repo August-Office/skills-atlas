@@ -49,7 +49,11 @@ extension KeepOneCopyPlan {
     /// chosen. A skill with a link to the person's own folder is left for its own sheet: the copy
     /// they edit may not be the one kept.
     public static func identicalCopies(in skills: [Skill]) -> [KeepOneCopyPlan] {
-        skills.filter { $0.versionGroups.count == 1 }.compactMap { $0.keepOneCopyPlan() }
+        skills.compactMap { skill -> KeepOneCopyPlan? in
+            let comparison = skill.packageComparison
+            guard !comparison.isIncomplete, comparison.fingerprints.count == 1 else { return nil }
+            return skill.keepOneCopyPlan()
+        }
             .filter { !$0.leavesOwnFolderLinks }
             .sorted { $0.skillName.localizedStandardCompare($1.skillName) == .orderedAscending }
     }

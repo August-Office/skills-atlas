@@ -34,7 +34,7 @@ extension LibraryView {
                     await show("copy", open: { model.portabilitySheet = .copyToProject(skill) }, close: { model.portabilitySheet = nil })
                 }
                 if let fixture {
-                    let lockfile = await model.library.generateLockfile(project: fixture.url)
+                    guard let lockfile = try? await model.library.generateLockfile(project: fixture.url) else { continue }
                     let existing = try? await model.library.readLockfile(project: fixture.url)
                     await show("lockfile", open: { model.portabilitySheet = .writeLockfile(fixture, lockfile, existing: existing ?? nil) },
                                close: { model.portabilitySheet = nil })
@@ -110,6 +110,21 @@ extension LibraryView {
         }
         SnapshotCapture.prepareWindow()
         while !model.hasLoaded { await SnapshotCapture.settle(0.2) }
+        if only == "matrix" {
+            SnapshotCapture.prepareWindow(width: 920, height: 770)
+            model.showingMatrix = true
+            await SnapshotCapture.settle(2)
+            SnapshotCapture.capture("matrix")
+            if FixtureMode.isActive, let sheet = NSApp.windows.first(where: { $0.isVisible && $0.sheetParent != nil }) {
+                SnapshotCapture.click(x: 280, yFromTop: 183, in: sheet)
+                await SnapshotCapture.settle(0.7)
+                SnapshotCapture.capture("matrix-detail")
+            }
+            model.showingMatrix = false
+            await SnapshotCapture.settle(0.6)
+            NSApp.terminate(nil)
+            return
+        }
         if only == "health" {
             await runHealthSnapshots()
             NSApp.terminate(nil)
@@ -552,6 +567,9 @@ extension LibraryView {
             return
         }
         if only == "narrow" {
+            // The library reads the fixture on a task after launch. Capturing before it finishes
+            // shows the empty first-run Home, which happened on one dark run in five.
+            while !model.hasLoaded { try? await Task.sleep(for: .milliseconds(50)) }
             filter = .all
             model.selectedSkillID = model.skills.first?.id
             for width in [1015.0, 1180] {
@@ -571,6 +589,12 @@ extension LibraryView {
                 await SnapshotCapture.settle(page == .health ? 4 : 1)
                 SnapshotCapture.capture("narrow-920-\(page.title.lowercased())")
             }
+            // Updates again with made-up removed and new skills, so those groups have a baseline.
+            UpstreamChangesModel.shared.loadSnapshotSample(model)
+            filter = .updates
+            await SnapshotCapture.settle(1)
+            SnapshotCapture.capture("narrow-920-updates-upstream")
+            UpstreamChangesModel.shared.clearSnapshotSample()
             NSApp.terminate(nil)
             return
         }
@@ -612,7 +636,7 @@ extension LibraryView {
                     await shot("07-updates-checked", wait: 1)
                     if let status = updates.candidates.compactMap({ updates.statuses[$0.id] }).first(where: { $0.state == .updateAvailable || $0.state == .upToDate }),
                        let plan = try? await updates.plan(status) {
-                        updates.reviewing = plan
+                        updates.reviewing = .github(plan)
                         await shot("07-updates-review", wait: 1.5)
                         updates.reviewing = nil
                         await SnapshotCapture.settle(0.6)

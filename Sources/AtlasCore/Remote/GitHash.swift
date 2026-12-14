@@ -12,8 +12,9 @@ enum GitHash {
     }
 
     /// The git tree SHA a commit of `folder` would have. Atlas's excluded names (`.git`, `.DS_Store`,
-    /// `__MACOSX`) are left out, and empty folders are skipped, as git doesn't store them.
-    static func tree(of folder: URL) throws -> String? {
+    /// `__MACOSX`) are left out, and empty folders are skipped, as git doesn't store them. `replacing`
+    /// stands in for the contents of top-level files.
+    static func tree(of folder: URL, replacing: [String: Data] = [:]) throws -> String? {
         let manager = FileManager.default
         let names = try manager.contentsOfDirectory(atPath: folder.path)
         var entries: [(name: String, sortKey: [UInt8], mode: String, sha: String)] = []
@@ -26,7 +27,7 @@ enum GitHash {
                 entries.append((name, Array((name + "/").utf8), "40000", sha))
             case .typeRegular?:
                 let mode = ((attributes[.posixPermissions] as? NSNumber)?.intValue ?? 0) & 0o100 != 0 ? "100755" : "100644"
-                entries.append((name, Array(name.utf8), mode, blob(try Data(contentsOf: url))))
+                entries.append((name, Array(name.utf8), mode, blob(try replacing[name] ?? Data(contentsOf: url))))
             case .typeSymbolicLink?:
                 let target = try manager.destinationOfSymbolicLink(atPath: url.path)
                 entries.append((name, Array(name.utf8), "120000", blob(Data(target.utf8))))

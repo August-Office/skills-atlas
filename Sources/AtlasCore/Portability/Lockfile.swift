@@ -59,25 +59,18 @@ public struct LockfileReport: Sendable {
 }
 
 extension Library {
-    /// Project copies in the project folder and its nested scopes.
-    func projectCopies(_ project: URL, nestedDepth: Int = 4) -> [SkillLocation] {
-        let root = project.standardizedFileURL
-        var seen = Set<String>()
-        var copies: [SkillLocation] = []
-        for scope in nestedScopes(root: root, maxDepth: nestedDepth) {
-            for location in scan(project: scope.url, including: { $0.scope == .project }).skills.flatMap(\.locations)
-            where location.scope == .project && location.folder.standardizedFileURL.path.hasPrefix(root.path + "/")
-                && seen.insert(location.id).inserted {
-                copies.append(location)
-            }
-        }
-        return copies
-    }
-
-    /// What the project has now, as a lockfile. Writes nothing; pass it to `writeLockfile`.
-    public func generateLockfile(project: URL) -> ProjectLockfile {
+    /// Never replace a reviewed inventory with a partial walk.
+    public func generateLockfile(project: URL, folderLimit: Int = 20_000) throws -> ProjectLockfile {
         let root = project.standardizedFileURL.path
-        let entries = projectCopies(project).map { location in
+        let walk = nestedScopes(root: project, maxDepth: 4, folderLimit: folderLimit)
+        let inputs = walk.entries.map { ScanInput(project: $0.url) }
+        let snapshot = scanBatch(inputs, including: { $0.scope == .project })
+        if let issue = walk.issues.first ?? snapshot.catalog.issues.first {
+            throw AtlasError("The project scan is incomplete at \(issue.path ?? root). \(issue.message)")
+        }
+        let entries = snapshot.catalog.skills.flatMap(\.locations).filter {
+            $0.scope == .project && $0.folder.standardizedFileURL.path.hasPrefix(root + "/")
+        }.map { location in
             ProjectLockfile.Entry(
                 name: location.manifest.name, path: String(location.folder.standardizedFileURL.path.dropFirst(root.count + 1)),
                 source: location.provenance, fingerprint: location.fingerprint, version: location.manifest.version,
@@ -90,10 +83,13 @@ extension Library {
     /// Writes `skills-atlas.lock.json` into the project folder. This changes a project file, so call
     /// it only when the person asks.
     @discardableResult
-    public func writeLockfile(_ lockfile: ProjectLockfile, project: URL) throws -> URL {
+    public func writeLockfile(_ lockfile: ProjectLockfile, project: URL, replacing reviewed: ProjectLockfile? = nil) throws -> URL {
         guard exists(project) else { throw AtlasError("Atlas can’t find this project folder.") }
         let url = project.appending(path: ProjectLockfile.fileName)
         guard !isSymbolicLink(url) else { throw AtlasError("\(ProjectLockfile.fileName) is a link. Atlas won’t write through it.") }
+        guard try generateLockfile(project: project) == lockfile, try readLockfile(project: project) == reviewed else {
+            throw AtlasError("The project or its lockfile changed after review. Review the lockfile again.")
+        }
         try PortableJSON.write(lockfile, to: url)
         return url
     }
@@ -113,7 +109,7 @@ extension Library {
     /// Compares the project with its lockfile and reports drift. Also reads the Skills CLI's
     /// `skills-lock.json`, when present, and checks each listed skill exists in `.agents/skills`.
     public func verifyLockfile(project: URL) throws -> LockfileReport {
-        let current = generateLockfile(project: project)
+        let current = try generateLockfile(project: project)
         let locked = try readLockfile(project: project)
         var items: [LockfileReport.Item] = []
         if let locked {

@@ -59,7 +59,7 @@ extension Library {
         let previous = history.locations[key]
         // The link's receipt names the real folder's identity, which is what a scan reads through the link.
         history.locations[key] = Seen(identity: identity, firstSeen: Date(), installation: installation)
-        try saveHistory(history)
+        try saveProgress(&history)
         // symlink(2) fails with EEXIST rather than replace anything that appeared meanwhile.
         guard symlink(real.path, link.path) == 0 else {
             let failure = errno

@@ -34,7 +34,7 @@ private enum Entrance {
 ///   2. Where was I?              One list of the skills you last opened, installed or changed.
 /// Then, as its own section, Discover: search Skills.sh, collections and other places to install from.
 ///
-/// Searching your own library is the toolbar's universal search (⌥⌘K), and the skill count, the
+/// Searching your own library is the toolbar's universal search (⌘F), and the skill count, the
 /// agents, iCloud and folder installs live in the sidebar and toolbar, so Home doesn't repeat them.
 struct HomeDashboard: View {
     @Environment(\.atlasReduceMotion) private var reduceMotion
@@ -277,11 +277,17 @@ struct HomeDashboard: View {
         } else if count > 0 {
             value = count.formatted()
             detail = "Ready to review"
-        } else if store.candidates.isEmpty {
+        } else if !store.hasCandidates {
             detail = "No eligible skills"
         } else if store.checkedAt == nil {
             detail = "Check for updates"
-        } else if store.candidates.allSatisfy({ store.wasUpdated($0) || store.status(for: $0)?.state == .upToDate }) {
+        } else if store.entries.allSatisfy({ entry in
+            // A pinned copy has nothing to update.
+            switch entry.state {
+            case .upToDate?, .pinned?: true
+            default: entry.wasUpdated
+            }
+        }) {
             value = "0"
             detail = "Up to date"
         } else {

@@ -118,10 +118,11 @@ extension Library {
             if let sameSource = candidates.first(where: { $0.provenance == provenance }) { return (sameSource, changed) }
             return (nil, [])
         }
-        let versions = Set(candidates.map { $0.fingerprint ?? $0.id })
-        if versions.count == 1, let only = candidates.first { return (only, changed) }
-        if versions.count > 1 { return (nil, ["Several different copies of “\(item.name)” exist. Pick one for the collection."]) }
-        return (nil, [])
+        guard let only = candidates.first else { return (nil, []) }
+        let comparison = PackageComparisonSummary(candidates.lazy.map(\.fingerprint))
+        if comparison.differs { return (nil, ["Several different copies of “\(item.name)” exist. Pick one for the collection."]) }
+        if comparison.isIncomplete { return (nil, ["Atlas couldn’t compare every copy of “\(item.name)”. Check the files and pick a copy."]) }
+        return (only, changed)
     }
 
     /// What applying a collection would install where, for the given agents and project (nil for

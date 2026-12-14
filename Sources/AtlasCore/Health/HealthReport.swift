@@ -324,14 +324,15 @@ struct HealthAnalyzer: Sendable {
             // Copies that differ matter most when one agent on this Mac sees more than one of them.
             var seenBy: [Agent: Set<String>] = [:]
             for location in skill.comparableLocations {
+                guard let fingerprint = location.fingerprint else { continue }
                 for agent in location.agents where context.installedAgents.isEmpty || context.installedAgents.contains(agent) {
-                    seenBy[agent, default: []].insert(location.fingerprint ?? "unknown:" + location.id)
+                    seenBy[agent, default: []].insert(fingerprint)
                 }
             }
             let confused = seenBy.filter { $0.value.count > 1 }.keys.sorted()
             let scopes = Set(skill.comparableLocations.map(\.scope.rawValue)).sorted().joined(separator: ", ")
             let explanation = confused.isEmpty
-                ? "\(skill.versionCount) versions are installed (\(scopes)). No agent\(context.installedAgents.isEmpty ? "" : " on this Mac") reads more than one, so each agent gets one consistent copy."
+                ? "\(skill.versionCount) versions are installed (\(scopes)). No agent\(context.installedAgents.isEmpty ? "" : " on this Mac") reads more than one of the versions Atlas could verify."
                 : "\(skill.versionCount) different versions are installed (\(scopes)). \(confused.map(\.name).prefix(4).joined(separator: ", ")) \(confused.count == 1 ? "reads" : "read") more than one, so the agent decides which version it uses."
             items.append(HealthItem(id: "conflictingVersions|\(skill.id)", kind: .conflictingVersions,
                                     severity: confused.isEmpty ? .info : .warning, title: "Different versions of this skill",

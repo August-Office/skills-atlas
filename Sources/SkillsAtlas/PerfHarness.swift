@@ -57,6 +57,24 @@ extension LibraryView {
                     times.append((ContinuousClock.now - start).milliseconds)
                 }
                 summary("filter + sort, 1,000 skills (no drawing)", times)
+            case "quickfind":
+                // One Quick Find keystroke: ranking every skill for the query, no drawing.
+                var times: [Double] = []
+                for query in ["d", "de", "dep", "deploy", "deploy w", "deploy widget", "deploy widget 12", "widget 3", "author 7", "gen-skill-99", "zz", "pdf"] {
+                    let start = ContinuousClock.now
+                    _ = QuickFindSearch.results(model.skills, version: model.skillsVersion, query: query, recent: [:])
+                    times.append((ContinuousClock.now - start).milliseconds)
+                }
+                summary("quick find query, \(model.skills.count) skills (no drawing)", times)
+            case "cache":
+                // Opens Plugin Cache and leaves it again the way a click does, with no forced layout, so any
+                // "reentrant operation in its NSTableView delegate" warning on stderr comes from the app.
+                for _ in 0..<6 {
+                    filter = .cache
+                    await SnapshotCapture.settle(1)
+                    filter = .all
+                    await SnapshotCapture.settle(0.5)
+                }
             case "select":
                 var times: [Double] = []
                 let ids = model.skills.filter { !$0.isCacheOnly }.prefix(40).map(\.id)

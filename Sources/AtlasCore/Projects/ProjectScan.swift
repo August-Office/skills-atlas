@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Where a copy lives, at the granularity people manage skills: their personal folders, or one
@@ -62,33 +63,72 @@ extension Library {
     /// The project root plus nested folders that hold agent skill folders, up to `maxDepth` levels
     /// below the root. Skips hidden folders, dependency and build folders, and links.
     public func projectScopes(_ project: Project, maxDepth: Int = 4) -> [ProjectScope] {
-        nestedScopes(root: project.url, maxDepth: maxDepth).map {
+        nestedScopes(root: project.url, maxDepth: maxDepth).entries.map {
             ProjectScope(projectID: project.id, relativePath: $0.relativePath, url: $0.url, skillFolders: $0.folders)
         }
     }
 
-    func nestedScopes(root: URL, maxDepth: Int) -> [(relativePath: String, url: URL, folders: [String])] {
+    struct ScopeWalk {
+        var entries: [(relativePath: String, url: URL, folders: [String])] = []
+        var issues: [ScanIssue] = []
+
+        mutating func unreadable(_ url: URL, _ error: Error) {
+            issues.append(ScanIssue(.unreadableFolder, path: url.path,
+                                    "Atlas couldn’t inspect this project folder. Check its permissions. \(error.localizedDescription)"))
+        }
+    }
+
+    func nestedScopes(root: URL, maxDepth: Int, excluding: Set<String> = [], folderLimit: Int = 20_000) -> ScopeWalk {
         let manager = FileManager.default
         let skillPaths = projectSkillFolderPaths
         let root = root.standardizedFileURL
-        var result: [(relativePath: String, url: URL, folders: [String])] = []
+        var result = ScopeWalk()
         var queue: [(URL, String, Int)] = [(root, "", 0)]
         var next = 0
-        while next < queue.count, next < 20_000 {
+        var truncated = false
+        while next < queue.count {
             let (folder, relative, depth) = queue[next]
             next += 1
-            let found = skillPaths.filter { isFolder(folder.appending(path: $0, directoryHint: .isDirectory)) }
-            if depth == 0 || !found.isEmpty { result.append((relative, folder, found)) }
-            guard depth < maxDepth,
-                  let names = try? manager.contentsOfDirectory(atPath: folder.path) else { continue }
+            // An inaccessible parent is one problem, regardless of how many agents
+            // could have a skills directory underneath it.
+            guard access(folder.path, R_OK | X_OK) == 0 else {
+                let error = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                result.unreadable(folder, error)
+                if depth == 0 { result.entries.append((relative, folder, [])) }
+                continue
+            }
+            let found = skillPaths.filter { path in
+                let url = folder.appending(path: path, directoryHint: .isDirectory)
+                var info = stat()
+                if stat(url.path, &info) == 0 { return info.st_mode & S_IFMT == S_IFDIR }
+                let failure = errno
+                if failure == ENOENT, let mode = fileMode(url), mode & S_IFMT == S_IFLNK {
+                    result.issues.append(ScanIssue(.brokenLink, path: url.path, "The skills folder link has no target. Restore or remove it."))
+                } else if failure != ENOENT && failure != ENOTDIR {
+                    result.unreadable(url, POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO))
+                }
+                return false
+            }
+            if depth == 0 || !found.isEmpty { result.entries.append((relative, folder, found)) }
+            guard depth < maxDepth else { continue }
+            let names: [String]
+            do { names = try manager.contentsOfDirectory(atPath: folder.path) }
+            catch { result.unreadable(folder, error); continue }
             for name in names.sorted() where !name.hasPrefix(".") && !projectWalkSkippedNames.contains(name) {
                 let child = folder.appending(path: name, directoryHint: .isDirectory)
-                guard let type = (try? manager.attributesOfItem(atPath: child.path))?[.type] as? FileAttributeType,
-                      type == .typeDirectory else { continue }
+                guard !excluding.contains(child.path) else { continue }
+                do {
+                    guard try manager.attributesOfItem(atPath: child.path)[.type] as? FileAttributeType == .typeDirectory else { continue }
+                } catch { result.unreadable(child, error); continue }
                 // A skill package is not a project; don't look inside skills.
                 if exists(child.appending(path: "SKILL.md")) { continue }
+                guard queue.count < max(1, folderLimit) else { truncated = true; break }
                 queue.append((child, relative.isEmpty ? name : relative + "/" + name, depth + 1))
             }
+        }
+        if truncated {
+            result.issues.append(ScanIssue(.tooManyFolders, path: root.path,
+                                           "Atlas reached the project limit of \(folderLimit) folders. Scan smaller subprojects separately."))
         }
         return result
     }
@@ -97,30 +137,8 @@ extension Library {
     /// is tagged with its project's id, and nested monorepo scopes are scanned when `includeNested`.
     /// Unavailable projects are skipped and reported in `unavailable`.
     public func scan(projects: [Project], includeNested: Bool = true, nestedDepth: Int = 4,
-                     includePluginCache: Bool = false, iCloudEnabled: Bool = false) -> ProjectCatalog {
-        let personal = scan(project: nil, includePluginCache: includePluginCache, iCloudEnabled: iCloudEnabled)
-        var locations: [SkillLocation] = []
-        var seen = Set<String>()
+                     includePluginCache: Bool = false, iCloudEnabled: Bool = false, folderLimit: Int = 20_000) -> ProjectCatalog {
         var issues: [ScanIssue] = []
-        var seenIssues = Set<String>()
-        var scopeByLocation: [String: LibraryScope] = [:]
-        func take(_ catalog: Catalog, scope: (SkillLocation) -> (LibraryScope, UUID?)?) {
-            for issue in catalog.issues where seenIssues.insert(issue.id).inserted { issues.append(issue) }
-            for skill in catalog.skills {
-                for var location in skill.locations where seen.insert(location.id).inserted {
-                    if location.scope == .personal { scopeByLocation[location.id] = .personal }
-                    if let (libraryScope, projectID) = scope(location) {
-                        location.projectID = projectID
-                        scopeByLocation[location.id] = libraryScope
-                    }
-                    locations.append(location)
-                }
-            }
-        }
-        take(personal) { _ in nil }
-        // Project scans would otherwise walk every personal root again, once per scope.
-        let personalRoots = Set(discovery.roots(project: nil, includePluginCache: includePluginCache).map(\.url.path))
-
         var scanned: [Project] = []
         var unavailable: [ProjectStatus] = []
         var scopes: [ProjectScope] = []
@@ -131,27 +149,30 @@ extension Library {
                 continue
             }
             scanned.append(project)
-            let projectScopes = includeNested
-                ? projectScopes(project, maxDepth: nestedDepth)
-                : [ProjectScope(projectID: project.id, relativePath: "", url: project.url.standardizedFileURL, skillFolders: [])]
-            scopes += projectScopes
-            // Deepest scope first, so a nested package wins over the root for its own copies.
-            let byDepth = projectScopes.sorted { $0.url.path.count > $1.url.path.count }
-            for projectScope in projectScopes {
-                let catalog = scan(project: projectScope.url, includePluginCache: includePluginCache, iCloudEnabled: iCloudEnabled) {
-                    !personalRoots.contains($0.url.path)
-                }
-                take(catalog) { location in
-                    guard location.scope == .project else { return nil }
-                    let path = location.folder.standardizedFileURL.path
-                    guard let owner = byDepth.first(where: { path.hasPrefix($0.url.path + "/") }) else { return nil }
-                    return (owner.id, project.id)
-                }
+        }
+
+        // Establish ownership before walking. A separately saved subproject owns its
+        // subtree in either sidebar order. Preserve the chosen path for display and receipts.
+        let roots = scanned.map { $0.url.resolvingSymlinksInPath().standardizedFileURL.path }
+        for (project, root) in zip(scanned, roots) {
+            let folder = project.url.standardizedFileURL
+            let boundaries = Set(roots.compactMap { other -> String? in
+                guard other.hasPrefix(root + "/") else { return nil }
+                return folder.path + other.dropFirst(root.count)
+            })
+            let walk = includeNested
+                ? nestedScopes(root: folder, maxDepth: nestedDepth, excluding: boundaries, folderLimit: folderLimit)
+                : ScopeWalk(entries: [("", folder, [])])
+            issues += walk.issues
+            scopes += walk.entries.map {
+                ProjectScope(projectID: project.id, relativePath: $0.relativePath, url: $0.url, skillFolders: $0.folders)
             }
         }
+        let inputs = [ScanInput(project: nil)] + scopes.map { ScanInput(project: $0.url, scope: $0.id) }
+        let snapshot = scanBatch(inputs, includePluginCache: includePluginCache, iCloudEnabled: iCloudEnabled)
         return ProjectCatalog(
-            catalog: Catalog(skills: SkillGrouping.group(locations), issues: issues),
-            projects: scanned, unavailable: unavailable, scopes: scopes, scopeByLocation: scopeByLocation
+            catalog: Catalog(skills: snapshot.catalog.skills, issues: issues + snapshot.catalog.issues),
+            projects: scanned, unavailable: unavailable, scopes: scopes, scopeByLocation: snapshot.scopes
         )
     }
 }

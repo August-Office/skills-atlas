@@ -385,7 +385,7 @@ struct WelcomeSearchCard: View {
     let lit: Bool
 
     var body: some View {
-        let results = QuickFindSearch.results(model.skills, query: "", recent: model.recentlyOpened).prefix(3)
+        let results = QuickFindSearch.results(model.skills, version: model.skillsVersion, query: "", recent: model.recentlyOpened).prefix(3)
         // The panel's own shape: its 26 pt search pill plus the 8 pt inset.
         let shape = RoundedRectangle(cornerRadius: 34, style: .continuous)
         VStack(spacing: 0) {

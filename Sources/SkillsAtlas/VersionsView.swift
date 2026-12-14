@@ -209,7 +209,8 @@ struct SkillVersionsView: View {
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                                 .help(other.folder.path)
-                            Text(other.fingerprint != nil && other.fingerprint == location.fingerprint ? "Same files" : "Different files")
+                            let comparison = PackageComparisonSummary([location.fingerprint, other.fingerprint])
+                            Text(comparison.isIncomplete ? "Comparison incomplete" : comparison.differs ? "Different files" : "Same files")
                                 .font(AtlasFont.caption)
                                 .foregroundStyle(AtlasColor.muted)
                         }

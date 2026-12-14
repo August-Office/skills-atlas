@@ -50,6 +50,15 @@ extension Skill {
             .sorted { ($0.modifiedAt ?? .distantPast) > ($1.modifiedAt ?? .distantPast) }
     }
 
+    /// Shared by the confirmation and the write so the count refers to the same destinations.
+    public func replacementTargets(for source: SkillLocation) -> [SkillLocation] {
+        guard let expected = source.fingerprint else { return [] }
+        return activeLocations.filter { location in
+            location.fingerprint != expected && location.resolvedFolder.standardizedFileURL != source.resolvedFolder.standardizedFileURL
+                && Skill.matchSkip(location) == nil
+        }
+    }
+
     /// Why a copy can't be replaced, or nil when Atlas can replace it.
     ///
     /// Replacing a synced copy's files in place is safe: iCloud sync uploads a local change when the
@@ -78,10 +87,7 @@ extension Library {
         }
         var report = CopyMatchReport()
         var backupIDs = Set<String>()
-        let targets = skill.activeLocations.filter { location in
-            location.fingerprint != expected && location.resolvedFolder.standardizedFileURL != source.resolvedFolder.standardizedFileURL
-                && Skill.matchSkip(location) == nil
-        }
+        let targets = skill.replacementTargets(for: source)
         for target in targets {
             do {
                 let backup = try replace(target, with: source, fingerprint: expected)
